@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vake debug map · Phase 0</title>
+    <link rel="stylesheet" href="/src/ui.css" />
+    <style>
+      html, body { background: #e9e6dd; }
+      #layers { top: 12px; left: 12px; }
+      #info { top: 12px; right: 12px; min-width: 240px; }
+      #stats { bottom: 12px; left: 12px; max-width: 520px; }
+      canvas#map { cursor: grab; }
+      table { border-collapse: collapse; }
+      td { padding: 0 10px 0 0; vertical-align: top; }
+      td.n { text-align: right; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <canvas id="map"></canvas>
+    <div id="layers" class="panel">
+      <div class="title"><span id="district"></span> <span class="tag">2D debug map</span></div>
+      <div class="row" id="toggles"></div>
+      <div class="row">
+        Colour buildings by
+        <select id="mode">
+          <option value="source">where the height came from</option>
+          <option value="height">height</option>
+        </select>
+      </div>
+      <div class="row legend" id="legend"></div>
+      <div class="row dim">Drag to pan · wheel to zoom · click a building or street · <a href="/">3D view</a></div>
+    </div>
+    <div id="info" class="panel" hidden></div>
+    <div id="stats" class="panel"></div>
+    <script type="module" src="/tools/map.ts"></script>
+  </body>
+</html>

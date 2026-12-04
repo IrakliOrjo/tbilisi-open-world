@@ -1,0 +1,16 @@
+import { defineConfig } from 'vite';
+import { resolve } from 'node:path';
+
+export default defineConfig({
+  server: { port: 5173, open: false },
+  build: {
+    target: 'es2023',
+    rollupOptions: {
+      input: {
+        main: resolve(import.meta.dirname, 'index.html'),
+        map: resolve(import.meta.dirname, 'tools/map.html'),
+        bench: resolve(import.meta.dirname, 'tools/bench.html'),
+      },
+    },
+  },
+});

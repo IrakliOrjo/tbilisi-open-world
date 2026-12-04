@@ -1,0 +1,17 @@
+{
+  "id": "vake",
+  "name": { "en": "Vake", "ka": "ვაკე" },
+  "comment": "fetchBBox is what gets downloaded: south, west, north, east. It must cover the boundary plus at least 200 m of backdrop on every side.",
+  "fetchBBox": [41.6975, 44.7300, 41.7220, 44.7850],
+  "osmSnapshot": null,
+  "boundaryRelation": 16355086,
+  "boundaryComment": "OSM relation 16355086 is the mapped Vake neighbourhood boundary (3.5 km2).",
+  "core": [[44.7405, 41.7050], [44.7812, 41.7050], [44.7812, 41.7135], [44.7405, 41.7135]],
+  "coreComment": "Phase 1 hero strip: Chavchavadze from the TSU end to the far side of Vake Park, with Paliashvili and Abashidze.",
+  "viewpoints": [
+    { "name": "Overview", "lon": 44.7600, "lat": 41.7000, "height": 700, "heading": 0, "pitch": -40 },
+    { "name": "Vake Park entrance", "lon": 44.7520, "lat": 41.7124, "height": 12, "heading": 180, "pitch": -5 },
+    { "name": "Chavchavadze, east end", "lon": 44.7790, "lat": 41.7091, "height": 25, "heading": 280, "pitch": -8 },
+    { "name": "Above Turtle Lake", "lon": 44.7545, "lat": 41.7005, "height": 60, "heading": 0, "pitch": -15 }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "comment": "Shared frame for every district. Local metres: x = east, y = north, measured from this origin with a transverse Mercator projection centred on it (scale 1, so distances are true metres). Never change the origin once tiles exist.",
+  "origin": { "name": "Freedom Square, Tbilisi", "lat": 41.6934, "lon": 44.8015 },
+  "tileSize": 128
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Renderer benchmark · Phase 0</title>
+    <link rel="stylesheet" href="/src/ui.css" />
+    <style>
+      #out { top: 12px; left: 12px; max-width: 560px; }
+      td, th { padding: 1px 12px 1px 0; text-align: right; font-variant-numeric: tabular-nums; }
+      td:first-child, th:first-child { text-align: left; }
+      th { font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="out" class="panel">
+      <div class="title">Renderer benchmark <span class="tag" id="kind"></span></div>
+      <div class="row">
+        Run with: <a href="?renderer=webgpu">WebGPU</a> · <a href="?renderer=webgl2">new renderer on WebGL2</a> · <a href="?renderer=webgl">classic WebGL</a>
+      </div>
+      <div class="row dim" id="status">Loading…</div>
+      <table id="results"></table>
+    </div>
+    <script type="module" src="/tools/bench.ts"></script>
+  </body>
+</html>
