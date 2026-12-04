@@ -18,7 +18,21 @@ export const num = (v: string | undefined): number | undefined => {
 };
 export const yes = (v: string | undefined): boolean => v !== undefined && v !== 'no';
 
-export interface Footprint { b: GbBuilding; outer: Ring; holes: Ring[]; area: number; partArea: number; inferred?: boolean }
+export interface BuildingOverride {
+  levels?: number;
+  height?: number;
+  /** One of the archetype ids in pipeline/lib/archetypes.ts, to correct the automatic choice. */
+  archetype?: string;
+  /** Wall colour, "#rrggbb". */
+  color?: string;
+}
+export interface Footprint {
+  b: GbBuilding; tags: Tags; outer: Ring; holes: Ring[]; area: number; partArea: number; inferred?: boolean;
+  /** The hand correction for this building, if any. */
+  fix?: BuildingOverride;
+  /** For a detailed part: the building it belongs to. */
+  host?: Footprint;
+}
 /** Something that gives the ground height at a map point. */
 export interface HeightSampler { sample(x: number, y: number): number }
 
@@ -27,9 +41,9 @@ export function extractBuildings(
 ): { buildings: GbBuilding[]; footprints: Footprint[] } {
   /**
    * Hand corrections, keyed by OSM id with a type prefix ("w123" for a way, "r45" for a relation):
-   *   { "w123456": { "levels": 9 }, "r789": { "height": 41.5 } }
+   *   { "w123456": { "levels": 9 }, "r789": { "height": 41.5 }, "w42": { "archetype": "tower", "color": "#c9b08a" } }
    */
-  const overrides: Record<string, { levels?: number; height?: number }> =
+  const overrides: Record<string, BuildingOverride> =
     existsSync(overridesPath) ? JSON.parse(readFileSync(overridesPath, 'utf8')) : {};
 
   const ONE_STOREY = new Set(['garage', 'garages', 'carport', 'shed', 'hut', 'kiosk', 'service', 'roof', 'toilets', 'cabin', 'greenhouse', 'guardhouse', 'container', 'canopy']);
@@ -87,7 +101,7 @@ export function extractBuildings(
       levels, src,
     };
     buildings.push(b);
-    footprints.push({ b, outer: poly.outer, holes: poly.holes, area, partArea: 0 });
+    footprints.push({ b, tags, outer: poly.outer, holes: poly.holes, area, partArea: 0, fix: overrides[key] });
   }
 
   const relationBuildingWays = new Set<number>();
@@ -161,6 +175,7 @@ export function extractBuildings(
       const host = (index.get(`${Math.floor(c[0] / cellSize)},${Math.floor(c[1] / cellSize)}`) ?? []).find((f) => pointInRing(c, f.outer));
       if (!host) continue;
       host.partArea += part.area;
+      part.host = host;
       // Parts stand on the same ground level as the building they belong to.
       part.b.ground = host.b.ground;
       part.b.groundMin = host.b.groundMin;

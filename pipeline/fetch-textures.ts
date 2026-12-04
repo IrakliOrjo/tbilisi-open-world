@@ -1,4 +1,4 @@
-// Step 1.5: download the ground textures (CC0, from Poly Haven) at 1k.
+// Steps 1.5 and 2.5: download the ground and wall textures (CC0, from Poly Haven) at 1k.
 // Usage: node pipeline/fetch-textures.ts
 // Output: public/textures/<name>/{color,normal}.jpg and public/textures/credits.json
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -9,18 +9,21 @@ const UA = 'open-world-map-pipeline/0.1';
 const API = 'https://api.polyhaven.com';
 /** Poly Haven asset ids. The game's material list (src/game/materials.ts) refers to these names. */
 const TEXTURES = ['asphalt_04', 'concrete_pavers', 'rectangular_paving', 'park_dirt', 'sparse_grass', 'forest_floor', 'rough_concrete'];
+/** Wall textures need only their colour. */
+const COLOR_ONLY = ['painted_plaster_wall', 'grey_plaster', 'yellow_brick', 'white_sandstone_blocks_02'];
 // Roughness maps are left out to keep the download small; materials use one roughness value each.
 const MAPS: Record<string, string[]> = { color: ['Diffuse', 'diff'], normal: ['nor_gl'] };
 
 const outRoot = resolve(ROOT, 'public/textures');
 const credits: Record<string, string> = {};
-for (const id of TEXTURES) {
+for (const id of [...TEXTURES, ...COLOR_ONLY]) {
   const dir = resolve(outRoot, id);
   mkdirSync(dir, { recursive: true });
   const res = await fetch(`${API}/files/${id}`, { headers: { 'User-Agent': UA } });
   if (!res.ok) throw new Error(`${id}: HTTP ${res.status}`);
   const files = (await res.json()) as Record<string, Record<string, Record<string, { url: string; size: number }>>>;
   for (const [name, keys] of Object.entries(MAPS)) {
+    if (name !== 'color' && COLOR_ONLY.includes(id)) continue;
     const file = resolve(dir, `${name}.jpg`);
     if (existsSync(file)) continue;
     const entry = keys.map((k) => files[k]?.['1k']?.jpg).find(Boolean);

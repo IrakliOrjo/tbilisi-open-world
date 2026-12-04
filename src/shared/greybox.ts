@@ -28,6 +28,8 @@ export interface GbBuilding {
   src: HeightSource;
   /** True when detailed parts replace this outline in 3D. */
   replaced?: boolean;
+  /** Building type chosen for the facade (see pipeline/lib/archetypes.ts). */
+  arch?: string;
 }
 
 export interface GbRoad {

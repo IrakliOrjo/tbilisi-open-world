@@ -4,6 +4,7 @@
 // textures are laid out from world position, which keeps them continuous
 // across tile borders.
 import * as THREE from 'three/webgpu';
+import { makeBuildingMaterials } from './facade.ts';
 import { attribute, dot, mix, normalWorldGeometry, normalize, positionWorld, step, texture, transformNormalToView, vec2, vec3 } from 'three/tsl';
 
 /** Texture sets in public/textures (downloaded by pipeline/fetch-textures.ts) and the ground size one repeat covers. */
@@ -12,10 +13,11 @@ const SETS = {
 } as const;
 type SetName = keyof typeof SETS;
 interface TextureSet { color: THREE.Texture; normal: THREE.Texture; size: number; average: [number, number, number] }
+/** Wall textures: colour only. They add grain; the tone of each building comes from its own colour. */
+const WALL_SETS = { plaster: 'painted_plaster_wall', weathered: 'grey_plaster', brick: 'yellow_brick', stone: 'white_sandstone_blocks_02' } as const;
 
 export interface Materials {
   byName: Record<string, THREE.Material>;
-  buildings: THREE.Material;
   /** Average colour of each ground kind, for painting the distant ground. */
   averages: Record<'asphalt' | 'sidewalk' | 'footpath' | 'dirt' | 'grass' | 'wood' | 'concrete', string>;
   makeFarTerrain(picture: THREE.Texture, extent: [number, number, number, number]): THREE.Material;
@@ -101,8 +103,30 @@ function ground(set: TextureSet, o: GroundOptions): THREE.MeshStandardNodeMateri
 
 export async function loadMaterials(anisotropy: number): Promise<Materials> {
   const names = Object.keys(SETS) as SetName[];
-  const loaded = await Promise.all(names.map((n) => loadSet(n, anisotropy)));
+  const wallNames = Object.keys(WALL_SETS) as (keyof typeof WALL_SETS)[];
+  const loader = new THREE.TextureLoader();
+  const [loaded, wallColors] = await Promise.all([
+    Promise.all(names.map((n) => loadSet(n, anisotropy))),
+    Promise.all(wallNames.map((n) => loader.loadAsync(`/textures/${WALL_SETS[n]}/color.jpg`))),
+  ]);
   const set = Object.fromEntries(names.map((n, i) => [n, loaded[i]])) as Record<SetName, TextureSet>;
+  const linearAverage = (t: THREE.Texture): [number, number, number] => {
+    const [r, g, b] = averageColor(t.image as CanvasImageSource);
+    return [toLinear(r / 255), toLinear(g / 255), toLinear(b / 255)];
+  };
+  for (const t of wallColors) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = anisotropy;
+    t.colorSpace = THREE.SRGBColorSpace;
+  }
+  const wall = Object.fromEntries(wallNames.map((n, i) => [n, wallColors[i]])) as Record<keyof typeof WALL_SETS, THREE.Texture>;
+  const buildings = makeBuildingMaterials({
+    ...wall, concrete: set.rough_concrete.color,
+    average: {
+      plaster: linearAverage(wall.plaster), weathered: linearAverage(wall.weathered), brick: linearAverage(wall.brick),
+      stone: linearAverage(wall.stone), concrete: linearAverage(set.rough_concrete.color),
+    },
+  });
 
   const LOOK = {
     asphalt: {},
@@ -151,11 +175,11 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
     concrete,
     water: new THREE.MeshStandardNodeMaterial({ color: 0x2f5560, roughness: 0.12, metalness: 0 }),
     marking,
+    ...buildings,
   };
 
   return {
     byName,
-    buildings: new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }),
     averages: {
       asphalt: lookColor(set.asphalt_04, LOOK.asphalt), sidewalk: lookColor(set.concrete_pavers, LOOK.sidewalk),
       footpath: lookColor(set.rectangular_paving, LOOK.footpath), dirt: lookColor(set.park_dirt, LOOK.bare),

@@ -42,27 +42,35 @@ class RangedMesh {
     this.mesh.geometry.setDrawRange(0, n);
     this.live.needsUpdate = true;
   }
+}
 
-  /** World-space triangles of one tile, for physics. */
-  triangles(id: string): { positions: Float32Array; indices: Uint32Array } | null {
-    const range = this.ranges[id];
-    if (!range || range[1] === 0) return null;
-    const src = this.full.subarray(range[0], range[0] + range[1]);
-    const pos = this.mesh.geometry.getAttribute('position');
-    const remap = new Map<number, number>();
-    const positions: number[] = [], indices = new Uint32Array(src.length);
-    const v = new THREE.Vector3();
-    for (let i = 0; i < src.length; i++) {
-      let k = remap.get(src[i]);
-      if (k === undefined) {
-        k = positions.length / 3;
-        remap.set(src[i], k);
-        v.fromBufferAttribute(pos, src[i]).applyMatrix4(this.mesh.matrixWorld);
-        positions.push(v.x, v.y, v.z);
-      }
-      indices[i] = k;
+/** World-space triangles of part of a mesh's index list, for physics. */
+function rangeTriangles(mesh: THREE.Mesh, [start, count]: [number, number]): { positions: number[]; indices: number[] } {
+  const index = mesh.geometry.index!, pos = mesh.geometry.getAttribute('position');
+  const remap = new Map<number, number>();
+  const positions: number[] = [], indices: number[] = [];
+  const v = new THREE.Vector3();
+  for (let i = start; i < start + count; i++) {
+    const src = index.getX(i);
+    let k = remap.get(src);
+    if (k === undefined) {
+      k = positions.length / 3;
+      remap.set(src, k);
+      v.fromBufferAttribute(pos, src).applyMatrix4(mesh.matrixWorld);
+      positions.push(v.x, v.y, v.z);
     }
-    return { positions: Float32Array.from(positions), indices };
+    indices.push(k);
+  }
+  return { positions, indices };
+}
+
+/** The pipeline stores facade data under names glTF allows; the materials read them under these. */
+function renameFacadeAttributes(geometry: THREE.BufferGeometry): void {
+  for (const [from, to] of [['_facade', 'facade'], ['_facade2', 'facade2']] as const) {
+    const a = geometry.getAttribute(from);
+    if (!a) continue;
+    geometry.setAttribute(to, a);
+    geometry.deleteAttribute(from);
   }
 }
 
@@ -121,7 +129,8 @@ export class World {
   private readonly available = new Map<string, { cx: number; cz: number }>();
   private readonly tiles = new Map<string, Tile>();
   private readonly farTerrain: RangedMesh;
-  private readonly farBuildings: RangedMesh;
+  /** For each tile, the parts of the building meshes that stand in it. */
+  private readonly buildingParts = new Map<string, { mesh: THREE.Mesh; range: [number, number] }[]>();
 
   private constructor(base: string, manifest: Manifest, heights: Heightfield, overview: Overview, cover: Uint8Array, far: THREE.Group,
     scene: THREE.Scene, physics: Physics, materials: Materials, anisotropy: number) {
@@ -139,15 +148,26 @@ export class World {
 
     scene.add(far);
     far.updateMatrixWorld(true);
-    const terrain = far.getObjectByName('far_terrain') as THREE.Mesh, buildings = far.getObjectByName('far_buildings') as THREE.Mesh;
+    const terrain = far.getObjectByName('far_terrain') as THREE.Mesh;
     terrain.material = materials.makeFarTerrain(paintOverview(overview, { ...manifest.cover, data: cover }, materials.averages, anisotropy), manifest.extent);
     terrain.receiveShadow = true;
-    buildings.material = materials.buildings;
-    buildings.castShadow = buildings.receiveShadow = true;
-    // These span the whole district, so they are never off screen as a whole.
-    terrain.frustumCulled = buildings.frustumCulled = false;
+    // It spans the whole district, so it is never off screen as a whole.
+    terrain.frustumCulled = false;
     this.farTerrain = new RangedMesh(terrain);
-    this.farBuildings = new RangedMesh(buildings);
+    // Walls and roofs of every building, in blocks of a few tiles.
+    far.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.userData.kind) return;
+      renameFacadeAttributes(mesh.geometry);
+      mesh.material = materials.byName[(mesh.material as THREE.Material).name];
+      mesh.castShadow = mesh.receiveShadow = true;
+      for (const [id, range] of Object.entries(mesh.userData.ranges as Ranges)) {
+        if (!range[1]) continue;
+        let list = this.buildingParts.get(id);
+        if (!list) this.buildingParts.set(id, (list = []));
+        list.push({ mesh, range });
+      }
+    });
   }
 
   static async load(districtId: string, scene: THREE.Scene, physics: Physics, materials: Materials, anisotropy: number): Promise<World> {
@@ -225,9 +245,12 @@ export class World {
         const mesh = o as THREE.Mesh;
         if (!mesh.isMesh) return;
         const name = (mesh.material as THREE.Material).name;
+        renameFacadeAttributes(mesh.geometry);
         mesh.material = this.materials.byName[name] ?? this.materials.byName.concrete;
         mesh.visible = mesh.userData.visible !== false;
         mesh.receiveShadow = true;
+        // Balconies and cornices throw shadows on their own walls.
+        if (name === 'trim') mesh.castShadow = true;
         if (mesh.userData.collide) {
           const pos = mesh.geometry.getAttribute('position'), index = mesh.geometry.index!;
           const first = positions.length / 3;
@@ -240,9 +263,11 @@ export class World {
       });
       const ground = this.physics.addTrimesh(Float32Array.from(positions), Uint32Array.from(indices));
       if (ground) tile.colliders.push(ground);
-      const walls = this.farBuildings.triangles(id);
-      const solid = walls && this.physics.addTrimesh(walls.positions, walls.indices);
-      if (solid) tile.colliders.push(solid);
+      for (const part of this.buildingParts.get(id) ?? []) {
+        const t = rangeTriangles(part.mesh, part.range);
+        const solid = this.physics.addTrimesh(Float32Array.from(t.positions), Uint32Array.from(t.indices));
+        if (solid) tile.colliders.push(solid);
+      }
       tile.group = group;
       tile.state = 'ready';
       this.scene.add(group);

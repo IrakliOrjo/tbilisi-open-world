@@ -43,6 +43,24 @@ export function grow(region: Region, metres: number): Region {
   return out;
 }
 
+/** Grows or shrinks a region keeping corners sharp, the way roof planes meet. */
+export function offsetSharp(region: Region, metres: number): Region {
+  if (!region.length) return [];
+  const co = new ClipperLib.ClipperOffset(4, ARC_TOLERANCE);
+  co.AddPaths(region, ClipperLib.JoinType.jtMiter, ClipperLib.EndType.etClosedPolygon);
+  const out: Region = [];
+  co.Execute(out, metres * SCALE);
+  return out;
+}
+
+/** The key of a region vertex, for telling which outline a triangulated point came from. */
+export const vertexKeys = (region: Region): Set<string> => {
+  const out = new Set<string>();
+  for (const p of region) for (const { X, Y } of p) out.add(`${X},${Y}`);
+  return out;
+};
+export const keyOf = ([x, y]: Pt): string => `${Math.round(x * SCALE)},${Math.round(y * SCALE)}`;
+
 function op(type: ClipperLib.ClipType, a: Region, b: Region): Region {
   const c = new ClipperLib.Clipper();
   c.PreserveCollinear = true;

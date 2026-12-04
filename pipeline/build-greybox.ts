@@ -9,6 +9,8 @@ import { loadOsm } from './lib/osm.ts';
 import type { OsmWay } from './lib/osm.ts';
 import { makeProjection } from './lib/projection.ts';
 import { TERRAIN_CELL, buildBaseTerrain } from './lib/terrain.ts';
+import { AvenueIndex, classify } from './lib/archetypes.ts';
+import { loadStreets } from './lib/streets.ts';
 import { extractAreas, extractBuildings, flat, num, r2, ringArea, yes } from './lib/features.ts';
 import { centroid, pointAlong, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
 import type { Pt, Ring } from '../src/shared/geom.ts';
@@ -33,6 +35,9 @@ const inGrid = ([x, y]: Pt): boolean => x >= originX && x <= gridMaxX && y >= or
 
 // ---------------------------------------------------------------- buildings
 const { buildings, footprints } = extractBuildings(osm, hf, resolve(ROOT, 'districts', district.id, 'overrides/buildings.json'), inGrid);
+// Step 2.1: the kind of building each footprint was taken for, so the 2D map can show it.
+const avenues = new AvenueIndex(loadStreets(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json')));
+for (const f of footprints) f.b.arch = classify(f, avenues);
 
 // ---------------------------------------------------------------- roads
 const SKIP_HIGHWAY = new Set(['proposed', 'construction', 'platform', 'bus_stop', 'elevator', 'corridor', 'razed', 'abandoned', 'ladder', 'rest_area', 'services', 'via_ferrata']);

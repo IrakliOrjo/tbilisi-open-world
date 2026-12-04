@@ -1,5 +1,6 @@
 // Phase 0, step 0.5: a 2D map of every layer the pipeline produced, for checking
 // against reality. Click a building or street to see what the data says about it.
+import { ARCHETYPES } from '../src/shared/archetypes.ts';
 import { loadGreybox, toLonLat } from '../src/world/loadGreybox.ts';
 import { AREA_COLORS, GROUND_COLOR, SOURCE_COLORS, SOURCE_LABELS, roadStyle } from '../src/world/palette.ts';
 import type { GbBuilding, GbData, GbRoad, HeightSource } from '../src/shared/greybox.ts';
@@ -20,7 +21,7 @@ let data: GbData;
 let hf: Heightfield;
 let scale = 0.25; // pixels per metre
 let cx = 0, cy = 0; // map point at the centre of the screen
-let mode: 'source' | 'height' = 'source';
+let mode: 'source' | 'height' | 'type' = 'source';
 let selected: { kind: 'building'; b: GbBuilding } | { kind: 'road'; r: GbRoad } | null = null;
 
 // Pre-built paths, in map metres.
@@ -31,6 +32,7 @@ const roadPaths: { width: number; color: string; foot: boolean; path: Path2D }[]
 let stepsPath: Path2D, tunnelPath: Path2D;
 const buildingBySource = new Map<HeightSource, Path2D>();
 const buildingByBand: Path2D[] = [];
+const buildingByType = new Map<string, Path2D>();
 let partsPath: Path2D, treeRowPath: Path2D, waterwayPath: Path2D, aerialPath: Path2D, wallPath: Path2D;
 let boundaryPath: Path2D, corePath: Path2D;
 const buildingGrid = new Map<string, GbBuilding[]>();
@@ -117,6 +119,7 @@ function prepare(): void {
 
   for (const s of Object.keys(SOURCE_COLORS) as HeightSource[]) buildingBySource.set(s, new Path2D());
   HEIGHT_BANDS.forEach(() => buildingByBand.push(new Path2D()));
+  for (const a of ARCHETYPES) buildingByType.set(a.id, new Path2D());
   partsPath = new Path2D();
   for (const b of data.buildings) {
     if (b.kind === 'part') { ring(partsPath, b.outer); continue; }
@@ -126,6 +129,8 @@ function prepare(): void {
     };
     add(buildingBySource.get(b.src)!);
     add(buildingByBand[HEIGHT_BANDS.findIndex(([max]) => b.h <= max)]);
+    const typed = buildingByType.get(b.arch ?? '');
+    if (typed) add(typed);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < b.outer.length; i += 2) {
       x0 = Math.min(x0, b.outer[i]); x1 = Math.max(x1, b.outer[i]);
@@ -233,6 +238,12 @@ function draw(): void {
         ctx.fillStyle = SOURCE_COLORS[src];
         ctx.fill(p, 'evenodd');
         if (scale > 0.4) ctx.stroke(p);
+      }
+    } else if (mode === 'type') {
+      for (const a of ARCHETYPES) {
+        ctx.fillStyle = a.color;
+        ctx.fill(buildingByType.get(a.id)!, 'evenodd');
+        if (scale > 0.4) ctx.stroke(buildingByType.get(a.id)!);
       }
     } else {
       buildingByBand.forEach((p, i) => {
@@ -358,7 +369,7 @@ function showInfo(x: number, y: number): void {
     const b = selected.b;
     title = b.name ?? `Building (${b.type})`;
     rows.push(['Height', `${b.h.toFixed(1)} m`], ['Storeys', b.levels ? `${b.levels}${b.src === 'rule' ? ' (guessed)' : ''}` : 'not mapped'],
-      ['Height source', SOURCE_LABELS[b.src]], ['Ground', `${b.ground.toFixed(1)} m (lowest ${b.groundMin.toFixed(1)} m)`]);
+      ['Height source', SOURCE_LABELS[b.src]], ['Drawn as', ARCHETYPES.find((a) => a.id === b.arch)?.label ?? '–'], ['Ground', `${b.ground.toFixed(1)} m (lowest ${b.groundMin.toFixed(1)} m)`]);
     if (b.replaced) rows.push(['3D', 'drawn from detailed parts']);
     link = `https://www.openstreetmap.org/${b.rel ? 'relation' : 'way'}/${b.id}`;
   } else if (selected?.kind === 'road') {
@@ -412,6 +423,8 @@ function setupUi(): void {
   const paintLegend = (): void => {
     legend.innerHTML = mode === 'source'
       ? (Object.keys(SOURCE_COLORS) as HeightSource[]).map((k) => `<span class="sw" style="background:${SOURCE_COLORS[k]}"></span>${SOURCE_LABELS[k]}`).join('')
+      : mode === 'type'
+      ? ARCHETYPES.map((a) => `<span class="sw" style="background:${a.color}"></span>${a.label}`).join('')
       : HEIGHT_BANDS.map(([max, c]) => `<span class="sw" style="background:${c}"></span>${max === Infinity ? '80 m+' : `≤ ${max} m`}`).join('');
   };
   paintLegend();

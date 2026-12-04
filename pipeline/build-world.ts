@@ -2,8 +2,8 @@
 // Usage: node pipeline/build-world.ts [districtId]
 // Output: public/world/<id>/
 //   manifest.json   what there is to load
-//   tiles/X_Y.glb   detailed ground for one 128 m tile: asphalt, kerbs, sidewalks, paths, stairs, markings, terrain
-//   far.glb         low-detail terrain for the whole area and every building
+//   tiles/X_Y.glb   one 128 m tile: asphalt, kerbs, sidewalks, paths, stairs, markings, terrain, and building details (balconies, pipes, …)
+//   far.glb         low-detail terrain for the whole area, and the walls and roofs of every building in 512 m blocks
 //   overview.json   streets and land cover, for the distant ground picture and the street-name display
 //   height.bin      ground height on a 10 m grid
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -17,13 +17,18 @@ import { loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
 import type { Street } from './lib/streets.ts';
 import { COVER, buildCover, buildGround, coverAt, rasterNormal, sampleRaster } from './lib/ground.ts';
 import { area, bufferLine, clean, difference, grow, intersect, rawRegion, rectRegion, ringRegion, toPolygons, union } from './lib/clip.ts';
-import type { Polygon, Region } from './lib/clip.ts';
+import type { Region } from './lib/clip.ts';
 import { Mesh, surface, walls } from './lib/mesh.ts';
 import type { Rgb } from './lib/mesh.ts';
 import { writeGlb } from './lib/glb.ts';
 import type { GlbMesh } from './lib/glb.ts';
 import { buildBridge, buildLaneLines, buildSteps, buildZebra, stepsOutline } from './lib/details.ts';
-import { centroid, oriented, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
+import { ARCHETYPES, AvenueIndex, FootprintIndex, classify } from './lib/archetypes.ts';
+import type { Archetype } from './lib/archetypes.ts';
+import { buildBuilding, lookOf } from './lib/buildings.ts';
+import type { Surroundings } from './lib/buildings.ts';
+import type { Footprint } from './lib/features.ts';
+import { centroid, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
 import type { Pt, Ring } from '../src/shared/geom.ts';
 
 const CURB = 0.15; // kerb height, metres
@@ -31,6 +36,7 @@ const CURB_WIDTH = 0.18;
 const CORNER_RADIUS = 2.5; // kerb radius at street corners
 const NEAR_MARGIN = 130; // detailed tiles extend this far beyond the district boundary
 const FAR_CELL = 16;
+const CHUNK = 4; // buildings are grouped into blocks of this many tiles a side
 // Every ground surface is split to the same edge length, so neighbouring
 // surfaces share their edge points and no gaps open between them.
 const MAX_EDGE = 8;
@@ -197,6 +203,98 @@ function lineGaps(s: Street): [number, number][] {
   return gaps;
 }
 
+// ---------------------------------------------------------------- buildings (Phase 2)
+const solid = footprints.filter((f) => !f.b.replaced);
+const avenues = new AvenueIndex(streets);
+const footIndex = new FootprintIndex(solid);
+const onAvenue = new Map<Footprint, boolean>();
+// Streets a shopfront can face: anything for cars except yard and service lanes.
+const streetGrid = new Map<string, { a: Pt; b: Pt; reach: number }[]>();
+const GRID = 40;
+for (const s of streets) {
+  if (s.kind !== 'drive' || s.cls === 'service') continue;
+  const reach = Math.max(s.paveL, s.paveR, (s.dual ?? 0) + s.paveR);
+  for (let i = 1; i < s.pts.length; i++) {
+    const a = s.pts[i - 1], b = s.pts[i];
+    for (let x = Math.floor((Math.min(a[0], b[0]) - reach) / GRID); x <= Math.floor((Math.max(a[0], b[0]) + reach) / GRID); x++) {
+      for (let y = Math.floor((Math.min(a[1], b[1]) - reach) / GRID); y <= Math.floor((Math.max(a[1], b[1]) + reach) / GRID); y++) put(streetGrid, `${x},${y}`, { a, b, reach });
+    }
+  }
+}
+const segmentDistance = (x: number, y: number, a: Pt, b: Pt): number => {
+  const ex = b[0] - a[0], ey = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / (ex * ex + ey * ey || 1)));
+  return Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t);
+};
+const onStreet = (x: number, y: number): boolean =>
+  (streetGrid.get(`${Math.floor(x / GRID)},${Math.floor(y / GRID)}`) ?? []).some((g) => segmentDistance(x, y, g.a, g.b) <= g.reach);
+// Mapped shops, cafés, offices and the like.
+const shopGrid = new Map<string, Pt[]>();
+let shopCount = 0;
+for (const n of osm.nodes.values()) {
+  const t = n.tags;
+  if (!t || !(t.shop || t.office || t.craft || ['cafe', 'restaurant', 'fast_food', 'bar', 'pub', 'pharmacy', 'bank', 'dentist', 'clinic', 'ice_cream', 'bureau_de_change'].includes(t.amenity ?? ''))) continue;
+  const p = proj.toLocal(n.lon, n.lat);
+  if (!inGrid(p)) continue;
+  put(shopGrid, `${Math.floor(p[0] / GRID)},${Math.floor(p[1] / GRID)}`, p);
+  shopCount++;
+}
+const surroundings: Surroundings = {
+  ground: H,
+  neighbour: (p, self) => footIndex.at(p, self)?.b.h ?? 0,
+  facesStreet(p, nx, ny, self) {
+    for (let t = 2.5; t <= 32; t += 2.5) {
+      const x = p[0] + nx * t, y = p[1] + ny * t;
+      if (footIndex.at([x, y], self)) return false;
+      if (onStreet(x, y)) return true;
+    }
+    return false;
+  },
+  shopsAlong(a, b) {
+    let n = 0;
+    for (let x = Math.floor((Math.min(a[0], b[0]) - 6) / GRID); x <= Math.floor((Math.max(a[0], b[0]) + 6) / GRID); x++) {
+      for (let y = Math.floor((Math.min(a[1], b[1]) - 6) / GRID); y <= Math.floor((Math.max(a[1], b[1]) + 6) / GRID); y++) {
+        for (const q of shopGrid.get(`${x},${y}`) ?? []) if (segmentDistance(q[0], q[1], a, b) <= 6) n++;
+      }
+    }
+    return n;
+  },
+  onAvenue(f) {
+    let v = onAvenue.get(f);
+    if (v === undefined) onAvenue.set(f, (v = avenues.fronts(f.outer)));
+    return v;
+  },
+};
+
+const nearKeys = new Set(nearTiles.map(([ix, iy]) => key(ix, iy)));
+const buildingTile = new Map<string, Footprint[]>();
+for (const f of solid) {
+  const c = centroid(f.outer);
+  put(buildingTile, key(tileOf(c[0]), tileOf(c[1])), f);
+}
+interface Chunk { walls: Mesh; roofs: Mesh; wallRanges: Record<string, [number, number]>; roofRanges: Record<string, [number, number]> }
+const chunks = new Map<string, Chunk>();
+const tileDetail = new Map<string, { detail: Mesh; glaze: Mesh; rail: Mesh }>();
+const archCount: Record<string, number> = {};
+for (const [k, list] of buildingTile) {
+  const [tx, ty] = k.split('_').map(Number);
+  const ck = key(Math.floor(tx / CHUNK), Math.floor(ty / CHUNK));
+  let chunk = chunks.get(ck);
+  if (!chunk) chunks.set(ck, (chunk = { walls: new Mesh(true, true), roofs: new Mesh(true), wallRanges: {}, roofRanges: {} }));
+  const near = nearKeys.has(k) ? { detail: new Mesh(true, false, true), glaze: new Mesh(true, true), rail: new Mesh(true, true) } : null;
+  if (near) tileDetail.set(k, near);
+  const w0 = chunk.walls.idx.length, r0 = chunk.roofs.idx.length;
+  for (const f of list) {
+    const arch: Archetype = classify(f, avenues);
+    if (!f.host) archCount[arch] = (archCount[arch] ?? 0) + 1;
+    buildBuilding(f, lookOf(f, arch), surroundings, { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null });
+  }
+  chunk.wallRanges[k] = [w0, chunk.walls.idx.length - w0];
+  chunk.roofRanges[k] = [r0, chunk.roofs.idx.length - r0];
+}
+console.log(`buildings: ${solid.length} in ${chunks.size} blocks, ${shopCount} mapped shops (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+console.log('building types:', ARCHETYPES.map((a) => `${a.id} ${archCount[a.id] ?? 0}`).join(', '));
+
 // ---------------------------------------------------------------- build the tiles
 const outDir = resolve(ROOT, 'public/world', district.id);
 rmSync(resolve(outDir, 'tiles'), { recursive: true, force: true });
@@ -318,6 +416,14 @@ for (const [ix, iy] of nearTiles) {
     { name: 'ramp', mesh: meshes.ramp, collide: true, visible: false },
     { name: 'marking', mesh: meshes.marking, collide: false },
   ];
+  const near = tileDetail.get(k);
+  if (near) {
+    list.push(
+      { name: 'bdetail', material: 'trim', mesh: near.detail, collide: false },
+      { name: 'bglaze', material: 'facade', mesh: near.glaze, collide: false },
+      { name: 'brail', material: 'rail', mesh: near.rail, collide: false },
+    );
+  }
   const file = resolve(outDir, 'tiles', `${k}.glb`);
   const triangles = await writeGlb(file, [x0 + TILE / 2, Math.round(minH), -(y0 + TILE / 2)], list, true);
   for (const m of list) totals[m.name] = (totals[m.name] ?? 0) + m.mesh.idx.length / 3;
@@ -328,13 +434,6 @@ for (const [ix, iy] of nearTiles) {
 console.log(`tiles: ${nearTiles.length} written, ${(tileBytes / 1e6).toFixed(1)} MB, ${Math.round(tileTriangles / 1000)}k triangles (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 
 // ---------------------------------------------------------------- far: terrain and buildings
-const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-const hex = (h: string): Rgb => [lin(parseInt(h.slice(1, 3), 16) / 255), lin(parseInt(h.slice(3, 5), 16) / 255), lin(parseInt(h.slice(5, 7), 16) / 255)];
-// Plaster and stone tones seen on Vake facades; a first pass until Phase 2 gives buildings real facades.
-const WALLS = ['#d9cdb8', '#cfc6b4', '#c9b79c', '#d8c3a5', '#bfb5a2', '#c7a98f', '#b9b3a8', '#e0d6c2', '#a89f91', '#c2b59b', '#d2bfa6', '#b7a48c'].map(hex);
-const ROOFS_LOW = ['#8a5a44', '#7c4f3f', '#6f6a64', '#8f6652'].map(hex);
-const ROOF_FLAT = hex('#5f5d5a');
-
 const farTerrain = new Mesh();
 const terrainRanges: Record<string, [number, number]> = {};
 const clampX = (x: number): number => Math.min(X1, Math.max(X0, x)), clampY = (y: number): number => Math.min(Y1, Math.max(Y0, y));
@@ -358,42 +457,19 @@ for (let iy = IY0; iy <= IY1; iy++) {
   }
 }
 
-const solid = footprints.filter((f) => !f.b.replaced);
-const buildingTile = new Map<string, typeof solid>();
-for (const f of solid) {
-  const c = centroid(f.outer);
-  put(buildingTile, key(tileOf(c[0]), tileOf(c[1])), f);
-}
-const farBuildings = new Mesh(true);
-const buildingRanges: Record<string, [number, number]> = {};
-for (const [k, list] of buildingTile) {
-  const start = farBuildings.idx.length;
-  for (const f of list) {
-    const b = f.b;
-    const outer = oriented(f.outer, true), holes = f.holes.map((h) => oriented(h, false));
-    let sum = 0, low = Infinity;
-    for (const [x, y] of outer) {
-      const g = H(x, y);
-      sum += g;
-      low = Math.min(low, g);
-    }
-    const groundLevel = sum / outer.length;
-    const top = groundLevel + b.h;
-    const bottom = b.minH > 0 ? groundLevel + b.minH : low - 1;
-    const pick = Math.abs(b.id * 2654435761) >>> 0;
-    const wall = WALLS[pick % WALLS.length];
-    const roof = (b.levels ?? 9) <= 3 ? ROOFS_LOW[(pick >>> 8) % ROOFS_LOW.length] : ROOF_FLAT;
-    const poly: Polygon = { outer, holes };
-    walls(farBuildings, poly, { top: () => top, bottom: () => bottom, color: wall });
-    surface(farBuildings, poly, { height: () => top, normal: () => [0, 1, 0], maxEdge: 1e9, color: () => roof });
-  }
-  buildingRanges[k] = [start, farBuildings.idx.length - start];
+const farMeshes: GlbMesh[] = [{ name: 'far_terrain', mesh: farTerrain, collide: false, extras: { ranges: terrainRanges } }];
+let wallTriangles = 0, roofTriangles = 0;
+for (const [ck, c] of chunks) {
+  farMeshes.push(
+    { name: `walls_${ck}`, material: 'facade', mesh: c.walls, collide: true, compact: true, extras: { kind: 'walls', ranges: c.wallRanges } },
+    { name: `roofs_${ck}`, material: 'roof', mesh: c.roofs, collide: true, compact: true, extras: { kind: 'roofs', ranges: c.roofRanges } },
+  );
+  wallTriangles += c.walls.idx.length / 3;
+  roofTriangles += c.roofs.idx.length / 3;
 }
 const farFile = resolve(outDir, 'far.glb');
-const farTriangles = await writeGlb(farFile, [Math.round((X0 + X1) / 2), Math.round(base.minH), -Math.round((Y0 + Y1) / 2)], [
-  { name: 'far_terrain', mesh: farTerrain, collide: false, extras: { ranges: terrainRanges } },
-  { name: 'far_buildings', mesh: farBuildings, collide: true, extras: { ranges: buildingRanges } },
-]);
+const farTriangles = await writeGlb(farFile, [Math.round((X0 + X1) / 2), Math.round(base.minH), -Math.round((Y0 + Y1) / 2)], farMeshes);
+console.log(`building triangles drawn everywhere: walls ${Math.round(wallTriangles / 1000)}k, roofs ${Math.round(roofTriangles / 1000)}k`);
 
 // ---------------------------------------------------------------- overview, heights, manifest
 const r1 = (v: number): number => Math.round(v * 10) / 10;

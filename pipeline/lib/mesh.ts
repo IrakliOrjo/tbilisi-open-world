@@ -10,30 +10,61 @@ export type Rgb = [number, number, number];
 /** A point on the map with a height: [x, y, h]. */
 export type P3 = [number, number, number];
 
+/** Four small whole numbers (0–255) stored with a vertex. */
+export type Bytes4 = [number, number, number, number];
+/**
+ * Extra vertex data for building walls: where the point sits in the grid of
+ * window bays and storeys, and how the wall should be drawn (see src/game/facade.ts).
+ */
+export interface FacadeAttr { u: number; v: number; a: Bytes4; b: Bytes4 }
+/** Drawn as a plain coloured surface with no windows. */
+export const PLAIN: { a: Bytes4; b: Bytes4 } = { a: [15, 0, 0, 0], b: [0, 0, 7, 0] };
+
 export class Mesh {
   pos: number[] = [];
   nrm: number[] = [];
   col: number[] = [];
+  uv: number[] = [];
+  fa: number[] = [];
+  fb: number[] = [];
   idx: number[] = [];
   readonly hasColor: boolean;
+  /** Carries facade data; colours are then sRGB and stored as bytes. */
+  readonly hasFacade: boolean;
 
-  constructor(hasColor = false) {
-    this.hasColor = hasColor;
+  /** When set, colours are given as sRGB and stored as linear light, which plain vertex-coloured materials expect. */
+  private readonly toLinear: boolean;
+
+  constructor(hasColor = false, hasFacade = false, srgbInput = false) {
+    this.hasColor = hasColor || hasFacade;
+    this.hasFacade = hasFacade;
+    this.toLinear = srgbInput && !hasFacade;
   }
 
   get empty(): boolean {
     return this.idx.length === 0;
   }
 
-  vertex(x: number, y: number, h: number, n: [number, number, number], c?: Rgb): number {
+  vertex(x: number, y: number, h: number, n: [number, number, number], c?: Rgb, f?: FacadeAttr): number {
     this.pos.push(x, h, -y);
     this.nrm.push(n[0], n[1], n[2]);
-    if (this.hasColor) this.col.push(...(c ?? [1, 1, 1]));
+    if (this.hasColor) {
+      if (c && this.toLinear) for (const v of c) this.col.push(v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      else this.col.push(...(c ?? [1, 1, 1]));
+    }
+    if (this.hasFacade) {
+      this.uv.push(f?.u ?? 0, f?.v ?? 0);
+      this.fa.push(...(f?.a ?? PLAIN.a));
+      this.fb.push(...(f?.b ?? PLAIN.b));
+    }
     return this.pos.length / 3 - 1;
   }
 
-  /** A flat four-sided face. Corners go around the face; the winding is fixed to face `facing`. */
-  quad(a: P3, b: P3, c: P3, d: P3, facing: [number, number, number], color?: Rgb): void {
+  /**
+   * A flat four-sided face. Corners go around the face; the winding is fixed to face `facing`.
+   * `uv` gives the facade grid position of each corner, in the same order.
+   */
+  quad(a: P3, b: P3, c: P3, d: P3, facing: [number, number, number], color?: Rgb, f?: { uv: [Pt, Pt, Pt, Pt]; a: Bytes4; b: Bytes4 }): void {
     // Face normal in game space from the corner order.
     const ux = b[0] - a[0], uy = b[2] - a[2], uz = -(b[1] - a[1]);
     const vx = d[0] - a[0], vy = d[2] - a[2], vz = -(d[1] - a[1]);
@@ -42,12 +73,30 @@ export class Mesh {
     nx /= len; ny /= len; nz /= len;
     const flip = nx * facing[0] + ny * facing[1] + nz * facing[2] < 0;
     const n: [number, number, number] = flip ? [-nx, -ny, -nz] : [nx, ny, nz];
+    const at = (i: number): FacadeAttr | undefined => (f ? { u: f.uv[i][0], v: f.uv[i][1], a: f.a, b: f.b } : undefined);
+    const i0 = this.vertex(a[0], a[1], a[2], n, color, at(0));
+    const i1 = this.vertex(b[0], b[1], b[2], n, color, at(1));
+    const i2 = this.vertex(c[0], c[1], c[2], n, color, at(2));
+    const i3 = this.vertex(d[0], d[1], d[2], n, color, at(3));
+    if (flip) this.idx.push(i0, i2, i1, i0, i3, i2);
+    else this.idx.push(i0, i1, i2, i0, i2, i3);
+  }
+
+  /** A flat triangle with its own normal, facing whichever way its corners run counter-clockwise seen from `facing`. */
+  tri(a: P3, b: P3, c: P3, facing: [number, number, number], color?: Rgb): void {
+    const ux = b[0] - a[0], uy = b[2] - a[2], uz = -(b[1] - a[1]);
+    const vx = c[0] - a[0], vy = c[2] - a[2], vz = -(c[1] - a[1]);
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len < 1e-9) return;
+    nx /= len; ny /= len; nz /= len;
+    const flip = nx * facing[0] + ny * facing[1] + nz * facing[2] < 0;
+    const n: [number, number, number] = flip ? [-nx, -ny, -nz] : [nx, ny, nz];
     const i0 = this.vertex(a[0], a[1], a[2], n, color);
     const i1 = this.vertex(b[0], b[1], b[2], n, color);
     const i2 = this.vertex(c[0], c[1], c[2], n, color);
-    const i3 = this.vertex(d[0], d[1], d[2], n, color);
-    if (flip) this.idx.push(i0, i2, i1, i0, i3, i2);
-    else this.idx.push(i0, i1, i2, i0, i2, i3);
+    if (flip) this.idx.push(i0, i2, i1);
+    else this.idx.push(i0, i1, i2);
   }
 }
 
