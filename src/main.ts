@@ -1,135 +1,158 @@
-// Phase 0 viewer: fly over the grey-box district to check streets, slopes and building masses.
-import { createEngine, rendererKindFromUrl } from './engine/renderer.ts';
-import { FlyCamera } from './engine/flyCamera.ts';
-import { buildGreyboxScene } from './world/greyboxScene.ts';
-import type { ColorMode } from './world/greyboxScene.ts';
-import { StreetIndex, loadGreybox, toLonLat } from './world/loadGreybox.ts';
-import { SOURCE_COLORS, SOURCE_LABELS } from './world/palette.ts';
-import type { HeightSource } from './shared/greybox.ts';
+// The game. Phase 1: walk the streets of the district.
+import * as THREE from 'three/webgpu';
+import { Atmosphere } from './game/atmosphere.ts';
+import { Character } from './game/character.ts';
+import type { MoveInput } from './game/character.ts';
+import { FollowCamera } from './game/followCamera.ts';
+import { Mannequin } from './game/mannequin.ts';
+import { loadMaterials } from './game/materials.ts';
+import { Physics } from './game/physics.ts';
+import { World } from './game/world.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const msg = $('msg');
 
 async function start(): Promise<void> {
-  const districtId = new URLSearchParams(location.search).get('district') ?? 'vake';
-  msg.hidden = false;
-  msg.textContent = 'Loading map data…';
+  const params = new URLSearchParams(location.search);
+  const districtId = params.get('district') ?? 'vake';
   const canvas = $<HTMLCanvasElement>('view');
-  const [{ data, hf }, engine] = await Promise.all([loadGreybox(districtId), createEngine(rendererKindFromUrl(), canvas)]);
-  const { THREE, renderer } = engine;
-  msg.textContent = 'Building the scene…';
-  await new Promise((r) => requestAnimationFrame(r));
+  msg.hidden = false;
+  msg.textContent = 'Loading…';
 
-  const world = buildGreyboxScene(THREE, data, hf);
-  const camera = new THREE.PerspectiveCamera(62, 1, 0.5, 14000);
-  const fly = new FlyCamera(camera, { ground: (x, z) => hf.sample(x, -z), domElement: canvas });
-  const streets = new StreetIndex(data);
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
+  await renderer.init();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.62;
   renderer.shadowMap.enabled = true;
+  const anisotropy = Math.min(8, renderer.getMaxAnisotropy());
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 14000);
+  const [physics, materials] = await Promise.all([Physics.create(), loadMaterials(anisotropy)]);
+  const world = await World.load(districtId, scene, physics, materials, anisotropy);
+  const manifest = world.manifest;
+  const atmosphere = new Atmosphere(scene, manifest.origin.lat);
+  if (params.has('t')) atmosphere.setTime(Number(params.get('t')));
+
+  const character = new Character(physics, new Mannequin());
+  scene.add(character.visual.object);
+  const follow = new FollowCamera(camera);
+
+  const place = (x: number, y: number, headingDeg: number): void => {
+    const h = (headingDeg * Math.PI) / 180;
+    character.teleport(x, world.heightAt(x, -y) + 1.2, -y, h);
+    follow.heading = h;
+  };
+  // ?x=…&y=… (map metres) starts somewhere else.
+  if (params.has('x') && params.has('y')) place(Number(params.get('x')), Number(params.get('y')), Number(params.get('h') ?? 0));
+  else place(manifest.spawn.x, manifest.spawn.y, manifest.spawn.heading);
+
+  // ---------------------------------------------------------------- input
+  const held = new Set<string>();
+  const input: MoveInput = { forward: 0, right: 0, run: false, jump: false };
+  /** Extra input set from outside (used for automated checks). */
+  const auto: MoveInput = { forward: 0, right: 0, run: false, jump: false };
+  let hudVisible = true;
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey) return;
+    held.add(e.code);
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
+    if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
+    if (e.code === 'KeyH') {
+      hudVisible = !hudVisible;
+      $('hud').hidden = $('help').hidden = !hudVisible;
+    }
+    const n = Number(e.key);
+    if (n >= 1 && n <= manifest.places.length) {
+      const v = manifest.places[n - 1];
+      place(v.x, v.y, v.heading);
+    }
+  });
+  window.addEventListener('keyup', (e) => held.delete(e.code));
+  window.addEventListener('blur', () => held.clear());
+  canvas.addEventListener('click', () => {
+    if (document.pointerLockElement !== canvas) void canvas.requestPointerLock();
+  });
+  let dragging = false;
+  canvas.addEventListener('mousedown', () => (dragging = true));
+  window.addEventListener('mouseup', () => (dragging = false));
+  window.addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement === canvas || dragging) follow.rotate(e.movementX * 0.0026, e.movementY * 0.0026);
+  });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    follow.zoom(Math.exp(e.deltaY * 0.0015));
+  }, { passive: false });
 
   const resize = (): void => {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
-    camera.aspect = window.innerWidth / window.innerHeight;
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    atmosphere.resize();
   };
   window.addEventListener('resize', resize);
   resize();
 
-  // ---- viewpoints and toggles
-  const goTo = (i: number): void => {
-    const v = data.viewpoints[i];
-    if (!v) return;
-    fly.walk = false;
-    fly.place(v.x, v.y, v.height, v.heading, v.pitch);
-  };
-  const views = $('views');
-  data.viewpoints.forEach((v, i) => {
+  // ---------------------------------------------------------------- HUD
+  $('district').textContent = `${manifest.district.name.ka} · ${manifest.district.name.en}`;
+  $('credits').textContent = `${manifest.credits} Textures: Poly Haven (CC0).`;
+  const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf');
+  $('views').replaceChildren(...manifest.places.map((v, i) => {
     const b = document.createElement('button');
     b.textContent = `${i + 1} ${v.name}`;
-    b.addEventListener('click', () => goTo(i));
-    views.append(b);
-  });
-  const legend = $('legend');
-  legend.innerHTML = (Object.keys(SOURCE_COLORS) as HeightSource[])
-    .map((k) => `<span class="sw" style="background:${SOURCE_COLORS[k]}"></span>${SOURCE_LABELS[k]}`)
-    .join('');
-  // Scale reference: a 1.75 m person and a 4.5 m car, dropped in front of the camera with P.
-  const scaleRef = new THREE.Group();
-  const person = new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 1.25, 4, 12), new THREE.MeshLambertMaterial({ color: 0xe8206a }));
-  person.position.y = 0.875;
-  const car = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.45, 4.5), new THREE.MeshLambertMaterial({ color: 0x2f6fd0 }));
-  car.position.set(2.4, 0.725, 0);
-  person.castShadow = car.castShadow = true;
-  scaleRef.add(person, car);
-  scaleRef.visible = false;
-  world.scene.add(scaleRef);
-  const dropScaleRef = (): void => {
-    const h = (fly.heading * Math.PI) / 180;
-    // 8 m ahead when looking level; where the view meets the ground when looking down.
-    const above = camera.position.y - hf.sample(camera.position.x, -camera.position.z);
-    const ahead = fly.pitch < -15 ? Math.min(40, Math.max(4, above / Math.tan((-fly.pitch * Math.PI) / 180))) : 8;
-    const x = camera.position.x + Math.sin(h) * ahead, z = camera.position.z - Math.cos(h) * ahead;
-    scaleRef.position.set(x, hf.sample(x, -z) + 0.4, z);
-    scaleRef.rotation.y = -h;
-    scaleRef.visible = true;
-  };
+    b.onclick = () => place(v.x, v.y, v.heading);
+    return b;
+  }));
 
-  let mode: ColorMode = 'plain';
-  window.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code === 'KeyH') {
-      mode = mode === 'plain' ? 'source' : 'plain';
-      world.setColorMode(mode);
-      legend.hidden = mode === 'plain';
-    } else if (e.code === 'KeyL') world.labels.visible = !world.labels.visible;
-    else if (e.code === 'KeyO') world.sun.castShadow = !world.sun.castShadow;
-    else if (e.code === 'KeyG') {
-      fly.walk = !fly.walk;
-      if (fly.walk && fly.pitch < -10) fly.pitch = -5; // look ahead, not at your feet
-    }
-    else if (e.code === 'KeyP') dropScaleRef();
-    else if (/^Digit[1-9]$/.test(e.code)) goTo(Number(e.code.slice(5)) - 1);
-  });
+  // For checking the game from the browser console or automated tests.
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera } });
 
-  $('district').textContent = `${data.district.name.ka} · ${data.district.name.en}`;
-  goTo(0);
-  msg.hidden = true;
+  // ---------------------------------------------------------------- loop
+  const timer = new THREE.Timer();
+  let frames = 0, fpsTime = 0, fps = 0, hudTime = 0;
+  msg.textContent = 'Loading the streets around you…';
+  renderer.setAnimationLoop(() => {
+    timer.update();
+    const dt = Math.min(timer.getDelta(), 1 / 20);
+    const key = (c: string): number => (held.has(c) ? 1 : 0);
+    input.forward = key('KeyW') - key('KeyS') + auto.forward;
+    input.right = key('KeyD') - key('KeyA') + auto.right;
+    input.run = held.has('ShiftLeft') || held.has('ShiftRight') || auto.run;
+    input.jump = held.has('Space') || auto.jump;
+    follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
-  // ---- frame loop
-  const where = $('where'), posEl = $('pos'), perf = $('perf');
-  let last = performance.now(), hudAt = 0, frames = 0, frameMsSum = 0;
-  const frame = (now: number): void => {
-    const dt = Math.min(0.1, (now - last) / 1000);
-    frameMsSum += now - last;
-    last = now;
+    const p = character.position;
+    world.update(p.x, p.z);
+    character.update(dt, input, follow.heading, world);
+    physics.step(dt);
+    follow.update(dt, p, physics, character.collider, (x, z) => world.heightAt(x, z));
+    atmosphere.update(camera);
+    renderer.render(scene, camera);
+
+    const waiting = world.groundState(p.x, p.z) === 'pending';
+    if (msg.hidden === waiting) msg.hidden = !waiting;
+
     frames++;
-    fly.update(dt);
-    const p = camera.position;
-    // Aim the shadow area at the ground the camera is looking at, and widen it with distance.
-    const above = p.y - hf.sample(p.x, -p.z);
-    const pitchRad = (fly.pitch * Math.PI) / 180, headRad = (fly.heading * Math.PI) / 180;
-    const reach = Math.min(1800, fly.pitch < -3 ? above / Math.tan(-pitchRad) : 250);
-    const fx = p.x + Math.sin(headRad) * reach, fz = p.z - Math.cos(headRad) * reach;
-    world.focusShadows(fx, hf.sample(fx, -fz), fz, Math.min(1800, Math.max(450, Math.hypot(reach, above) * 0.9)));
-    world.updateLabels(p);
-    renderer.render(world.scene, camera);
-    if (now - hudAt > 300) {
-      const [lon, lat] = toLonLat(data, p.x, -p.z);
-      const near = streets.nearest(p.x, -p.z);
-      where.textContent = near && near.dist < 120 ? `${near.name}${near.nameEn ? ' · ' + near.nameEn : ''}` : '';
-      posEl.textContent =
-        `${lat.toFixed(5)}, ${lon.toFixed(5)} · ground ${hf.sample(p.x, -p.z).toFixed(0)} m · ` +
-        `${fly.walk ? 'walking' : above.toFixed(0) + ' m up'} · heading ${fly.heading.toFixed(0)}°`;
-      const info = engine.frameInfo();
-      const ms = frameMsSum / frames;
-      perf.textContent = `${engine.label} · ${(1000 / ms).toFixed(0)} fps · ${(info.triangles / 1e6).toFixed(2)}M triangles · ${info.calls} draw calls`;
-      hudAt = now;
+    fpsTime += dt;
+    hudTime += dt;
+    if (fpsTime >= 0.5) {
+      fps = frames / fpsTime;
       frames = 0;
-      frameMsSum = 0;
+      fpsTime = 0;
     }
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
+    if (hudTime >= 0.25 && hudVisible) {
+      hudTime = 0;
+      const s = world.streets.nearest(p.x, -p.z);
+      streetEl.textContent = s?.name ?? '';
+      streetEnEl.textContent = s?.nameEn ?? '';
+      const info = renderer.info.render;
+      const hh = Math.floor(atmosphere.hours), mm = String(Math.round((atmosphere.hours - hh) * 60)).padStart(2, '0');
+      perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles · ${Math.round(p.y)} m · ${hh}:${mm}`;
+    }
+  });
 }
 
 start().catch((err) => {

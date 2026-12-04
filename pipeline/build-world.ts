@@ -1,0 +1,474 @@
+// Phase 1: builds the game world for a district from the map snapshot.
+// Usage: node pipeline/build-world.ts [districtId]
+// Output: public/world/<id>/
+//   manifest.json   what there is to load
+//   tiles/X_Y.glb   detailed ground for one 128 m tile: asphalt, kerbs, sidewalks, paths, stairs, markings, terrain
+//   far.glb         low-detail terrain for the whole area and every building
+//   overview.json   streets and land cover, for the distant ground picture and the street-name display
+//   height.bin      ground height on a 10 m grid
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { ROOT, districtArg, loadDistrict, loadWorld, osmSnapshotPath } from './lib/config.ts';
+import { loadOsm } from './lib/osm.ts';
+import { makeProjection } from './lib/projection.ts';
+import { buildBaseTerrain } from './lib/terrain.ts';
+import { extractAreas, extractBuildings, r2 } from './lib/features.ts';
+import { loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
+import type { Street } from './lib/streets.ts';
+import { COVER, buildCover, buildGround, coverAt, rasterNormal, sampleRaster } from './lib/ground.ts';
+import { area, bufferLine, clean, difference, grow, intersect, rawRegion, rectRegion, ringRegion, toPolygons, union } from './lib/clip.ts';
+import type { Polygon, Region } from './lib/clip.ts';
+import { Mesh, surface, walls } from './lib/mesh.ts';
+import type { Rgb } from './lib/mesh.ts';
+import { writeGlb } from './lib/glb.ts';
+import type { GlbMesh } from './lib/glb.ts';
+import { buildBridge, buildLaneLines, buildSteps, buildZebra, stepsOutline } from './lib/details.ts';
+import { centroid, oriented, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
+import type { Pt, Ring } from '../src/shared/geom.ts';
+
+const CURB = 0.15; // kerb height, metres
+const CURB_WIDTH = 0.18;
+const CORNER_RADIUS = 2.5; // kerb radius at street corners
+const NEAR_MARGIN = 130; // detailed tiles extend this far beyond the district boundary
+const FAR_CELL = 16;
+// Every ground surface is split to the same edge length, so neighbouring
+// surfaces share their edge points and no gaps open between them.
+const MAX_EDGE = 8;
+
+const t0 = performance.now();
+const world = loadWorld();
+const district = loadDistrict(districtArg());
+const proj = makeProjection(world);
+const osm = loadOsm(osmSnapshotPath(district), proj);
+const TILE = world.tileSize;
+
+// ---------------------------------------------------------------- ground
+const base = buildBaseTerrain(district, proj);
+const bm = base.hf.meta;
+const X0 = bm.originX, Y0 = bm.originY, X1 = X0 + (bm.cols - 1) * bm.cell, Y1 = Y0 + (bm.rows - 1) * bm.cell;
+const inGrid = ([x, y]: Pt): boolean => x >= X0 && x <= X1 && y >= Y0 && y <= Y1;
+
+const streets = loadStreets(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json')).filter((s) => s.pts.some(inGrid));
+// Heights in two passes. Streets for cars come first and shape the ground;
+// paths, stairs and sidewalks are then solved on that reshaped ground and
+// pinned to the streets wherever they meet them, so a stair ends level with its street.
+const driving = streets.filter((s) => s.kind === 'drive'), walking = streets.filter((s) => s.kind !== 'drive');
+const streetNodes = solveElevations(driving, (x, y) => base.hf.sample(x, y));
+const roadGround = buildGround(base.hf, driving);
+solveElevations(walking, (x, y) => sampleRaster(roadGround, x, y), streetNodes);
+const ground = buildGround(base.hf, streets);
+const H = (x: number, y: number): number => sampleRaster(ground, x, y);
+const N = (x: number, y: number): [number, number, number] => rasterNormal(ground, x, y);
+
+const areas = extractAreas(osm, inGrid);
+const ringOf = (f: number[]): Ring => {
+  const r: Ring = [];
+  for (let i = 0; i < f.length; i += 2) r.push([f[i], f[i + 1]]);
+  return r;
+};
+const COVER_OF: Record<string, number | undefined> = {
+  park: COVER.grass, green: COVER.grass, pitch: COVER.grass, cemetery: COVER.grass, wood: COVER.wood,
+  play: COVER.bare, construction: COVER.bare,
+};
+const { footprints } = extractBuildings(osm, { sample: H }, resolve(ROOT, 'districts', district.id, 'overrides/buildings.json'), inGrid);
+// Unmapped ground is bare earth around buildings and streets, rough grass everywhere else.
+const builtUp: { x: number; y: number; r: number }[] = [];
+for (const f of footprints) {
+  const c = centroid(f.outer);
+  builtUp.push({ x: c[0], y: c[1], r: Math.sqrt(f.area / Math.PI) + 22 });
+}
+for (const s of streets) {
+  if (s.kind !== 'drive') continue;
+  for (const [x, y] of s.line) builtUp.push({ x, y, r: 18 });
+}
+const cover = buildCover(ground, areas.filter((a) => COVER_OF[a.kind] !== undefined).map((a) => ({ kind: COVER_OF[a.kind]!, outer: a.outer, holes: a.holes })), builtUp);
+console.log(`ground: ${ground.cols} x ${ground.rows} cells of ${ground.cell} m, ${streets.length} streets (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+
+// ---------------------------------------------------------------- tiles
+const tileOf = (v: number): number => Math.floor(v / TILE);
+const key = (ix: number, iy: number): string => `${ix}_${iy}`;
+const IX0 = tileOf(X0), IX1 = tileOf(X1 - 0.01), IY0 = tileOf(Y0), IY1 = tileOf(Y1 - 0.01);
+
+const boundaryRel = osm.relations.find((r) => r.id === district.boundaryRelation);
+if (!boundaryRel) throw new Error(`Boundary relation ${district.boundaryRelation} is not in the snapshot`);
+const boundary = osm.polygons(boundaryRel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)))[0].outer;
+const nearZone = grow(ringRegion(boundary), NEAR_MARGIN);
+const nearTiles: [number, number][] = [];
+for (let iy = IY0; iy <= IY1; iy++) {
+  for (let ix = IX0; ix <= IX1; ix++) {
+    const x0 = ix * TILE, y0 = iy * TILE;
+    if (x0 < X0 || y0 < Y0 || x0 + TILE > X1 || y0 + TILE > Y1) continue;
+    if (area(intersect(rectRegion(x0, y0, x0 + TILE, y0 + TILE), nearZone)) > 1) nearTiles.push([ix, iy]);
+  }
+}
+
+// ---------------------------------------------------------------- what lies in each tile
+interface Item {
+  /** carriageway, paved strip beside a street, mapped sidewalk line, paved path, dirt path, stairs */
+  kind: 'road' | 'pave' | 'sidewalk' | 'path' | 'dirt' | 'steps';
+  line: Pt[];
+  half: number;
+  street: Street;
+}
+const SEARCH = CORNER_RADIUS + 8;
+const index = new Map<string, Item[]>();
+const polyIndex = new Map<string, { kind: string; region: Region; level?: number }[]>();
+const put = <K, T>(map: Map<K, T[]>, k: K, v: T): void => {
+  let list = map.get(k);
+  if (!list) map.set(k, (list = []));
+  list.push(v);
+};
+function addItem(item: Item): void {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of item.line) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const pad = item.half + SEARCH;
+  for (let ix = tileOf(x0 - pad); ix <= tileOf(x1 + pad); ix++) for (let iy = tileOf(y0 - pad); iy <= tileOf(y1 + pad); iy++) put(index, key(ix, iy), item);
+}
+for (const s of streets) {
+  if (s.kind === 'drive') {
+    if (s.bridge) continue;
+    addItem({ kind: 'road', line: offsetLine(s.pts, (s.halfL - s.halfR) / 2), half: (s.halfL + s.halfR) / 2, street: s });
+    if (s.paveL > s.halfL + 0.01 || s.paveR > s.halfR + 0.01) {
+      addItem({ kind: 'pave', line: offsetLine(s.pts, (s.paveL - s.paveR) / 2), half: (s.paveL + s.paveR) / 2, street: s });
+    }
+  } else if (s.kind === 'sidewalk') addItem({ kind: 'sidewalk', line: s.pts, half: s.halfL, street: s });
+  else if (s.kind === 'steps') addItem({ kind: 'steps', line: stepsOutline(s), half: 0, street: s });
+  else addItem({ kind: s.dirt ? 'dirt' : 'path', line: s.pts, half: s.halfL, street: s });
+}
+// Mapped areas that are paved or water.
+for (const a of areas) {
+  if (a.kind !== 'parking' && a.kind !== 'plaza' && a.kind !== 'water') continue;
+  const outer = ringOf(a.outer);
+  let region = ringRegion(outer);
+  for (const h of a.holes ?? []) region = difference(region, ringRegion(ringOf(h)));
+  let level: number | undefined;
+  if (a.kind === 'water') {
+    level = Infinity;
+    for (const [x, y] of outer) level = Math.min(level, H(x, y));
+    level -= 0.1;
+  }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of outer) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  for (let ix = tileOf(x0 - SEARCH); ix <= tileOf(x1 + SEARCH); ix++) for (let iy = tileOf(y0 - SEARCH); iy <= tileOf(y1 + SEARCH); iy++) put(polyIndex, key(ix, iy), { kind: a.kind, region, level });
+}
+
+/** The parts of a line that pass near a rectangle. */
+function runs(line: Pt[], x0: number, y0: number, x1: number, y1: number): Pt[][] {
+  const out: Pt[][] = [];
+  let cur: Pt[] | null = null;
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i];
+    if (Math.max(a[0], b[0]) >= x0 && Math.min(a[0], b[0]) <= x1 && Math.max(a[1], b[1]) >= y0 && Math.min(a[1], b[1]) <= y1) {
+      if (!cur) out.push((cur = [a]));
+      cur.push(b);
+    } else cur = null;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- markings: where lines stop
+const driveMain = streets.filter((s) => s.kind === 'drive' && s.cls !== 'service' && !s.bridge);
+const nodeUse = new Map<number, { s: Street; i: number }[]>();
+for (const s of driveMain) s.nodeIds.forEach((id, i) => put(nodeUse, id, { s, i }));
+const arcAt = (s: Street): number[] => {
+  const arc = [0];
+  for (let i = 1; i < s.pts.length; i++) arc.push(arc[i - 1] + Math.hypot(s.pts[i][0] - s.pts[i - 1][0], s.pts[i][1] - s.pts[i - 1][1]));
+  return arc;
+};
+const zebraNodes = new Set<number>();
+for (const n of osm.nodes.values()) {
+  const t = n.tags;
+  if (!t || t.highway !== 'crossing') continue;
+  if (t.crossing === 'unmarked' || t.crossing === 'no' || t['crossing:markings'] === 'no') continue;
+  zebraNodes.add(n.id);
+}
+function lineGaps(s: Street): [number, number][] {
+  const arc = arcAt(s), gaps: [number, number][] = [];
+  s.nodeIds.forEach((id, i) => {
+    if (zebraNodes.has(id)) gaps.push([arc[i] - 2.5, arc[i] + 2.5]);
+    const others = (nodeUse.get(id) ?? []).filter((u) => u.s !== s);
+    if (!others.length) return;
+    const end = i === 0 || i === s.pts.length - 1;
+    // Two ways meeting end to end are the same street carrying on.
+    if (end && others.length === 1 && (others[0].i === 0 || others[0].i === others[0].s.pts.length - 1)) return;
+    const clear = Math.min(16, Math.max(...others.map((u) => Math.max(u.s.halfL, u.s.halfR))) + 3.5);
+    gaps.push([arc[i] - clear, arc[i] + clear]);
+  });
+  return gaps;
+}
+
+// ---------------------------------------------------------------- build the tiles
+const outDir = resolve(ROOT, 'public/world', district.id);
+rmSync(resolve(outDir, 'tiles'), { recursive: true, force: true });
+mkdirSync(resolve(outDir, 'tiles'), { recursive: true });
+
+const COVER_COLOR: Rgb[] = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0]];
+const midTile = (s: Street): string => {
+  const p = s.line[Math.floor(s.line.length / 2)];
+  return key(tileOf(p[0]), tileOf(p[1]));
+};
+const byMidTile = new Map<string, Street[]>();
+for (const s of streets) if (s.kind === 'steps' || (s.kind === 'drive' && s.bridge)) put(byMidTile, midTile(s), s);
+const zebrasByTile = new Map<string, { s: Street; i: number }[]>();
+for (const s of driveMain) {
+  s.nodeIds.forEach((id, i) => {
+    if (zebraNodes.has(id)) put(zebrasByTile, key(tileOf(s.pts[i][0]), tileOf(s.pts[i][1])), { s, i });
+  });
+}
+const linesByTile = new Map<string, Street[]>();
+for (const s of driveMain) {
+  const seen = new Set<string>();
+  for (const [x, y] of s.pts) seen.add(key(tileOf(x), tileOf(y)));
+  // Each street's lines are painted once, by the tile where it starts.
+  put(linesByTile, [...seen][0], s);
+}
+
+const manifestTiles: { ix: number; iy: number; triangles: number; minH: number; maxH: number }[] = [];
+let tileBytes = 0, tileTriangles = 0;
+const totals: Record<string, number> = {};
+
+for (const [ix, iy] of nearTiles) {
+  const k = key(ix, iy);
+  const x0 = ix * TILE, y0 = iy * TILE, x1 = x0 + TILE, y1 = y0 + TILE;
+  const rect = rectRegion(x0, y0, x1, y1);
+  const items = index.get(k) ?? [];
+  const polys = polyIndex.get(k) ?? [];
+
+  const buffers = (kind: Item['kind']): Region => {
+    const parts: Region[] = [];
+    for (const it of items) {
+      if (it.kind !== kind) continue;
+      const pad = it.half + SEARCH;
+      for (const run of runs(it.line, x0 - pad, y0 - pad, x1 + pad, y1 + pad)) parts.push(bufferLine(run, it.half));
+    }
+    return parts.length ? union(...parts) : [];
+  };
+  const mapped = (kind: string): Region => union(...polys.filter((p) => p.kind === kind).map((p) => p.region));
+
+  // Carriageway, with rounded kerb corners where streets meet.
+  const roadRaw = union(buffers('road'), mapped('parking'));
+  const C = clean(grow(grow(roadRaw, CORNER_RADIUS), -CORNER_RADIUS));
+  const Cg = grow(C, CURB_WIDTH);
+  const P = clean(union(buffers('pave'), buffers('sidewalk')));
+  const T = union(...items.filter((it) => it.kind === 'steps').map((it) => rawRegion(it.line)));
+  const W = mapped('water');
+  const pathRaw = clean(union(buffers('path'), mapped('plaza')));
+  const dirtRaw = clean(buffers('dirt'));
+
+  const raised = difference(difference(P, C), T); // kerb and sidewalk together
+  const regions = {
+    asphalt: intersect(C, rect),
+    curb: intersect(intersect(raised, Cg), rect),
+    sidewalk: intersect(difference(raised, Cg), rect),
+    footpath: intersect(difference(pathRaw, union(C, P, T, W)), rect),
+    dirtpath: intersect(difference(dirtRaw, union(C, P, T, W, pathRaw)), rect),
+    terrain: difference(rect, union(C, P, T, W, pathRaw, dirtRaw)),
+  };
+
+  const meshes: Record<string, Mesh> = {
+    terrain: new Mesh(true), asphalt: new Mesh(), sidewalk: new Mesh(), curb: new Mesh(), footpath: new Mesh(),
+    dirtpath: new Mesh(), water: new Mesh(), steps: new Mesh(), ramp: new Mesh(), marking: new Mesh(), concrete: new Mesh(),
+  };
+  const raisedH = (x: number, y: number): number => H(x, y) + CURB;
+  const EPS = 0.02;
+  const onBorder = (a: Pt, b: Pt): boolean =>
+    (Math.abs(a[0] - x0) < EPS && Math.abs(b[0] - x0) < EPS) || (Math.abs(a[0] - x1) < EPS && Math.abs(b[0] - x1) < EPS) ||
+    (Math.abs(a[1] - y0) < EPS && Math.abs(b[1] - y0) < EPS) || (Math.abs(a[1] - y1) < EPS && Math.abs(b[1] - y1) < EPS);
+
+  for (const p of toPolygons(regions.asphalt)) surface(meshes.asphalt, p, { height: H, normal: N, maxEdge: MAX_EDGE });
+  for (const p of toPolygons(regions.sidewalk)) surface(meshes.sidewalk, p, { height: raisedH, normal: N, maxEdge: MAX_EDGE });
+  for (const p of toPolygons(regions.curb, 0.01)) surface(meshes.curb, p, { height: raisedH, normal: N, maxEdge: MAX_EDGE });
+  // Kerb faces, and the back edge of the sidewalk where it stands above the ground.
+  for (const p of toPolygons(intersect(raised, rect), 0.01)) {
+    walls(meshes.curb, p, { top: raisedH, bottom: (x, y) => H(x, y) - 0.05, skip: onBorder, maxEdge: MAX_EDGE });
+  }
+  for (const p of toPolygons(regions.footpath)) surface(meshes.footpath, p, { height: H, normal: N, maxEdge: MAX_EDGE });
+  for (const p of toPolygons(regions.dirtpath)) surface(meshes.dirtpath, p, { height: H, normal: N, maxEdge: MAX_EDGE });
+  for (const p of toPolygons(regions.terrain)) {
+    surface(meshes.terrain, p, { height: H, normal: N, maxEdge: MAX_EDGE, color: (x, y) => COVER_COLOR[coverAt(cover, x, y)] });
+  }
+  for (const w of polys) {
+    if (w.kind !== 'water') continue;
+    const level = w.level!;
+    for (const p of toPolygons(intersect(difference(w.region, union(C, P)), rect))) {
+      surface(meshes.water, p, { height: () => level, normal: () => [0, 1, 0], maxEdge: 1e9 });
+    }
+  }
+  for (const s of byMidTile.get(k) ?? []) {
+    if (s.kind === 'steps') buildSteps(s, meshes.steps, meshes.ramp);
+    else buildBridge(s, meshes.asphalt, meshes.concrete);
+  }
+  for (const s of linesByTile.get(k) ?? []) buildLaneLines(s, lineGaps(s), meshes.marking, H);
+  for (const z of zebrasByTile.get(k) ?? []) buildZebra(z.s, z.i, meshes.marking, H);
+
+  let minH = Infinity, maxH = -Infinity;
+  for (const m of Object.values(meshes)) {
+    for (let i = 1; i < m.pos.length; i += 3) { minH = Math.min(minH, m.pos[i]); maxH = Math.max(maxH, m.pos[i]); }
+  }
+  const list: GlbMesh[] = [
+    { name: 'terrain', mesh: meshes.terrain, collide: true },
+    { name: 'asphalt', mesh: meshes.asphalt, collide: true },
+    { name: 'sidewalk', mesh: meshes.sidewalk, collide: true },
+    { name: 'curb', mesh: meshes.curb, collide: true },
+    { name: 'footpath', mesh: meshes.footpath, collide: true },
+    { name: 'dirtpath', mesh: meshes.dirtpath, collide: true },
+    { name: 'water', mesh: meshes.water, collide: true },
+    { name: 'concrete', mesh: meshes.concrete, collide: true },
+    { name: 'steps', mesh: meshes.steps, collide: false },
+    { name: 'ramp', mesh: meshes.ramp, collide: true, visible: false },
+    { name: 'marking', mesh: meshes.marking, collide: false },
+  ];
+  const file = resolve(outDir, 'tiles', `${k}.glb`);
+  const triangles = await writeGlb(file, [x0 + TILE / 2, Math.round(minH), -(y0 + TILE / 2)], list, true);
+  for (const m of list) totals[m.name] = (totals[m.name] ?? 0) + m.mesh.idx.length / 3;
+  tileBytes += statSync(file).size;
+  tileTriangles += triangles;
+  manifestTiles.push({ ix, iy, triangles, minH: r2(minH), maxH: r2(maxH) });
+}
+console.log(`tiles: ${nearTiles.length} written, ${(tileBytes / 1e6).toFixed(1)} MB, ${Math.round(tileTriangles / 1000)}k triangles (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+
+// ---------------------------------------------------------------- far: terrain and buildings
+const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const hex = (h: string): Rgb => [lin(parseInt(h.slice(1, 3), 16) / 255), lin(parseInt(h.slice(3, 5), 16) / 255), lin(parseInt(h.slice(5, 7), 16) / 255)];
+// Plaster and stone tones seen on Vake facades; a first pass until Phase 2 gives buildings real facades.
+const WALLS = ['#d9cdb8', '#cfc6b4', '#c9b79c', '#d8c3a5', '#bfb5a2', '#c7a98f', '#b9b3a8', '#e0d6c2', '#a89f91', '#c2b59b', '#d2bfa6', '#b7a48c'].map(hex);
+const ROOFS_LOW = ['#8a5a44', '#7c4f3f', '#6f6a64', '#8f6652'].map(hex);
+const ROOF_FLAT = hex('#5f5d5a');
+
+const farTerrain = new Mesh();
+const terrainRanges: Record<string, [number, number]> = {};
+const clampX = (x: number): number => Math.min(X1, Math.max(X0, x)), clampY = (y: number): number => Math.min(Y1, Math.max(Y0, y));
+for (let iy = IY0; iy <= IY1; iy++) {
+  for (let ix = IX0; ix <= IX1; ix++) {
+    const start = farTerrain.idx.length;
+    const n = TILE / FAR_CELL, first = farTerrain.pos.length / 3;
+    for (let j = 0; j <= n; j++) {
+      for (let i = 0; i <= n; i++) {
+        const x = clampX(ix * TILE + i * FAR_CELL), y = clampY(iy * TILE + j * FAR_CELL);
+        farTerrain.vertex(x, y, H(x, y), N(x, y));
+      }
+    }
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const a = first + j * (n + 1) + i, b = a + 1, c = a + n + 2, d = a + n + 1;
+        farTerrain.idx.push(a, b, c, a, c, d);
+      }
+    }
+    terrainRanges[key(ix, iy)] = [start, farTerrain.idx.length - start];
+  }
+}
+
+const solid = footprints.filter((f) => !f.b.replaced);
+const buildingTile = new Map<string, typeof solid>();
+for (const f of solid) {
+  const c = centroid(f.outer);
+  put(buildingTile, key(tileOf(c[0]), tileOf(c[1])), f);
+}
+const farBuildings = new Mesh(true);
+const buildingRanges: Record<string, [number, number]> = {};
+for (const [k, list] of buildingTile) {
+  const start = farBuildings.idx.length;
+  for (const f of list) {
+    const b = f.b;
+    const outer = oriented(f.outer, true), holes = f.holes.map((h) => oriented(h, false));
+    let sum = 0, low = Infinity;
+    for (const [x, y] of outer) {
+      const g = H(x, y);
+      sum += g;
+      low = Math.min(low, g);
+    }
+    const groundLevel = sum / outer.length;
+    const top = groundLevel + b.h;
+    const bottom = b.minH > 0 ? groundLevel + b.minH : low - 1;
+    const pick = Math.abs(b.id * 2654435761) >>> 0;
+    const wall = WALLS[pick % WALLS.length];
+    const roof = (b.levels ?? 9) <= 3 ? ROOFS_LOW[(pick >>> 8) % ROOFS_LOW.length] : ROOF_FLAT;
+    const poly: Polygon = { outer, holes };
+    walls(farBuildings, poly, { top: () => top, bottom: () => bottom, color: wall });
+    surface(farBuildings, poly, { height: () => top, normal: () => [0, 1, 0], maxEdge: 1e9, color: () => roof });
+  }
+  buildingRanges[k] = [start, farBuildings.idx.length - start];
+}
+const farFile = resolve(outDir, 'far.glb');
+const farTriangles = await writeGlb(farFile, [Math.round((X0 + X1) / 2), Math.round(base.minH), -Math.round((Y0 + Y1) / 2)], [
+  { name: 'far_terrain', mesh: farTerrain, collide: false, extras: { ranges: terrainRanges } },
+  { name: 'far_buildings', mesh: farBuildings, collide: true, extras: { ranges: buildingRanges } },
+]);
+
+// ---------------------------------------------------------------- overview, heights, manifest
+const r1 = (v: number): number => Math.round(v * 10) / 10;
+const flat1 = (pts: Pt[]): number[] => pts.flatMap(([x, y]) => [r1(x), r1(y)]);
+const overview = {
+  extent: [X0, Y0, X1, Y1],
+  areas: areas.map((a) => ({ kind: a.kind, outer: a.outer.map(r1), holes: a.holes?.map((h) => h.map(r1)) })),
+  streets: streets.filter((s) => s.kind !== 'sidewalk').map((s) => ({
+    kind: s.kind, cls: s.cls, name: s.name, nameEn: s.nameEn, dirt: s.dirt || undefined,
+    hl: r1(s.halfL), hr: r1(s.halfR), pl: r1(s.paveL), pr: r1(s.paveR), pts: flat1(s.pts),
+  })),
+};
+const overviewJson = JSON.stringify(overview);
+writeFileSync(resolve(outDir, 'overview.json'), overviewJson);
+
+const heights = new Float32Array(bm.cols * bm.rows);
+for (let j = 0; j < bm.rows; j++) for (let i = 0; i < bm.cols; i++) heights[j * bm.cols + i] = H(X0 + i * bm.cell, Y0 + j * bm.cell);
+writeFileSync(resolve(outDir, 'height.bin'), Buffer.from(heights.buffer));
+// Land cover at half resolution, for the picture on the distant ground.
+const coverOut = { cols: Math.ceil(cover.cols / 2), rows: Math.ceil(cover.rows / 2), cell: cover.cell * 2 };
+const coverBytes = new Uint8Array(coverOut.cols * coverOut.rows);
+for (let j = 0; j < coverOut.rows; j++) for (let i = 0; i < coverOut.cols; i++) coverBytes[j * coverOut.cols + i] = cover.data[j * 2 * cover.cols + i * 2];
+writeFileSync(resolve(outDir, 'cover.bin'), coverBytes);
+
+const places = district.places.map((v) => {
+  const [x, y] = proj.toLocal(v.lon, v.lat);
+  return { name: v.name, x: r2(x), y: r2(y), heading: v.heading, spawn: v.spawn };
+});
+const spawn = places.find((v) => v.spawn) ?? places[0];
+const manifest = {
+  district: { id: district.id, name: district.name },
+  generatedAt: new Date().toISOString(),
+  osmDataAsOf: osm.dataAsOf,
+  credits: 'Map data © OpenStreetMap contributors (ODbL). Elevation: NASA SRTM.',
+  origin: world.origin,
+  corners: base.corners,
+  tileSize: TILE,
+  extent: [X0, Y0, X1, Y1],
+  height: { file: 'height.bin', cols: bm.cols, rows: bm.rows, cell: bm.cell, originX: X0, originY: Y0, minH: r2(base.minH), maxH: r2(base.maxH) },
+  cover: { file: 'cover.bin', ...coverOut },
+  far: 'far.glb',
+  overview: 'overview.json',
+  spawn: { x: spawn.x, y: spawn.y, heading: spawn.heading },
+  places: places.map(({ name, x, y, heading }) => ({ name, x, y, heading })),
+  tiles: manifestTiles,
+};
+writeFileSync(resolve(outDir, 'manifest.json'), JSON.stringify(manifest));
+
+// ---------------------------------------------------------------- report
+console.log(`far.glb ${(statSync(farFile).size / 1e6).toFixed(1)} MB, ${Math.round(farTriangles / 1000)}k triangles; overview.json ${(overviewJson.length / 1e6).toFixed(1)} MB`);
+console.log('triangles by surface:', Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round(v)])));
+
+// Width table for the named main streets (step 1.1).
+const table = new Map<string, { len: number; lanes: number[]; road: number[]; swL: number[]; swR: number[]; src: Set<string>; dual: boolean }>();
+for (const s of streets) {
+  if (s.kind !== 'drive' || !['primary', 'secondary', 'tertiary'].includes(s.cls) || !s.pts.some((p) => pointInRing(p, boundary))) continue;
+  const name = s.nameEn ?? s.name;
+  if (!name) continue;
+  let row = table.get(name);
+  if (!row) table.set(name, (row = { len: 0, lanes: [], road: [], swL: [], swR: [], src: new Set(), dual: false }));
+  const len = polylineLength(s.pts);
+  row.len += len;
+  const w = Math.max(1, Math.round(len / 10));
+  for (let i = 0; i < w; i++) {
+    row.lanes.push(s.lanes);
+    row.road.push(s.dual !== undefined ? s.dual + 2 * s.halfR : s.halfL + s.halfR);
+    row.swL.push(s.dual !== undefined ? s.paveR - s.halfR : s.paveL - s.halfL);
+    row.swR.push(s.paveR - s.halfR);
+  }
+  row.src.add(s.widthSource);
+  if (s.dual !== undefined) row.dual = true;
+}
+const med = (a: number[]): number => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+console.table([...table.entries()].sort((a, b) => b[1].len - a[1].len).slice(0, 24).map(([name, r]) => ({
+  street: name, 'length m': Math.round(r.len / (r.dual ? 2 : 1)), 'lanes each way': r.dual ? med(r.lanes) : '-', lanes: r.dual ? med(r.lanes) * 2 : med(r.lanes),
+  'asphalt m': r1(med(r.road)), 'sidewalk L m': r1(med(r.swL)), 'sidewalk R m': r1(med(r.swR)), from: [...r.src].join(', '),
+})));
+console.log(`done in ${((performance.now() - t0) / 1000).toFixed(1)} s`);

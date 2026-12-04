@@ -1,0 +1,94 @@
+// Step 1.8, first pass: sun, sky, shadows and haze for a given time of day.
+import * as THREE from 'three/webgpu';
+import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
+
+const RAD = Math.PI / 180;
+const SHADOW_DISTANCE = 320; // metres from the camera that get shadows
+
+export class Atmosphere {
+  readonly sun = new THREE.DirectionalLight(0xffffff, 3);
+  readonly ambient = new THREE.HemisphereLight(0xbfd4ee, 0x6b6558, 1);
+  /** Unit vector pointing at the sun. */
+  readonly sunDirection = new THREE.Vector3();
+  hours = 15;
+  private readonly sky = new SkyMesh();
+  private readonly scene: THREE.Scene;
+  private readonly latitude: number;
+  private readonly csm: CSMShadowNode;
+  private readonly fog = new THREE.Fog(0xc9d6e2, 300, 9000);
+
+  constructor(scene: THREE.Scene, latitude: number) {
+    this.scene = scene;
+    this.latitude = latitude;
+    this.sky.scale.setScalar(9000);
+    this.sky.turbidity.value = 5;
+    this.sky.rayleigh.value = 1.4;
+    this.sky.mieCoefficient.value = 0.004;
+    this.sky.mieDirectionalG.value = 0.82;
+    scene.add(this.sky, this.ambient, this.sun, this.sun.target);
+    scene.fog = this.fog;
+
+    const sun = this.sun;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 1600;
+    sun.shadow.bias = -0.00015;
+    sun.shadow.normalBias = 0.04;
+    // Three shadow maps at increasing distance, so shadows are sharp near the player.
+    this.csm = new CSMShadowNode(sun, { cascades: 3, maxFar: SHADOW_DISTANCE, mode: 'practical', lightMargin: 500 });
+    this.csm.fade = true;
+    sun.shadow.shadowNode = this.csm;
+    this.setTime(this.hours);
+  }
+
+  /** Local solar time in hours (0–24). The date is fixed at late spring. */
+  setTime(hours: number): void {
+    this.hours = ((hours % 24) + 24) % 24;
+    const lat = this.latitude * RAD, dec = 15 * RAD, hourAngle = (this.hours - 12) * 15 * RAD;
+    const sinEl = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(hourAngle);
+    const elevation = Math.asin(sinEl);
+    // Azimuth clockwise from north.
+    const azimuth = Math.atan2(-Math.sin(hourAngle) * Math.cos(dec), Math.sin(dec) * Math.cos(lat) - Math.cos(dec) * Math.sin(lat) * Math.cos(hourAngle));
+    const d = this.sunDirection.set(Math.sin(azimuth) * Math.cos(elevation), Math.sin(elevation), -Math.cos(azimuth) * Math.cos(elevation));
+    this.sky.sunPosition.value.copy(d);
+
+    const smooth = (a: number, b: number, v: number): number => {
+      const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    const el = elevation / RAD;
+    const day = smooth(-6, 8, el); // 0 at night, 1 in full daylight
+    const high = smooth(0, 30, el); // 0 with the sun on the horizon
+    this.sun.intensity = 3.4 * smooth(-1, 10, el);
+    this.sun.color.setRGB(1, 0.62 + 0.36 * high, 0.38 + 0.56 * high);
+    this.ambient.intensity = 0.4 + 1.0 * day;
+    this.ambient.color.setRGB(0.55 + 0.2 * day, 0.66 + 0.17 * day, 0.9);
+    this.ambient.groundColor.setRGB(0.42, 0.4, 0.35);
+    this.fog.color.setRGB(0.05 + 0.72 * day, 0.07 + 0.76 * day, 0.12 + 0.76 * day);
+    // The moon stands in for the sun at night so the scene keeps a soft light.
+    if (el < -1) {
+      d.set(-d.x, Math.max(0.35, -d.y), -d.z).normalize();
+      this.sun.intensity = 0.45;
+      this.sun.color.setRGB(0.6, 0.7, 1);
+    }
+  }
+
+  /** Keeps the sky and the light centred on the camera. */
+  update(camera: THREE.Camera): void {
+    this.sky.position.copy(camera.position);
+    this.sun.target.position.copy(camera.position);
+    this.sun.position.copy(camera.position).addScaledVector(this.sunDirection, 1000);
+    this.sun.target.updateMatrixWorld();
+  }
+
+  /** Call when the view changes shape. */
+  resize(): void {
+    if (this.csm.camera) this.csm.updateFrustums();
+  }
+
+  dispose(): void {
+    this.scene.remove(this.sky, this.ambient, this.sun, this.sun.target);
+  }
+}

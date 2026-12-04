@@ -1,0 +1,214 @@
+// Steps 1.3–1.4 geometry that is built along street lines rather than from
+// regions: stairs, painted markings, zebra crossings and bridge decks.
+import type { Pt } from '../../src/shared/geom.ts';
+import type { Mesh, P3 } from './mesh.ts';
+import { LANE_WIDTH, offsetLine } from './streets.ts';
+import type { Street } from './streets.ts';
+
+type Height = (x: number, y: number) => number;
+const UP: [number, number, number] = [0, 1, 0];
+
+/** A polyline with a lookup by distance along it. */
+class Path {
+  readonly arc: number[] = [0];
+  readonly pts: Pt[];
+  constructor(pts: Pt[]) {
+    this.pts = pts;
+    for (let i = 1; i < pts.length; i++) this.arc.push(this.arc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  }
+  get length(): number {
+    return this.arc[this.arc.length - 1];
+  }
+  /** Segment index and position within it for a distance along the line. */
+  locate(a: number): [number, number] {
+    const arc = this.arc;
+    let lo = 0, hi = arc.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (arc[mid] <= a) lo = mid;
+      else hi = mid - 1;
+    }
+    const span = arc[lo + 1] - arc[lo];
+    return [lo, span > 1e-9 ? Math.min(1, Math.max(0, (a - arc[lo]) / span)) : 0];
+  }
+}
+const lerpPt = (line: Pt[], i: number, t: number): Pt => [line[i][0] + (line[i + 1][0] - line[i][0]) * t, line[i][1] + (line[i + 1][1] - line[i][1]) * t];
+
+/** The outline of a stair run, used to cut it out of the ground. */
+export function stepsOutline(s: Street): Pt[] {
+  return [...offsetLine(s.line, s.halfL), ...offsetLine(s.line, -s.halfR).reverse()];
+}
+
+/** Visible treads and risers, plus a smooth ramp for the physics. */
+export function buildSteps(s: Street, visual: Mesh, ramp: Mesh): void {
+  const path = new Path(s.line), z = s.z, len = path.length;
+  if (len < 0.5) return;
+  const L = offsetLine(s.line, s.halfL), R = offsetLine(s.line, -s.halfR);
+  const at = (a: number): { l: Pt; r: Pt; z: number } => {
+    const [i, t] = path.locate(a);
+    return { l: lerpPt(L, i, t), r: lerpPt(R, i, t), z: z[i] + (z[i + 1] - z[i]) * t };
+  };
+  // Tread edges: one wherever the path has climbed another riser's height, so
+  // every riser is the same and level stretches become landings.
+  let climb = 0;
+  for (let i = 1; i < z.length; i++) climb += Math.abs(z[i] - z[i - 1]);
+  const riser = climb / Math.max(1, Math.round(climb / 0.16));
+  const edges: number[] = [0];
+  let acc = 0, next = riser;
+  for (let i = 1; i < z.length && riser > 0.01; i++) {
+    const dz = Math.abs(z[i] - z[i - 1]), seg = path.arc[i] - path.arc[i - 1];
+    while (acc + dz >= next - 1e-9 && dz > 0) {
+      const a = path.arc[i - 1] + (seg * (next - acc)) / dz;
+      // Very steep stretches would give treads too short to stand on: skip an edge there.
+      if (a - edges[edges.length - 1] >= 0.24 && len - a >= 0.24) edges.push(a);
+      next += riser;
+    }
+    acc += dz;
+  }
+  edges.push(len);
+
+  let prev = at(0), prevLevel: number | null = null;
+  for (let k = 1; k < edges.length; k++) {
+    const next = at(edges[k]), level = Math.max(prev.z, next.z);
+    let dx = (next.l[0] + next.r[0] - prev.l[0] - prev.r[0]) / 2, dy = (next.l[1] + next.r[1] - prev.l[1] - prev.r[1]) / 2;
+    const dl = Math.hypot(dx, dy) || 1;
+    dx /= dl; dy /= dl;
+    const back: [number, number, number] = [-dx, 0, dy], fwd: [number, number, number] = [dx, 0, -dy];
+    visual.quad([...prev.l, level], [...prev.r, level], [...next.r, level], [...next.l, level], UP);
+    // Riser at the near edge of this tread.
+    const from = prevLevel ?? prev.z;
+    if (Math.abs(level - from) > 0.005) {
+      const lo = Math.min(from, level), hi = Math.max(from, level);
+      visual.quad([...prev.l, lo], [...prev.r, lo], [...prev.r, hi], [...prev.l, hi], level > from ? back : fwd);
+    }
+    if (k === edges.length - 1 && level > next.z + 0.005) {
+      visual.quad([...next.l, next.z], [...next.r, next.z], [...next.r, level], [...next.l, level], fwd);
+    }
+    // Side faces, down into the ground.
+    const base = Math.min(prev.z, next.z) - 0.4;
+    visual.quad([...prev.l, base], [...next.l, base], [...next.l, level], [...prev.l, level], [-dy, 0, -dx]);
+    visual.quad([...prev.r, base], [...next.r, base], [...next.r, level], [...prev.r, level], [dy, 0, dx]);
+    prev = next;
+    prevLevel = level;
+  }
+  const lift = Math.min(0.08, riser / 2);
+  for (let i = 1; i < s.line.length; i++) {
+    ramp.quad([...L[i - 1], z[i - 1] + lift], [...R[i - 1], z[i - 1] + lift], [...R[i], z[i] + lift], [...L[i], z[i] + lift], UP);
+  }
+}
+
+/** A painted strip lying on the road between two distances along a street, at a sideways offset. */
+function paint(mesh: Mesh, path: Path, side: Pt[], a0: number, a1: number, width: number, H: Height): void {
+  const LIFT = 0.035;
+  for (let a = a0; a < a1 - 0.01;) {
+    const b = Math.min(a1, a + 3);
+    const [i0, t0] = path.locate(a), [i1, t1] = path.locate(b);
+    const p = lerpPt(side, i0, t0), q = lerpPt(side, i1, t1);
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (l > 0.01) {
+      const nx = (-(q[1] - p[1]) / l) * (width / 2), ny = ((q[0] - p[0]) / l) * (width / 2);
+      const c: Pt[] = [[p[0] - nx, p[1] - ny], [q[0] - nx, q[1] - ny], [q[0] + nx, q[1] + ny], [p[0] + nx, p[1] + ny]];
+      const v = c.map(([x, y]): P3 => [x, y, H(x, y) + LIFT]);
+      mesh.quad(v[0], v[1], v[2], v[3], UP);
+    }
+    a = b;
+  }
+}
+
+export interface Junction { node: number; clear: number }
+
+/**
+ * Lane lines for one street.
+ * `gaps` are stretches [from, to] along the street where nothing is painted (junctions, crossings).
+ */
+export function buildLaneLines(s: Street, gaps: [number, number][], mesh: Mesh, H: Height): void {
+  if (s.bridge) return;
+  const main = s.cls === 'primary' || s.cls === 'secondary' || s.cls === 'trunk';
+  const minor = s.cls === 'tertiary' || ((s.cls === 'residential' || s.cls === 'unclassified') && s.lanesKnown);
+  if (!main && !minor) return;
+  const path = new Path(s.pts);
+  // Free stretches between the gaps.
+  const sorted = [...gaps].sort((a, b) => a[0] - b[0]);
+  const free: [number, number][] = [];
+  let cursor = 1.5;
+  for (const [g0, g1] of sorted) {
+    if (g0 > cursor + 2) free.push([cursor, g0]);
+    cursor = Math.max(cursor, g1);
+  }
+  if (path.length - 1.5 > cursor + 2) free.push([cursor, path.length - 1.5]);
+  if (!free.length) return;
+
+  const lines: { d: number; dashed: boolean }[] = [];
+  if (s.oneway) {
+    for (let k = 1; k < s.lanes; k++) lines.push({ d: (k - s.lanes / 2) * LANE_WIDTH, dashed: true });
+    // The middle of a divided road whose two halves share one surface.
+    if (s.dual !== undefined) lines.push({ d: s.halfL - 0.16, dashed: false });
+  } else if (s.lanes >= 2) {
+    if (s.lanes >= 4) lines.push({ d: 0.16, dashed: false }, { d: -0.16, dashed: false });
+    else lines.push({ d: 0, dashed: !main });
+    for (let k = 1; k < Math.floor(s.lanes / 2); k++) lines.push({ d: k * LANE_WIDTH, dashed: true }, { d: -k * LANE_WIDTH, dashed: true });
+  }
+  for (const { d, dashed } of lines) {
+    if (d > s.halfL - 0.1 || -d > s.halfR - 0.1) continue;
+    const side = d === 0 ? s.pts : offsetLine(s.pts, d);
+    for (const [f0, f1] of free) {
+      if (!dashed) paint(mesh, path, side, f0, f1, 0.12, H);
+      else for (let a = f0; a + 3 <= f1; a += 9) paint(mesh, path, side, a, a + 3, 0.12, H);
+    }
+  }
+}
+
+/** Zebra stripes across a street at one of its points. */
+export function buildZebra(s: Street, index: number, mesh: Mesh, H: Height): void {
+  const p = s.pts[index], a = s.pts[Math.max(0, index - 1)], b = s.pts[Math.min(s.pts.length - 1, index + 1)];
+  let dx = b[0] - a[0], dy = b[1] - a[1];
+  const l = Math.hypot(dx, dy);
+  if (l < 0.01) return;
+  dx /= l; dy /= l;
+  const nx = -dy, ny = dx; // left
+  const STRIPE = 0.4, PITCH = 0.9, LENGTH = 3;
+  const from = -s.halfR + 0.35, to = s.halfL - (s.dual !== undefined ? 0 : 0.35);
+  const count = Math.floor((to - from + (PITCH - STRIPE)) / PITCH);
+  const start = (from + to) / 2 - ((count - 1) * PITCH) / 2;
+  for (let k = 0; k < count; k++) {
+    const d = start + k * PITCH;
+    const cx = p[0] + nx * d, cy = p[1] + ny * d;
+    const c: Pt[] = [
+      [cx - dx * LENGTH / 2 - nx * STRIPE / 2, cy - dy * LENGTH / 2 - ny * STRIPE / 2],
+      [cx + dx * LENGTH / 2 - nx * STRIPE / 2, cy + dy * LENGTH / 2 - ny * STRIPE / 2],
+      [cx + dx * LENGTH / 2 + nx * STRIPE / 2, cy + dy * LENGTH / 2 + ny * STRIPE / 2],
+      [cx - dx * LENGTH / 2 + nx * STRIPE / 2, cy - dy * LENGTH / 2 + ny * STRIPE / 2],
+    ];
+    const v = c.map(([x, y]): P3 => [x, y, H(x, y) + 0.035]);
+    mesh.quad(v[0], v[1], v[2], v[3], UP);
+  }
+}
+
+/** A simple bridge: road surface, slab sides and underside, low parapets. */
+export function buildBridge(s: Street, road: Mesh, concrete: Mesh): void {
+  const EDGE = 0.5, SLAB = 0.9, RAIL = 1.0, RAIL_W = 0.25;
+  const L = offsetLine(s.line, s.halfL), R = offsetLine(s.line, -s.halfR);
+  const LO = offsetLine(s.line, s.halfL + EDGE), RO = offsetLine(s.line, -s.halfR - EDGE);
+  const LI = offsetLine(s.line, s.halfL + EDGE - RAIL_W), RI = offsetLine(s.line, -s.halfR - EDGE + RAIL_W);
+  const z = s.z;
+  for (let i = 1; i < s.line.length; i++) {
+    const seg = Math.hypot(s.line[i][0] - s.line[i - 1][0], s.line[i][1] - s.line[i - 1][1]);
+    if (seg < 0.01) continue;
+    const dx = (s.line[i][0] - s.line[i - 1][0]) / seg, dy = (s.line[i][1] - s.line[i - 1][1]) / seg;
+    const left: [number, number, number] = [-dy, 0, -dx], right: [number, number, number] = [dy, 0, dx];
+    const z0 = z[i - 1], z1 = z[i], j = i - 1;
+    road.quad([...R[j], z0], [...L[j], z0], [...L[i], z1], [...R[i], z1], UP);
+    // Verges under the parapets.
+    concrete.quad([...L[j], z0], [...LO[j], z0], [...LO[i], z1], [...L[i], z1], UP);
+    concrete.quad([...RO[j], z0], [...R[j], z0], [...R[i], z1], [...RO[i], z1], UP);
+    // Slab sides and underside.
+    concrete.quad([...LO[j], z0 - SLAB], [...LO[i], z1 - SLAB], [...LO[i], z1 + RAIL], [...LO[j], z0 + RAIL], left);
+    concrete.quad([...RO[j], z0 - SLAB], [...RO[i], z1 - SLAB], [...RO[i], z1 + RAIL], [...RO[j], z0 + RAIL], right);
+    concrete.quad([...RO[j], z0 - SLAB], [...LO[j], z0 - SLAB], [...LO[i], z1 - SLAB], [...RO[i], z1 - SLAB], [0, -1, 0]);
+    // Parapet inner faces and tops.
+    concrete.quad([...LI[j], z0], [...LI[i], z1], [...LI[i], z1 + RAIL], [...LI[j], z0 + RAIL], right);
+    concrete.quad([...RI[j], z0], [...RI[i], z1], [...RI[i], z1 + RAIL], [...RI[j], z0 + RAIL], left);
+    concrete.quad([...LI[j], z0 + RAIL], [...LO[j], z0 + RAIL], [...LO[i], z1 + RAIL], [...LI[i], z1 + RAIL], UP);
+    concrete.quad([...RO[j], z0 + RAIL], [...RI[j], z0 + RAIL], [...RI[i], z1 + RAIL], [...RO[i], z1 + RAIL], UP);
+  }
+}

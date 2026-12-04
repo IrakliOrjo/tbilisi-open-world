@@ -1,0 +1,44 @@
+// Shapes of the files written by pipeline/build-world.ts.
+import type { HeightfieldMeta } from '../shared/heightfield.ts';
+
+export interface Manifest {
+  district: { id: string; name: { en: string; ka: string } };
+  generatedAt: string;
+  osmDataAsOf: string | null;
+  credits: string;
+  origin: { lat: number; lon: number };
+  corners: { sw: [number, number]; se: [number, number]; nw: [number, number]; ne: [number, number] };
+  tileSize: number;
+  /** Map metres: west, south, east, north. */
+  extent: [number, number, number, number];
+  height: HeightfieldMeta & { file: string; minH: number; maxH: number };
+  /** Land cover grid, one byte per cell: 0 bare, 1 grass, 2 woodland, 3 water. Row 0 is the southern edge. */
+  cover: { file: string; cols: number; rows: number; cell: number };
+  far: string;
+  overview: string;
+  spawn: { x: number; y: number; heading: number };
+  /** Spots the player can jump to with the number keys. */
+  places: { name: string; x: number; y: number; heading: number }[];
+  tiles: { ix: number; iy: number; triangles: number; minH: number; maxH: number }[];
+}
+
+export interface OverviewStreet {
+  kind: 'drive' | 'foot' | 'steps';
+  cls: string;
+  name?: string;
+  nameEn?: string;
+  dirt?: boolean;
+  /** Carriageway half-widths left and right, then paved half-widths (sidewalk included). */
+  hl: number;
+  hr: number;
+  pl: number;
+  pr: number;
+  /** Flat [x, y, …] in map metres. */
+  pts: number[];
+}
+
+export interface Overview {
+  extent: [number, number, number, number];
+  areas: { kind: string; outer: number[]; holes?: number[][] }[];
+  streets: OverviewStreet[];
+}

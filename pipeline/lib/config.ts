@@ -24,6 +24,9 @@ export interface DistrictConfig {
   boundaryRelation: number;
   /** Area built at full detail first. */
   core: LonLatRing;
+  /** Spots on the ground the game can jump to; `spawn: true` marks where the player starts. */
+  places: { name: string; lon: number; lat: number; heading: number; spawn?: boolean }[];
+  /** Camera positions for the grey-box viewer. */
   viewpoints: { name: string; lon: number; lat: number; height: number; heading: number; pitch: number }[];
 }
 

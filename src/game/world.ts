@@ -1,0 +1,271 @@
+// Step 1.6: loads the district and streams detailed tiles around the player.
+// Everything is in game space: x east, y up, z south (map y = -z).
+import * as THREE from 'three/webgpu';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Heightfield } from '../shared/heightfield.ts';
+import type { Materials } from './materials.ts';
+import { paintOverview } from './overviewPicture.ts';
+import type { Collider, Physics } from './physics.ts';
+import type { Manifest, Overview, OverviewStreet } from './types.ts';
+
+const LOAD_RADIUS = 300; // tiles whose centre is this close get loaded
+const KEEP_RADIUS = 390; // and are dropped beyond this
+const MAX_LOADING = 4;
+
+type Ranges = Record<string, [number, number]>;
+
+/** One big mesh whose triangles are grouped by tile, so a tile's share can be hidden. */
+class RangedMesh {
+  readonly mesh: THREE.Mesh;
+  private readonly ranges: Ranges;
+  private readonly full: Uint32Array;
+  private readonly live: THREE.BufferAttribute;
+
+  constructor(mesh: THREE.Mesh) {
+    this.mesh = mesh;
+    this.ranges = mesh.userData.ranges as Ranges;
+    this.full = Uint32Array.from(mesh.geometry.index!.array);
+    this.live = new THREE.BufferAttribute(this.full.slice(), 1);
+    mesh.geometry.setIndex(this.live);
+  }
+
+  /** Shows every tile except the given ones. */
+  hide(hidden: Set<string>): void {
+    const out = this.live.array as Uint32Array;
+    let n = 0;
+    for (const id in this.ranges) {
+      if (hidden.has(id)) continue;
+      const [start, count] = this.ranges[id];
+      out.set(this.full.subarray(start, start + count), n);
+      n += count;
+    }
+    this.mesh.geometry.setDrawRange(0, n);
+    this.live.needsUpdate = true;
+  }
+
+  /** World-space triangles of one tile, for physics. */
+  triangles(id: string): { positions: Float32Array; indices: Uint32Array } | null {
+    const range = this.ranges[id];
+    if (!range || range[1] === 0) return null;
+    const src = this.full.subarray(range[0], range[0] + range[1]);
+    const pos = this.mesh.geometry.getAttribute('position');
+    const remap = new Map<number, number>();
+    const positions: number[] = [], indices = new Uint32Array(src.length);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < src.length; i++) {
+      let k = remap.get(src[i]);
+      if (k === undefined) {
+        k = positions.length / 3;
+        remap.set(src[i], k);
+        v.fromBufferAttribute(pos, src[i]).applyMatrix4(this.mesh.matrixWorld);
+        positions.push(v.x, v.y, v.z);
+      }
+      indices[i] = k;
+    }
+    return { positions: Float32Array.from(positions), indices };
+  }
+}
+
+interface Tile { id: string; cx: number; cz: number; state: 'loading' | 'ready' | 'failed'; group?: THREE.Group; colliders: Collider[] }
+
+/** Finds the street nearest to a point, for the on-screen street name. */
+class StreetFinder {
+  private readonly cell = 60;
+  private readonly grid = new Map<string, { s: OverviewStreet; i: number }[]>();
+
+  constructor(streets: OverviewStreet[]) {
+    for (const s of streets) {
+      if (s.kind !== 'drive' || !s.name) continue;
+      for (let i = 0; i + 3 < s.pts.length; i += 2) {
+        const x0 = Math.min(s.pts[i], s.pts[i + 2]), x1 = Math.max(s.pts[i], s.pts[i + 2]);
+        const y0 = Math.min(s.pts[i + 1], s.pts[i + 3]), y1 = Math.max(s.pts[i + 1], s.pts[i + 3]);
+        for (let a = Math.floor(x0 / this.cell); a <= Math.floor(x1 / this.cell); a++) {
+          for (let b = Math.floor(y0 / this.cell); b <= Math.floor(y1 / this.cell); b++) {
+            const cell = `${a},${b}`;
+            let list = this.grid.get(cell);
+            if (!list) this.grid.set(cell, (list = []));
+            list.push({ s, i });
+          }
+        }
+      }
+    }
+  }
+
+  nearest(x: number, y: number, max = 45): OverviewStreet | null {
+    const a = Math.floor(x / this.cell), b = Math.floor(y / this.cell);
+    let best: OverviewStreet | null = null, bestD = max;
+    for (let i = a - 1; i <= a + 1; i++) {
+      for (let j = b - 1; j <= b + 1; j++) {
+        for (const { s, i: n } of this.grid.get(`${i},${j}`) ?? []) {
+          const ax = s.pts[n], ay = s.pts[n + 1], ex = s.pts[n + 2] - ax, ey = s.pts[n + 3] - ay;
+          const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+          // Prefer the street you are standing on over a wider one nearby.
+          const d = Math.max(0, Math.hypot(x - ax - ex * t, y - ay - ey * t) - Math.max(s.pl, s.pr));
+          if (d < bestD) { bestD = d; best = s; }
+        }
+      }
+    }
+    return best;
+  }
+}
+
+export class World {
+  readonly manifest: Manifest;
+  readonly heights: Heightfield;
+  readonly streets: StreetFinder;
+  private readonly base: string;
+  private readonly scene: THREE.Scene;
+  private readonly physics: Physics;
+  private readonly materials: Materials;
+  private readonly loader = new GLTFLoader();
+  private readonly available = new Map<string, { cx: number; cz: number }>();
+  private readonly tiles = new Map<string, Tile>();
+  private readonly farTerrain: RangedMesh;
+  private readonly farBuildings: RangedMesh;
+
+  private constructor(base: string, manifest: Manifest, heights: Heightfield, overview: Overview, cover: Uint8Array, far: THREE.Group,
+    scene: THREE.Scene, physics: Physics, materials: Materials, anisotropy: number) {
+    this.base = base;
+    this.manifest = manifest;
+    this.heights = heights;
+    this.scene = scene;
+    this.physics = physics;
+    this.materials = materials;
+    this.streets = new StreetFinder(overview.streets);
+    const half = manifest.tileSize / 2;
+    for (const t of manifest.tiles) {
+      this.available.set(`${t.ix}_${t.iy}`, { cx: t.ix * manifest.tileSize + half, cz: -(t.iy * manifest.tileSize + half) });
+    }
+
+    scene.add(far);
+    far.updateMatrixWorld(true);
+    const terrain = far.getObjectByName('far_terrain') as THREE.Mesh, buildings = far.getObjectByName('far_buildings') as THREE.Mesh;
+    terrain.material = materials.makeFarTerrain(paintOverview(overview, { ...manifest.cover, data: cover }, materials.averages, anisotropy), manifest.extent);
+    terrain.receiveShadow = true;
+    buildings.material = materials.buildings;
+    buildings.castShadow = buildings.receiveShadow = true;
+    // These span the whole district, so they are never off screen as a whole.
+    terrain.frustumCulled = buildings.frustumCulled = false;
+    this.farTerrain = new RangedMesh(terrain);
+    this.farBuildings = new RangedMesh(buildings);
+  }
+
+  static async load(districtId: string, scene: THREE.Scene, physics: Physics, materials: Materials, anisotropy: number): Promise<World> {
+    const base = `/world/${districtId}`;
+    const manifestRes = await fetch(`${base}/manifest.json`);
+    if (!manifestRes.ok) throw new Error('World data is missing. Run "npm run pipeline" first.');
+    const manifest = (await manifestRes.json()) as Manifest;
+    const [heightBuf, coverBuf, overview, far] = await Promise.all([
+      fetch(`${base}/${manifest.height.file}`).then((r) => r.arrayBuffer()),
+      fetch(`${base}/${manifest.cover.file}`).then((r) => r.arrayBuffer()),
+      fetch(`${base}/${manifest.overview}`).then((r) => r.json() as Promise<Overview>),
+      new GLTFLoader().loadAsync(`${base}/${manifest.far}`),
+    ]);
+    const heights = new Heightfield(manifest.height, new Float32Array(heightBuf));
+    return new World(base, manifest, heights, overview, new Uint8Array(coverBuf), far.scene, scene, physics, materials, anisotropy);
+  }
+
+  /** Ground height from the coarse grid (10 m): good for placing things before tiles arrive. */
+  heightAt(x: number, z: number): number {
+    return this.heights.sample(x, -z);
+  }
+
+  private idAt(x: number, z: number): string {
+    const s = this.manifest.tileSize;
+    return `${Math.floor(x / s)}_${Math.floor(-z / s)}`;
+  }
+
+  /** 'ready' when there is detailed ground with physics here, 'pending' while it loads, 'none' outside the detailed area. */
+  groundState(x: number, z: number): 'ready' | 'pending' | 'none' {
+    const id = this.idAt(x, z);
+    if (!this.available.has(id)) return 'none';
+    return this.tiles.get(id)?.state === 'ready' ? 'ready' : 'pending';
+  }
+
+  get loadedTiles(): number {
+    let n = 0;
+    for (const t of this.tiles.values()) if (t.state === 'ready') n++;
+    return n;
+  }
+
+  /** Call every frame with the player's position. */
+  update(x: number, z: number): void {
+    let changed = false;
+    for (const tile of this.tiles.values()) {
+      if (tile.state !== 'loading' && Math.hypot(tile.cx - x, tile.cz - z) > KEEP_RADIUS) {
+        this.unload(tile);
+        changed = true;
+      }
+    }
+    let loading = 0;
+    for (const t of this.tiles.values()) if (t.state === 'loading') loading++;
+    if (loading < MAX_LOADING) {
+      const wanted: { id: string; cx: number; cz: number; d: number }[] = [];
+      for (const [id, c] of this.available) {
+        if (this.tiles.has(id)) continue;
+        const d = Math.hypot(c.cx - x, c.cz - z);
+        if (d < LOAD_RADIUS) wanted.push({ id, cx: c.cx, cz: c.cz, d });
+      }
+      wanted.sort((a, b) => a.d - b.d);
+      for (const w of wanted.slice(0, MAX_LOADING - loading)) void this.load(w.id, w.cx, w.cz);
+    }
+    if (changed) this.refreshFar();
+  }
+
+  private async load(id: string, cx: number, cz: number): Promise<void> {
+    const tile: Tile = { id, cx, cz, state: 'loading', colliders: [] };
+    this.tiles.set(id, tile);
+    try {
+      const gltf = await this.loader.loadAsync(`${this.base}/tiles/${id}.glb`);
+      const group = gltf.scene;
+      group.updateMatrixWorld(true);
+      const positions: number[] = [], indices: number[] = [];
+      const v = new THREE.Vector3();
+      group.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const name = (mesh.material as THREE.Material).name;
+        mesh.material = this.materials.byName[name] ?? this.materials.byName.concrete;
+        mesh.visible = mesh.userData.visible !== false;
+        mesh.receiveShadow = true;
+        if (mesh.userData.collide) {
+          const pos = mesh.geometry.getAttribute('position'), index = mesh.geometry.index!;
+          const first = positions.length / 3;
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+            positions.push(v.x, v.y, v.z);
+          }
+          for (let i = 0; i < index.count; i++) indices.push(first + index.getX(i));
+        }
+      });
+      const ground = this.physics.addTrimesh(Float32Array.from(positions), Uint32Array.from(indices));
+      if (ground) tile.colliders.push(ground);
+      const walls = this.farBuildings.triangles(id);
+      const solid = walls && this.physics.addTrimesh(walls.positions, walls.indices);
+      if (solid) tile.colliders.push(solid);
+      tile.group = group;
+      tile.state = 'ready';
+      this.scene.add(group);
+      this.refreshFar();
+    } catch (err) {
+      console.error(`tile ${id} failed to load`, err);
+      tile.state = 'failed';
+    }
+  }
+
+  private unload(tile: Tile): void {
+    for (const c of tile.colliders) this.physics.remove(c);
+    if (tile.group) {
+      this.scene.remove(tile.group);
+      tile.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    }
+    this.tiles.delete(tile.id);
+  }
+
+  /** Hides the distant terrain wherever detailed ground is showing. */
+  private refreshFar(): void {
+    const ready = new Set<string>();
+    for (const t of this.tiles.values()) if (t.state === 'ready') ready.add(t.id);
+    this.farTerrain.hide(ready);
+  }
+}

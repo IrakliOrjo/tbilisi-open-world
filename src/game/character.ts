@@ -1,0 +1,135 @@
+// Step 1.7: the player. Movement and collision live here; what the player
+// looks like is a separate "visual" that can be swapped (see mannequin.ts).
+import * as THREE from 'three/webgpu';
+import type { Physics } from './physics.ts';
+import type { World } from './world.ts';
+
+/** What a character model is told each frame so it can animate itself. */
+export interface CharacterState {
+  /** Horizontal speed, m/s. */
+  speed: number;
+  running: boolean;
+  grounded: boolean;
+  verticalSpeed: number;
+}
+
+/**
+ * The plug-in point for the character you design. Anything that provides an
+ * object to draw (feet at its origin, facing -z) and an update function can
+ * replace the placeholder mannequin.
+ */
+export interface CharacterVisual {
+  readonly object: THREE.Object3D;
+  update(dt: number, state: CharacterState): void;
+}
+
+export interface MoveInput {
+  /** -1…1, forward and right relative to the camera. */
+  forward: number;
+  right: number;
+  run: boolean;
+  jump: boolean;
+}
+
+const RADIUS = 0.3, HALF_HEIGHT = 0.55; // capsule: 1.7 m tall
+const CENTER = RADIUS + HALF_HEIGHT; // capsule centre above the feet
+const WALK = 1.9, RUN = 5.6, ACCEL = 14, JUMP = 4.6, GRAVITY = -14;
+
+export class Character {
+  /** Feet position. */
+  readonly position = new THREE.Vector3();
+  /** Facing, radians clockwise from north. */
+  facing = 0;
+  readonly state: CharacterState = { speed: 0, running: false, grounded: true, verticalSpeed: 0 };
+  readonly visual: CharacterVisual;
+  readonly collider;
+  private readonly body;
+  private readonly controller;
+  private readonly velocity = new THREE.Vector3();
+
+  constructor(physics: Physics, visual: CharacterVisual) {
+    this.visual = visual;
+    const R = physics.rapier;
+    this.body = physics.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
+    this.collider = physics.world.createCollider(R.ColliderDesc.capsule(HALF_HEIGHT, RADIUS), this.body);
+    const c = physics.world.createCharacterController(0.03);
+    c.setUp({ x: 0, y: 1, z: 0 });
+    c.enableAutostep(0.4, 0.15, false);
+    c.enableSnapToGround(0.4);
+    c.setMaxSlopeClimbAngle((52 * Math.PI) / 180);
+    c.setMinSlopeSlideAngle((58 * Math.PI) / 180);
+    this.controller = c;
+  }
+
+  teleport(x: number, y: number, z: number, facing = this.facing): void {
+    this.position.set(x, y, z);
+    this.facing = facing;
+    this.velocity.set(0, 0, 0);
+    this.body.setTranslation({ x, y: y + CENTER, z }, false);
+    this.syncVisual();
+  }
+
+  /** `cameraHeading` is where the camera looks, radians clockwise from north. */
+  update(dt: number, input: MoveInput, cameraHeading: number, world: World): void {
+    const p = this.position, v = this.velocity;
+    // Wanted horizontal velocity, relative to the camera.
+    const sin = Math.sin(cameraHeading), cos = Math.cos(cameraHeading);
+    let wx = sin * input.forward + cos * input.right, wz = -cos * input.forward + sin * input.right;
+    const wl = Math.hypot(wx, wz);
+    const moving = wl > 0.01;
+    const top = input.run ? RUN : WALK;
+    if (moving) { wx = (wx / wl) * top; wz = (wz / wl) * top; } else { wx = wz = 0; }
+    const blend = Math.min(1, (ACCEL * dt) / Math.max(1, top));
+    v.x += (wx - v.x) * blend;
+    v.z += (wz - v.z) * blend;
+
+    const ground = world.groundState(p.x, p.z);
+    let grounded = this.state.grounded;
+    if (ground === 'ready') {
+      v.y += GRAVITY * dt;
+      if (grounded && input.jump) v.y = JUMP;
+      this.controller.computeColliderMovement(this.collider, { x: v.x * dt, y: v.y * dt, z: v.z * dt });
+      const m = this.controller.computedMovement();
+      grounded = this.controller.computedGrounded();
+      if (grounded && v.y < 0) v.y = 0;
+      // Resting on an edge without counting as grounded: do not let the fall speed build up.
+      else if (v.y < 0 && m.y > v.y * dt * 0.5) v.y = Math.max(v.y, -2);
+      p.x += m.x;
+      p.y += m.y;
+      p.z += m.z;
+      // Fell through a gap: put the player back on the ground.
+      const floor = world.heightAt(p.x, p.z);
+      if (p.y < floor - 6) { p.y = floor + 1.5; v.y = 0; }
+    } else if (ground === 'none') {
+      // Beyond the detailed area there is no collision: glide over the coarse terrain.
+      p.x += v.x * dt;
+      p.z += v.z * dt;
+      p.y = world.heightAt(p.x, p.z);
+      v.y = 0;
+      grounded = true;
+    } else {
+      // The ground here is still loading: wait in place.
+      v.set(0, 0, 0);
+    }
+    this.body.setNextKinematicTranslation({ x: p.x, y: p.y + CENTER, z: p.z });
+
+    if (moving && ground !== 'pending') {
+      const want = Math.atan2(wx, -wz);
+      let d = want - this.facing;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.facing += d * Math.min(1, 12 * dt);
+    }
+    const s = this.state;
+    s.speed = Math.hypot(v.x, v.z);
+    s.running = input.run && moving;
+    s.grounded = grounded;
+    s.verticalSpeed = v.y;
+    this.visual.update(dt, s);
+    this.syncVisual();
+  }
+
+  private syncVisual(): void {
+    this.visual.object.position.copy(this.position);
+    this.visual.object.rotation.y = -this.facing;
+  }
+}

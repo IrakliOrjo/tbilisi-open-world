@@ -8,10 +8,20 @@
   "boundaryComment": "OSM relation 16355086 is the mapped Vake neighbourhood boundary (3.5 km2).",
   "core": [[44.7405, 41.7050], [44.7812, 41.7050], [44.7812, 41.7135], [44.7405, 41.7135]],
   "coreComment": "Phase 1 hero strip: Chavchavadze from the TSU end to the far side of Vake Park, with Paliashvili and Abashidze.",
+  "placesComment": "Spots on the ground the game can jump to (number keys). The one marked spawn is where the player starts. heading is degrees clockwise from north.",
+  "places": [
+    { "name": "Vake Park", "lon": 44.74836, "lat": 41.71147, "heading": 90, "spawn": true },
+    { "name": "Chavchavadze Ave", "lon": 44.75982, "lat": 41.71070, "heading": 95 },
+    { "name": "Chavchavadze, east", "lon": 44.77371, "lat": 41.70892, "heading": 110 },
+    { "name": "Abashidze St", "lon": 44.76437, "lat": 41.70782, "heading": 95 },
+    { "name": "Paliashvili St", "lon": 44.76970, "lat": 41.70833, "heading": 95 },
+    { "name": "Stairs, Burkiashvili St", "lon": 44.77095, "lat": 41.70506, "heading": 185 }
+  ],
+  "viewpointsComment": "Camera positions for the grey-box viewer (tools/greybox.html).",
   "viewpoints": [
     { "name": "Overview", "lon": 44.7600, "lat": 41.7000, "height": 700, "heading": 0, "pitch": -40 },
-    { "name": "Vake Park entrance", "lon": 44.7520, "lat": 41.7124, "height": 12, "heading": 180, "pitch": -5 },
-    { "name": "Chavchavadze, east end", "lon": 44.7790, "lat": 41.7091, "height": 25, "heading": 280, "pitch": -8 },
+    { "name": "Vake Park entrance", "lon": 44.74836, "lat": 41.71147, "height": 12, "heading": 90, "pitch": -5 },
+    { "name": "Chavchavadze, east end", "lon": 44.7790, "lat": 41.7091, "height": 25, "heading": 270, "pitch": -8 },
     { "name": "Above Turtle Lake", "lon": 44.7545, "lat": 41.7005, "height": 60, "heading": 0, "pitch": -15 }
   ]
 }

@@ -8,6 +8,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
+        greybox: resolve(import.meta.dirname, 'tools/greybox.html'),
         map: resolve(import.meta.dirname, 'tools/map.html'),
         bench: resolve(import.meta.dirname, 'tools/bench.html'),
       },

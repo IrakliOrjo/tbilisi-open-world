@@ -1,0 +1,173 @@
+// Step 1.5: the shared material library. Tiles name their materials
+// ("asphalt", "sidewalk", …) and get the real ones from here, so every tile
+// shares the same few textures. Surfaces carry no texture coordinates:
+// textures are laid out from world position, which keeps them continuous
+// across tile borders.
+import * as THREE from 'three/webgpu';
+import { attribute, dot, mix, normalWorldGeometry, normalize, positionWorld, step, texture, transformNormalToView, vec2, vec3 } from 'three/tsl';
+
+/** Texture sets in public/textures (downloaded by pipeline/fetch-textures.ts) and the ground size one repeat covers. */
+const SETS = {
+  asphalt_04: 4.04, concrete_pavers: 1.92, rectangular_paving: 2, park_dirt: 3, sparse_grass: 2, forest_floor: 2.14, rough_concrete: 1.23,
+} as const;
+type SetName = keyof typeof SETS;
+interface TextureSet { color: THREE.Texture; normal: THREE.Texture; size: number; average: [number, number, number] }
+
+export interface Materials {
+  byName: Record<string, THREE.Material>;
+  buildings: THREE.Material;
+  /** Average colour of each ground kind, for painting the distant ground. */
+  averages: Record<'asphalt' | 'sidewalk' | 'footpath' | 'dirt' | 'grass' | 'wood' | 'concrete', string>;
+  makeFarTerrain(picture: THREE.Texture, extent: [number, number, number, number]): THREE.Material;
+}
+
+/** Mean colour of an image, as 0–255 sRGB. */
+function averageColor(image: CanvasImageSource): [number, number, number] {
+  const c = document.createElement('canvas');
+  c.width = c.height = 8;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(image, 0, 0, 8, 8);
+  const d = ctx.getImageData(0, 0, 8, 8).data;
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+  const n = d.length / 4;
+  return [r / n, g / n, b / n];
+}
+
+/** How a texture is adjusted where it is used: greyed by `mute`, then multiplied by `tint` (in linear light). */
+interface Look { mute?: number; tint?: [number, number, number] }
+const toLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const toSrgb = (c: number): number => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+/** The average colour of a texture after its look is applied, as a CSS colour. */
+function lookColor(set: TextureSet, look: Look = {}): string {
+  let rgb = set.average.map((v) => toLinear(v / 255));
+  if (look.mute) {
+    const grey = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    rgb = rgb.map((v) => v + (grey - v) * look.mute!);
+  }
+  if (look.tint) rgb = rgb.map((v, i) => v * look.tint![i]);
+  return `rgb(${rgb.map((v) => Math.round(toSrgb(Math.min(1, v)) * 255)).join(', ')})`;
+}
+
+async function loadSet(name: SetName, anisotropy: number): Promise<TextureSet> {
+  const loader = new THREE.TextureLoader();
+  const [color, normal] = await Promise.all([loader.loadAsync(`/textures/${name}/color.jpg`), loader.loadAsync(`/textures/${name}/normal.jpg`)]);
+  for (const t of [color, normal]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = anisotropy;
+  }
+  color.colorSpace = THREE.SRGBColorSpace;
+  return { color, normal, size: SETS[name], average: averageColor(color.image as CanvasImageSource) };
+}
+
+// Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Node = any;
+
+/** 1 on walls and other steep faces, 0 on ground. */
+const steep: Node = step((normalWorldGeometry as Node).y.abs(), 0.5);
+/** Texture coordinates from world position: laid flat on the ground, and wrapped around walls. */
+const worldUv = (size: number): Node =>
+  mix(vec2(positionWorld.x, positionWorld.z), vec2(positionWorld.x.add(positionWorld.z), positionWorld.y), steep).div(size);
+
+/**
+ * Turns a normal-map sample into a view-space normal for a surface textured
+ * from above: the texture's u runs east and its v runs south. Walls keep
+ * their plain normal.
+ */
+function bumped(sample: Node, strength: number): Node {
+  const t = sample.mul(2).sub(1);
+  const n: Node = normalWorldGeometry;
+  const k: Node = steep.oneMinus().mul(strength);
+  const world = normalize(vec3(t.x.mul(k).add(n.x.mul(t.z)), n.y.mul(t.z), t.y.mul(k).add(n.z.mul(t.z))));
+  return transformNormalToView(world);
+}
+
+/** Pulls a colour toward grey: 0 leaves it alone, 1 removes all colour. */
+const muted = (rgb: Node, amount: number): Node => mix(rgb, vec3(dot(rgb, vec3(0.2126, 0.7152, 0.0722))), amount);
+
+interface GroundOptions extends Look { roughness: number; bump?: number }
+function ground(set: TextureSet, o: GroundOptions): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial();
+  const uv = worldUv(set.size);
+  const rgb: Node = texture(set.color, uv).rgb;
+  const greyed: Node = o.mute ? muted(rgb, o.mute) : rgb;
+  m.colorNode = o.tint ? greyed.mul(vec3(...o.tint)) : greyed;
+  m.normalNode = bumped(texture(set.normal, uv).rgb, o.bump ?? 1);
+  m.roughness = o.roughness;
+  m.metalness = 0;
+  return m;
+}
+
+export async function loadMaterials(anisotropy: number): Promise<Materials> {
+  const names = Object.keys(SETS) as SetName[];
+  const loaded = await Promise.all(names.map((n) => loadSet(n, anisotropy)));
+  const set = Object.fromEntries(names.map((n, i) => [n, loaded[i]])) as Record<SetName, TextureSet>;
+
+  const LOOK = {
+    asphalt: {},
+    sidewalk: { tint: [1.25, 1.25, 1.25] },
+    curb: { tint: [0.8, 0.8, 0.8] },
+    footpath: {},
+    dirtpath: { mute: 0.3, tint: [1.25, 1.2, 1.1] },
+    // Bare city ground is dusty grey-brown, not the orange of the source texture.
+    bare: { mute: 0.5, tint: [1.05, 1.03, 1] },
+    grass: { tint: [1.15, 1.5, 0.95] },
+    wood: { tint: [1, 1.15, 0.9] },
+  } satisfies Record<string, Look>;
+  const shaded = (rgb: Node, look: Look): Node => {
+    const out = look.mute ? muted(rgb, look.mute) : rgb;
+    return look.tint ? out.mul(vec3(...look.tint)) : out;
+  };
+
+  // Terrain blends bare ground, grass and forest floor by the weights the
+  // pipeline stored in the vertex colours (red = grass, green = woodland).
+  const terrain = new THREE.MeshStandardNodeMaterial();
+  {
+    const w: Node = attribute('color', 'vec3');
+    const dirt = set.park_dirt, grass = set.sparse_grass, wood = set.forest_floor;
+    const colour = (s: TextureSet, look: Look): Node => shaded(texture(s.color, worldUv(s.size)).rgb, look);
+    const normal = (s: TextureSet): Node => texture(s.normal, worldUv(s.size)).rgb;
+    terrain.colorNode = mix(mix(colour(dirt, LOOK.bare), colour(grass, LOOK.grass), w.x), colour(wood, LOOK.wood), w.y);
+    terrain.normalNode = bumped(mix(mix(normal(dirt), normal(grass), w.x), normal(wood), w.y), 1);
+    terrain.roughness = 1;
+    terrain.metalness = 0;
+  }
+
+  const marking = new THREE.MeshStandardNodeMaterial({ color: 0xd8d8d2, roughness: 0.55, metalness: 0 });
+  marking.polygonOffset = true;
+  marking.polygonOffsetFactor = -2;
+  marking.polygonOffsetUnits = -4;
+
+  const concrete = ground(set.rough_concrete, { roughness: 0.9 });
+  const byName: Record<string, THREE.Material> = {
+    terrain,
+    asphalt: ground(set.asphalt_04, { roughness: 0.92, ...LOOK.asphalt }),
+    sidewalk: ground(set.concrete_pavers, { roughness: 0.85, ...LOOK.sidewalk }),
+    curb: ground(set.rough_concrete, { roughness: 0.8, ...LOOK.curb }),
+    footpath: ground(set.rectangular_paving, { roughness: 0.85, ...LOOK.footpath }),
+    dirtpath: ground(set.park_dirt, { roughness: 1, ...LOOK.dirtpath }),
+    steps: concrete,
+    concrete,
+    water: new THREE.MeshStandardNodeMaterial({ color: 0x2f5560, roughness: 0.12, metalness: 0 }),
+    marking,
+  };
+
+  return {
+    byName,
+    buildings: new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }),
+    averages: {
+      asphalt: lookColor(set.asphalt_04, LOOK.asphalt), sidewalk: lookColor(set.concrete_pavers, LOOK.sidewalk),
+      footpath: lookColor(set.rectangular_paving, LOOK.footpath), dirt: lookColor(set.park_dirt, LOOK.bare),
+      grass: lookColor(set.sparse_grass, LOOK.grass),
+      // Seen from afar, woodland is tree canopy rather than forest floor.
+      wood: 'rgb(62, 82, 50)', concrete: lookColor(set.rough_concrete),
+    },
+    makeFarTerrain(picture, [x0, y0, x1, y1]) {
+      const m = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
+      // The picture has north at the top; map y is -z.
+      m.colorNode = texture(picture, vec2(positionWorld.x.sub(x0).div(x1 - x0), positionWorld.z.negate().sub(y0).div(y1 - y0))).rgb;
+      return m;
+    },
+  };
+}

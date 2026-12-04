@@ -1,28 +1,27 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Vake grey-box · Phase 0</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tbilisi open world</title>
     <link rel="stylesheet" href="/src/ui.css" />
   </head>
-  <body>
+  <body class="game">
     <canvas id="view"></canvas>
     <div id="hud" class="panel">
-      <div class="title"><span id="district"></span> <span class="tag">Phase 0 grey-box</span></div>
-      <div id="where" class="where"></div>
-      <div id="pos" class="mono"></div>
+      <div class="title"><span id="district"></span></div>
+      <div id="street" class="where"></div>
+      <div id="street-en" class="dim"></div>
       <div id="perf" class="mono dim"></div>
     </div>
     <div id="help" class="panel">
-      <div class="row"><kbd>Click</kbd> look around · <kbd>Esc</kbd> release mouse</div>
-      <div class="row"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>E</kbd>/<kbd>Q</kbd> up/down · <kbd>Shift</kbd> fast · wheel = speed</div>
-      <div class="row"><kbd>G</kbd> walk on the ground · <kbd>H</kbd> colour by height source · <kbd>L</kbd> labels · <kbd>O</kbd> shadows</div>
-      <div class="row"><kbd>P</kbd> drop a person (1.75 m) and a car (4.5 m) in front of you, for scale</div>
+      <div class="row"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · <kbd>Space</kbd> jump</div>
+      <div class="row">Click, then move the mouse to look · wheel to zoom · <kbd>Esc</kbd> frees the mouse</div>
+      <div class="row"><kbd>[</kbd><kbd>]</kbd> time of day · <kbd>H</kbd> hide panels</div>
       <div class="row" id="views"></div>
-      <div class="row legend" id="legend" hidden></div>
-      <div class="row"><a href="/tools/map.html">Open the 2D debug map</a></div>
+      <div class="row dim">Tools: <a href="/tools/map.html">2D map</a> · <a href="/tools/greybox.html">grey-box viewer</a></div>
     </div>
+    <div id="credits"></div>
     <div id="msg" class="panel" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
