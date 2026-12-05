@@ -275,7 +275,8 @@ export function placeStreetLife(o: LifeInput): StreetLife {
     if (s.bridge || (!avenue && !LOCAL.has(s.cls))) continue;
     const arc = arcOf(s.pts), total = arc[arc.length - 1], js = junctions(s, arc);
     const spacing = avenue ? 30 : 34;
-    const sides = avenue ? [1, -1] : [chance(s.id, 21) < 0.5 ? 1 : -1];
+    // On one half of a divided road the left side is the middle of the road: nothing stands there.
+    const sides = (avenue ? [1, -1] : [chance(s.id, 21) < 0.5 ? 1 : -1]).filter((side) => side < 0 || s.dual === undefined);
     for (const side of sides) {
       // side 1 is the left of the direction the line was drawn in.
       const half = side > 0 ? s.halfL : s.halfR, pave = side > 0 ? s.paveL : s.paveR;
@@ -444,6 +445,7 @@ export function placeStreetLife(o: LifeInput): StreetLife {
     if (yard) sides = chance(s.id, 61) < 0.6 ? [chance(s.id, 62) < 0.5 ? 1 : -1] : [];
     else if (LOCAL.has(s.cls) || s.cls === 'tertiary') sides = width >= 7.6 ? [1, -1] : width >= 5.5 ? [-1] : [];
     else if (s.cls === 'secondary') sides = width >= 11 ? [1, -1] : [];
+    if (s.dual !== undefined) sides = sides.filter((side) => side < 0);
     for (const side of sides) {
       const half = side > 0 ? s.halfL : s.halfR;
       // At the kerb on a street; beside the lane in a yard.

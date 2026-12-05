@@ -40,6 +40,8 @@ export class Character {
   readonly position = new THREE.Vector3();
   /** Facing, radians clockwise from north. */
   facing = 0;
+  /** Multiplies walking and running speed: above 1 is for getting around the map quickly while checking it. */
+  speedScale = 1;
   readonly state: CharacterState = { speed: 0, running: false, grounded: true, verticalSpeed: 0 };
   readonly visual: CharacterVisual;
   readonly collider;
@@ -77,9 +79,9 @@ export class Character {
     let wx = sin * input.forward + cos * input.right, wz = -cos * input.forward + sin * input.right;
     const wl = Math.hypot(wx, wz);
     const moving = wl > 0.01;
-    const top = input.run ? RUN : WALK;
+    const top = (input.run ? RUN : WALK) * this.speedScale;
     if (moving) { wx = (wx / wl) * top; wz = (wz / wl) * top; } else { wx = wz = 0; }
-    const blend = Math.min(1, (ACCEL * dt) / Math.max(1, top));
+    const blend = Math.min(1, (ACCEL * this.speedScale * dt) / Math.max(1, top));
     v.x += (wx - v.x) * blend;
     v.z += (wz - v.z) * blend;
 

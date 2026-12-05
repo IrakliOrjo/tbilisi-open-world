@@ -44,6 +44,11 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) natural[j * cols + i] = base.sample(originX + i * GROUND_CELL, originY + j * GROUND_CELL);
 
   const sumW = new Float32Array(cols * rows), sumWZ = new Float32Array(cols * rows), maxK = new Float32Array(cols * rows);
+  // The elevation data is radar from orbit and reads a few metres high among tall buildings and
+  // trees. A graded street is the better measure of where the ground really is, so the amount by
+  // which each street sits above or below the data is carried over to the land around it: city
+  // blocks follow their streets, and no bank or pit is left where the data had a bump.
+  const shiftW = new Float32Array(cols * rows), shiftWR = new Float32Array(cols * rows), shiftK = new Float32Array(cols * rows);
   for (const s of streets) {
     if (s.kind === 'sidewalk' || s.bridge) continue; // sidewalks ride on their street; bridges leave the ground alone
     const drive = s.kind === 'drive';
@@ -51,10 +56,13 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
     const margin = drive ? 0.8 : 0.3;
     const blend = !drive ? (s.kind === 'steps' ? 2.5 : 3) : s.cls === 'service' ? 6 : 12;
     const priority = drive ? (s.cls === 'service' ? 0.3 : 1) : 0.05;
-    const reach = Math.max(s.paveL, s.paveR) + margin + blend;
+    // Streets for cars also correct the land around them (see below): fully out to `full`, fading to nothing at `far`.
+    const full = !drive ? 0 : s.cls === 'service' ? 8 : 30, far = !drive ? 0 : s.cls === 'service' ? 28 : 90;
+    const reach = Math.max(s.paveL, s.paveR) + margin + Math.max(blend, far);
     for (let n = 1; n < s.line.length; n++) {
       const [ax, ay] = s.line[n - 1], [bx, by] = s.line[n];
       const za = s.z[n - 1], zb = s.z[n];
+      const ra = za - base.sample(ax, ay), rb = zb - base.sample(bx, by);
       const ex = bx - ax, ey = by - ay, l2 = ex * ex + ey * ey;
       if (l2 < 1e-6) continue;
       const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach - originX) / GROUND_CELL));
@@ -70,6 +78,16 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
           const d = Math.hypot(px - qx, py - qy);
           const left = ex * (py - ay) - ey * (px - ax) > 0;
           const flat = (left ? s.paveL : s.paveR) + margin;
+          const c = j * cols + i;
+          if (d < flat + far) {
+            const u = Math.max(0, (d - flat - full) / (far - full));
+            const k2 = 1 - u * u * (3 - 2 * u);
+            // The nearest street counts most.
+            const w2 = (k2 * priority) / ((d + 4) * (d + 4));
+            shiftW[c] += w2;
+            shiftWR[c] += w2 * (ra + (rb - ra) * t);
+            if (k2 > shiftK[c]) shiftK[c] = k2;
+          }
           if (d > flat + blend) continue;
           let k = 1;
           if (d > flat) {
@@ -77,7 +95,6 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
             k = 1 - u * u * (3 - 2 * u);
           }
           const w = k * k * k * k * priority;
-          const c = j * cols + i;
           sumW[c] += w;
           sumWZ[c] += w * (za + (zb - za) * t);
           if (k > maxK[c]) maxK[c] = k;
@@ -87,9 +104,33 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
   }
   const data = new Float32Array(cols * rows);
   for (let c = 0; c < data.length; c++) {
-    data[c] = sumW[c] > 0 ? natural[c] + maxK[c] * (sumWZ[c] / sumW[c] - natural[c]) : natural[c];
+    const land = shiftW[c] > 0 ? natural[c] + shiftK[c] * (shiftWR[c] / shiftW[c]) : natural[c];
+    data[c] = sumW[c] > 0 ? land + maxK[c] * (sumWZ[c] / sumW[c] - land) : land;
   }
   return { cols, rows, cell: GROUND_CELL, originX, originY, data };
+}
+
+/** Levels the ground inside an outline to one height, easing back to the land around it over `margin` metres. */
+export function levelGround(r: Raster, ring: [number, number][], level: number, margin: number): void {
+  const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
+  const i0 = Math.max(0, Math.floor((Math.min(...xs) - margin - r.originX) / r.cell)), i1 = Math.min(r.cols - 1, Math.ceil((Math.max(...xs) + margin - r.originX) / r.cell));
+  const j0 = Math.max(0, Math.floor((Math.min(...ys) - margin - r.originY) / r.cell)), j1 = Math.min(r.rows - 1, Math.ceil((Math.max(...ys) + margin - r.originY) / r.cell));
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const x = r.originX + i * r.cell, y = r.originY + j * r.cell;
+      let inside = false, d = Infinity;
+      for (let a = 0, b = ring.length - 1; a < ring.length; b = a++) {
+        const [ax, ay] = ring[a], [bx, by] = ring[b];
+        if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+        const ex = bx - ax, ey = by - ay;
+        const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+        d = Math.min(d, Math.hypot(x - ax - ex * t, y - ay - ey * t));
+      }
+      if (!inside && d >= margin) continue;
+      const u = inside ? 0 : d / margin, k = 1 - u * u * (3 - 2 * u);
+      r.data[j * r.cols + i] += k * (level - r.data[j * r.cols + i]);
+    }
+  }
 }
 
 export const COVER = { bare: 0, grass: 1, wood: 2, water: 3 } as const;

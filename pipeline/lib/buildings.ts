@@ -22,7 +22,7 @@ import type { Bytes4, Mesh, P3, Rgb } from './mesh.ts';
 
 export const hex = (h: string): Rgb => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-const linear = (c: Rgb): Rgb => [lin(c[0]), lin(c[1]), lin(c[2])];
+export const linear = (c: Rgb): Rgb => [lin(c[0]), lin(c[1]), lin(c[2])];
 export const shade = (c: Rgb, k: number): Rgb => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
 
 // ---------------------------------------------------------------- the Tbilisi palette (step 2.5)
@@ -85,6 +85,11 @@ export function lookOf(f: Footprint, arch: Archetype): Look {
   // A little variation so two neighbours with the same paint are not identical.
   wall = shade(wall, 0.94 + 0.12 * chance(id, 4));
 
+  let material: number = choice[0];
+  const asked = owner.fix?.material;
+  if (asked && asked in MAT && asked !== 'flat') material = MAT[asked as keyof typeof MAT];
+  const curtain = owner.fix?.facade === 'glass';
+
   const levels = levelsOf(owner);
   const tagged = owner.tags['roof:shape'];
   let roof: Look['roof'];
@@ -95,9 +100,10 @@ export function lookOf(f: Footprint, arch: Archetype): Look {
   else if (arch === 'garage') roof = 'slab';
   else if (arch === 'public') roof = levels >= 3 || owner.area > 700 ? 'parapet' : 'hip';
   else roof = 'parapet';
+  if (curtain) roof = 'parapet';
 
   return {
-    arch, style: STYLE[arch], seed: Math.floor(chance(id, 6) * 256), material: choice[0], wall,
+    arch, style: curtain ? STYLE.curtain : STYLE[arch], seed: Math.floor(chance(id, 6) * 256), material, wall,
     trim: arch === 'avenue' || arch === 'old' ? shade(wall, 1.18) : shade(wall, 1.08),
     roof, roofColor: roof === 'hip' ? pick(TIN, id, 7) : pick(FLAT, id, 7),
     bay: BAY[arch] * (0.94 + 0.12 * chance(id, 8)),
@@ -238,7 +244,7 @@ export function block(mesh: Mesh, f: Frame, x0: number, x1: number, d0: number, 
 }
 
 /** Triangulates a region as a level surface. */
-function cap(mesh: Mesh, region: Region, h: number, up: boolean, color: Rgb): void {
+export function cap(mesh: Mesh, region: Region, h: number, up: boolean, color: Rgb): void {
   for (const poly of toPolygons(region, 0.05)) {
     const flat: number[] = [], holes: number[] = [];
     for (const [x, y] of poly.outer) flat.push(x, y);
@@ -357,6 +363,8 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
   const parapet = look.roof === 'parapet' ? 0.55 : 0;
   const wallTop = top + parapet;
   const arch = look.arch, win = WINDOWS[look.style];
+  // A glass curtain wall has no balconies, pipes or shopfronts of its own.
+  const curtain = look.style === STYLE.curtain;
   const avenue = env.onAvenue(owner);
   const rnd = (salt: number): number => chance(id, salt);
   const vOf = (y: number): number => (y - base) / FLOOR;
@@ -390,6 +398,12 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
   for (const run of runs) {
     salt += 17;
     const L = run.length;
+    if (curtain) {
+      run.bays = Math.max(1, Math.round(L / look.bay));
+      run.bayW = L / run.bays;
+      run.ground = GROUND.blank;
+      continue;
+    }
     if (run.blind || L < 2.4) continue;
     run.bays = Math.max(1, Math.round(L / look.bay));
     if (L / run.bays > 6.4) run.bays = Math.ceil(L / 6.4);
@@ -522,7 +536,7 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
 
   // ---- things on the walls
   let cell = 1000;
-  for (const run of runs) {
+  for (const run of curtain ? [] : runs) {
     // Cornice under the roof of masonry buildings.
     if ((arch === 'avenue' || arch === 'old') && look.roof === 'hip') {
       for (const e of run.edges) {

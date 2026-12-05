@@ -13,7 +13,7 @@
 /** Height of one storey in metres; v = 1 is this far above v = 0. */
 export const FLOOR = 3.1;
 
-export const STYLE = { avenue: 0, block: 1, tower: 2, old: 3, modern: 4, private: 5, garage: 6, public: 7, glazing: 8, glass: 9, plain: 15 } as const;
+export const STYLE = { avenue: 0, block: 1, tower: 2, old: 3, modern: 4, private: 5, garage: 6, public: 7, glazing: 8, glass: 9, curtain: 10, scatter: 11, plain: 15 } as const;
 export const GROUND = { homes: 0, shops: 1, arcade: 2, garage: 3, blank: 4 } as const;
 export const MAT = { plaster: 0, weathered: 1, brick: 2, panel: 3, stone: 4, ribbed: 5, cladding: 6, flat: 7 } as const;
 /** Flag: the balcony columns are loggias set back into the wall, drawn by the shader alone. */
@@ -46,6 +46,7 @@ export const WINDOWS: WindowStyle[] = [
   { w: 0.55, h: 0.58, sill: 0.26, recess: 0.15, trim: 0, bars: 2, dark: 0.4 }, // public
   { w: 0.94, h: 0.94, sill: 0.03, recess: 0.03, trim: 0, bars: 0, dark: 0.3 }, // glazing of a closed-in balcony
   { w: 0, h: 0, sill: 0, recess: 0, trim: 0, bars: 0, dark: 0 }, // glass panel
+  { w: 0, h: 0, sill: 0, recess: 0, trim: 0, bars: 0, dark: 0 }, // curtain wall: the whole face is glass, drawn by the shader
 ];
 
 /** Bay width is stored in one byte. */

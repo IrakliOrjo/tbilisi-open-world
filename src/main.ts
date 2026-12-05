@@ -4,6 +4,7 @@ import { Atmosphere } from './game/atmosphere.ts';
 import { Character } from './game/character.ts';
 import type { MoveInput } from './game/character.ts';
 import { FollowCamera } from './game/followCamera.ts';
+import { Inspector } from './game/inspect.ts';
 import { Mannequin } from './game/mannequin.ts';
 import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
@@ -34,10 +35,34 @@ async function start(): Promise<void> {
   const manifest = world.manifest;
   const atmosphere = new Atmosphere(scene, manifest.origin.lat);
   if (params.has('t')) atmosphere.setTime(Number(params.get('t')));
+  // F steps through normal, 4× and 10× speed, for looking over the map quickly. ?speed=6 sets any value.
+  const SPEEDS = [1, 4, 10];
 
   const character = new Character(physics, new Mannequin());
   scene.add(character.visual.object);
   const follow = new FollowCamera(camera);
+  const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
+  const pickEl = $('pick');
+  let pickTimer = 0;
+  /** Says which building the dot in the middle of the screen is on, and puts the same words on the clipboard. */
+  const identify = async (): Promise<void> => {
+    const p = character.position;
+    const sighting = await inspector.look(camera, p, character.collider, world.streets.nearest(p.x, -p.z)?.nameEn ?? '');
+    const rows = sighting.lines.map((line) => Object.assign(document.createElement('div'), { textContent: line }));
+    rows[0].className = 'title';
+    const status = Object.assign(document.createElement('div'), { className: 'copied', textContent: '' });
+    rows.push(status);
+    // The words show at once; copying can be refused or slow, so it is not waited for.
+    navigator.clipboard.writeText(sighting.note).then(
+      () => (status.textContent = 'Copied — paste it into your note.'),
+      () => (status.textContent = 'Could not copy; select the text above.'),
+    );
+    pickEl.replaceChildren(...rows);
+    pickEl.hidden = false;
+    clearTimeout(pickTimer);
+    pickTimer = window.setTimeout(() => (pickEl.hidden = true), 12000);
+  };
+  if (params.has('speed')) character.speedScale = Math.min(20, Math.max(0.2, Number(params.get('speed')) || 1));
 
   const place = (x: number, y: number, headingDeg: number): void => {
     const h = (headingDeg * Math.PI) / 180;
@@ -60,9 +85,11 @@ async function start(): Promise<void> {
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
     if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
+    if (e.code === 'KeyE' && !e.repeat) void identify();
+    if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
     if (e.code === 'KeyH') {
       hudVisible = !hudVisible;
-      $('hud').hidden = $('help').hidden = !hudVisible;
+      $('hud').hidden = $('help').hidden = $('aim').hidden = !hudVisible;
     }
     const n = Number(e.key);
     if (n >= 1 && n <= manifest.places.length) {
@@ -99,7 +126,7 @@ async function start(): Promise<void> {
   // ---------------------------------------------------------------- HUD
   $('district').textContent = `${manifest.district.name.ka} · ${manifest.district.name.en}`;
   $('credits').textContent = `${manifest.credits} Textures: Poly Haven (CC0).`;
-  const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf');
+  const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
   $('views').replaceChildren(...manifest.places.map((v, i) => {
     const b = document.createElement('button');
     b.textContent = `${i + 1} ${v.name}`;
@@ -108,7 +135,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -149,9 +176,10 @@ async function start(): Promise<void> {
       const s = world.streets.nearest(p.x, -p.z);
       streetEl.textContent = s?.name ?? '';
       streetEnEl.textContent = s?.nameEn ?? '';
+      spotEl.textContent = `x ${Math.round(p.x)}, y ${Math.round(-p.z)} · facing ${Math.round((((follow.heading * 180) / Math.PI) % 360 + 360) % 360)}°`;
       const info = renderer.info.render;
       const hh = Math.floor(atmosphere.hours), mm = String(Math.round((atmosphere.hours - hh) * 60)).padStart(2, '0');
-      perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles · ${Math.round(p.y)} m · ${hh}:${mm}`;
+      perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
     }
   });
 }

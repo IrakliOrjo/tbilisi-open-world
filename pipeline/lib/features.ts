@@ -23,8 +23,12 @@ export interface BuildingOverride {
   height?: number;
   /** One of the archetype ids in pipeline/lib/archetypes.ts, to correct the automatic choice. */
   archetype?: string;
-  /** Wall colour, "#rrggbb". */
+  /** Wall colour, "#rrggbb". For a glass front, the tint of the glass. */
   color?: string;
+  /** Wall material: plaster, weathered, brick, panel, stone, ribbed or cladding. */
+  material?: string;
+  /** "glass" turns every wall into a glass curtain wall, as on an office tower. */
+  facade?: string;
 }
 export interface Footprint {
   b: GbBuilding; tags: Tags; outer: Ring; holes: Ring[]; area: number; partArea: number; inferred?: boolean;

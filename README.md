@@ -22,7 +22,10 @@ npm run dev              # http://localhost:5173
 `npm run pipeline` runs every step in order.
 
 In the game: `W` `A` `S` `D` walk, `Shift` run, `Space` jump, click and move the mouse to look,
-`[` `]` change the time of day, number keys jump to named places.
+`[` `]` change the time of day, number keys jump to named places, `F` steps through ×4 and ×10 speed
+for looking over the map quickly (`?speed=6` in the address sets any value). `E` names the building under
+the dot in the middle of the screen (its id for the corrections file, what it is drawn as, where it is) and
+copies that as one line of text. The top-left panel always shows your position.
 `?x=…&y=…&h=…` in the address starts at a map position (metres from the origin) and heading,
 `?t=18.5` sets the time of day.
 
@@ -49,8 +52,12 @@ In the game: `W` `A` `S` `D` walk, `Shift` run, `Space` jump, click and move the
 
 ## Correcting the map by hand
 
+- `pipeline/landmarks/<id>.ts` – hand-built buildings: for one OSM id, walls written out by hand in place of the
+  generated ones (a leaning wall, a hollow corner), plus any ground that must be levelled under them
 - `districts/<id>/overrides/streets.json` – lanes, carriageway and sidewalk widths per street name or way id
-- `districts/<id>/overrides/buildings.json` – per OSM id: `height` or `levels`, `archetype` (the kind of
+- `districts/<id>/overrides/buildings.json` – per OSM id (press `E` in the game to read it off a building):
+  `material` (plaster, weathered, brick, panel, stone, ribbed, cladding), `facade: "glass"` for a glass
+  office tower (its `color` is then the tint of the glass), `height` or `levels`, `archetype` (the kind of
   building it is drawn as) and `color` (wall paint, `#rrggbb`), for example
   `{ "w123456": { "archetype": "block", "color": "#c9b596" } }`
 

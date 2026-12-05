@@ -1,4 +1,6 @@
 {
   "r20603885": { "archetype": "public", "color": "#cdc4b0" },
-  "r20609671": { "archetype": "public", "color": "#cdc4b0" }
+  "r20609671": { "archetype": "public", "color": "#cdc4b0" },
+  "w92024806": { "levels": 18, "archetype": "modern", "facade": "glass", "color": "#2b5fa8" },
+  "w432717173": { "archetype": "public", "height": 32, "levels": 9 }
 }

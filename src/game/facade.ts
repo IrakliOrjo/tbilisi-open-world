@@ -289,10 +289,63 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
   const glow: Node = lamp.mul(lightOut).mul(mix(float(1), float(0.5), curtain));
   const farGlow: Node = vec3(1, 0.62, 0.3).mul(share).mul(facadeLight.lit).mul(facadeLight.night).mul(0.5);
 
+  // ------------------------------------------------------------ glass curtain wall (office towers)
+  // The whole face is glass in a thin metal grid: two panes to a bay, a darker band where each
+  // floor slab passes behind. The building's colour is the tint of the glass.
+  const mCurtain: Node = is(style, STYLE.curtain);
+  const paneX: Node = fract(c.mul(2));
+  const paneRnd = (salt: number): Node => hash(floor(c.mul(2)).add(storey.add(4).mul(131)).add(seed.mul(1009)).add(salt * 7919));
+  const gridLine: Node = sat(
+    step(paneX, float(0.06).div(bayW)).add(step(float(1).sub(float(0.06).div(bayW)), paneX))
+      .add(step(fy, 0.035 / FLOOR)).add(step(1 - 0.035 / FLOOR, fy)),
+  ).mul(near);
+  const slabBand: Node = step(fy, 0.27).mul(one(far));
+  const skyInGlass: Node = mix(vec3(0.05).mul(day), facadeLight.sky, smoothstep(-0.35, 0.3, view.y.add(fy.sub(0.5).mul(0.15)))).mul(mix(float(0.84), float(1.1), paneRnd(1)));
+  const shine: Node = float(0.5).add(pow(one(sat(facing)), 3).mul(0.45));
+  const tintedSky: Node = skyInGlass.mul(mix(vec3(1), tint.mul(2.4), 0.55));
+  let curtainColor: Node = mix(tint.mul(0.4), tintedSky, shine);
+  curtainColor = mix(curtainColor, tint.mul(0.5), slabBand.mul(0.55));
+  curtainColor = mix(curtainColor, mix(vec3(0.3, 0.33, 0.38), tint, 0.3), gridLine);
+  // A dark stone foot below the ground-storey floor.
+  curtainColor = mix(curtainColor, vec3(0.085, 0.085, 0.09), step(v, 0));
+  // Office lights: whole bays stay lit into the evening, cold white.
+  const officeLit: Node = step(rnd(9), facadeLight.lit.mul(0.7)).mul(one(slabBand)).mul(one(gridLine)).mul(step(0, v));
+  const curtainGlow: Node = vec3(0.72, 0.84, 1).mul(mix(float(0.25), float(0.6), rnd(11))).mul(officeLit).mul(facadeLight.night);
+  // Glass mirrors the sky whether or not the sun is on it, so a share of the reflection does not depend on the lighting.
+  const mirrorLight: Node = tintedSky.mul(shine).mul(0.3).mul(day).mul(one(gridLine)).mul(one(slabBand.mul(0.5))).mul(step(0, v));
+  color = mix(color, curtainColor, mCurtain);
+
+  // ------------------------------------------------------------ dark stone with scattered square windows (a landmark wall)
+  // Stone slabs on a 1.9 m module; square openings one or two modules wide, thick in some
+  // places and thin in others, none in the bottom of the wall.
+  const mScatter: Node = is(style, STYLE.scatter);
+  const sm: Node = vec2(c.mul(bayW), v.mul(FLOOR));
+  const sq: Node = sm.div(1.9);
+  const sqW: Node = max(fwidth(sq), vec2(1e-5));
+  // How thick the openings are around a spot on the wall; read once per opening, so each is either whole or absent.
+  const densityAt = (spot: Node): Node => sat(texture(tex.weathered, spot.div(46)).g.div(tex.average.weathered[1]).sub(1).mul(1.7).add(0.2)).mul(step(1.2, spot.y));
+  const density: Node = densityAt(sm);
+  const punched = (cells: number, size: number, salt: number, share: number): Node => {
+    const q: Node = sq.div(cells), id: Node = floor(q);
+    const open: Node = step(hash(id.x.add(id.y.mul(57.3)).add(seed.mul(13.7)).add(salt)), densityAt(id.add(0.5).mul(cells * 1.9)).mul(share));
+    return rect(fract(q), vec2(0.5 - size / 2), vec2(0.5 + size / 2), sqW.div(cells)).mul(open);
+  };
+  const holes: Node = max(punched(1, 0.56, 3, 1), punched(2, 0.52, 91, 0.4));
+  const slabId: Node = floor(sq.mul(vec2(1, 2)));
+  const slabTone: Node = mix(float(0.9), float(1.08), hash(slabId.x.add(slabId.y.mul(31.7)).add(seed)));
+  const slabJoint: Node = max(step(fract(sq.x), 0.012), step(fract(sq.y.mul(2)), 0.03)).mul(near);
+  const darkStone: Node = tint.mul(mix(vec3(1), concrete, 0.7)).mul(slabTone).mul(one(slabJoint.mul(0.35)));
+  const deepGlass: Node = mix(vec3(0.012, 0.013, 0.016), facadeLight.sky.mul(0.3), pow(one(sat(facing)), 3).mul(0.5).add(0.08));
+  const holesShown: Node = mix(holes, density.mul(0.3), far);
+  const holeId: Node = floor(sq.div(2));
+  const holeLit: Node = step(hash(holeId.x.add(holeId.y.mul(57.3)).add(seed).add(400)), facadeLight.lit.mul(0.55));
+  const scatterGlow: Node = vec3(1, 0.72, 0.42).mul(0.5).mul(holes).mul(holeLit).mul(facadeLight.night).mul(one(far));
+  color = mix(color, mix(darkStone, deepGlass, holesShown), mScatter);
+
   const facade = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   facade.colorNode = color;
-  facade.roughnessNode = mix(float(0.92), float(0.1), glassMask.mul(one(frameMask)).mul(one(solidDoor)).mul(one(far)));
-  facade.emissiveNode = mix(glow, farGlow, far).add(sign.mul(signZone).mul(facadeLight.night).mul(0.8)).add(lampGlow(color));
+  facade.roughnessNode = mix(mix(float(0.92), float(0.1), glassMask.mul(one(frameMask)).mul(one(solidDoor)).mul(one(far))), mix(float(0.12), float(0.5), sat(gridLine.add(slabBand.mul(0.5)))), mCurtain).mul(one(mScatter)).add(mix(float(0.85), float(0.15), holes.mul(one(far))).mul(mScatter));
+  facade.emissiveNode = mix(mix(mix(glow, farGlow, far), curtainGlow.add(mirrorLight), mCurtain), scatterGlow, mScatter).add(sign.mul(signZone).mul(facadeLight.night).mul(0.8)).add(lampGlow(color));
 
   // ------------------------------------------------------------ railings, laundry, glass balcony fronts
   const rail = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.7, side: THREE.DoubleSide });

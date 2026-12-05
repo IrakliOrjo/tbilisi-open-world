@@ -1,0 +1,129 @@
+// Hand-built buildings of Vake. Each is made from the photographs the owner of
+// the project sent, on the outline the map gives; see pipeline/lib/landmarks.ts.
+import { FLOOR, GROUND, MAT, STYLE, bayCode } from '../../src/shared/facadeStyles.ts';
+import { oriented } from '../../src/shared/geom.ts';
+import type { Pt } from '../../src/shared/geom.ts';
+import { cap, hex, linear, shade } from '../lib/buildings.ts';
+import { ringRegion } from '../lib/clip.ts';
+import { PLINTH } from '../lib/features.ts';
+import { patch } from '../lib/landmarks.ts';
+import type { Footprint } from '../lib/features.ts';
+import type { Landmark, Pads } from '../lib/landmarks.ts';
+import type { Bytes4, P3 } from '../lib/mesh.ts';
+
+/** The window grid stores bay widths in one byte; this is the width that byte really stands for. */
+const bayOf = (metres: number): number => 1.5 + (bayCode(metres) * 6) / 255;
+
+/**
+ * The dark stone cube beside Liberty Tower, Chavchavadze Avenue 72a.
+ * Seen from the avenue: square windows of two sizes scattered over dark stone;
+ * the whole street corner hollowed out four storeys high, with a glass wall set
+ * back inside; and the east wall leaning outward, so the roof is wider than the foot.
+ */
+const LEAN = 8; // how far the top of the north-east corner hangs out past its foot, metres
+const DEPTH = 7; // how deep the hollow goes in from the avenue
+const FIN = 0.6; // thickness of the walls left standing either side of the hollow
+const HOLLOW = 0.38; // share of the height the hollow takes
+
+const move = (p: Pt, dir: Pt, d: number): Pt => [p[0] + dir[0] * d, p[1] + dir[1] * d];
+const mix = (a: Pt, b: Pt, t: number): Pt => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+const span = (a: Pt, b: Pt): number => Math.hypot(b[0] - a[0], b[1] - a[1]);
+const up = (p: Pt, h: number): P3 => [p[0], p[1], h];
+const game = (d: Pt): [number, number, number] => [d[0], 0, -d[1]];
+
+/** Where the cube's corners and its hollow lie on the map. */
+function cubePlan(f: Footprint) {
+  // The four main corners of the mapped outline, which is taken as the roof.
+  const corner = (dx: number, dy: number): Pt => f.outer.reduce((best, p) => (p[0] * dx + p[1] * dy > best[0] * dx + best[1] * dy ? p : best));
+  const NW = corner(-1, 1), NE = corner(1, 1), SE = corner(1, -1), SW = corner(-1, -1);
+  const middle: Pt = [(NW[0] + NE[0] + SE[0] + SW[0]) / 4, (NW[1] + NE[1] + SE[1] + SW[1]) / 4];
+  const northLen = span(NW, NE);
+  const east: Pt = [(NE[0] - NW[0]) / northLen, (NE[1] - NW[1]) / northLen]; // along the avenue front
+  let north: Pt = [-east[1], east[0]];
+  if (north[0] * (NW[0] - middle[0]) + north[1] * (NW[1] - middle[1]) < 0) north = [-north[0], -north[1]];
+  // The foot of the leaning corner, and how far along the east wall the back of the hollow lies.
+  const NE0 = move(NE, east, -LEAN);
+  const sBack = DEPTH / -((SE[0] - NW[0]) * north[0] + (SE[1] - NW[1]) * north[1]);
+  const floorRing: Pt[] = [NW, NE0, mix(NE0, SE, sBack), move(NW, north, -DEPTH)];
+  return { NW, NE, SE, SW, middle, east, north, NE0, sBack, floorRing };
+}
+
+/**
+ * The hollow is a level paved forecourt at the height of the avenue's edge. The ground is drawn
+ * in pieces several metres across, so it is levelled well beyond the part that can be seen.
+ */
+const cubePads: Pads = (f, ground) => {
+  const { NW, NE0, east, north } = cubePlan(f);
+  const end = move(NE0, east, 5), back = DEPTH + 10;
+  return [{ ring: [NW, end, move(end, north, -back), move(NW, north, -back)], level: (ground(NW[0], NW[1]) + ground(NE0[0], NE0[1])) / 2 }];
+};
+
+const cube: Landmark = (f, env, out) => {
+  const { NW, NE, SE, SW, middle, east, north, NE0, sBack, floorRing } = cubePlan(f);
+  const grounds = [NW, NE, SE, SW].map((p) => env.ground(p[0], p[1]));
+  const g = grounds.reduce((a, b) => a + b, 0) / 4, low = Math.min(...grounds) - 1;
+  const H = f.b.h, top = g + H, zv = g + H * HOLLOW, base = g + PLINTH;
+  const levels = Math.max(1, Math.round((H - PLINTH) / FLOOR));
+
+  // The east wall: upright at its south end, leaning out by LEAN at the avenue end.
+  const eastAt = (s: number, h: number): Pt => mix(mix(NE0, SE, s), mix(NE, SE, s), Math.max(0, (h - g) / H));
+
+  const stone = hex('#827e79'), glassTint = hex('#3b4652');
+  const seed = 77;
+  const BAY = bayOf(2.5), GLASS_BAY = bayOf(3);
+  const scatter: { a: Bytes4; b: Bytes4 } = { a: [STYLE.scatter + 16 * GROUND.blank, seed, 0, 0], b: [levels, bayCode(2.5), MAT.stone, 0] };
+  const glass: { a: Bytes4; b: Bytes4 } = { a: [STYLE.curtain + 16 * GROUND.blank, seed, 0, 0], b: [levels, bayCode(3), MAT.flat, 0] };
+  const v = (h: number): number => (h - base) / FLOOR;
+
+  /** A flat face through four points given with their heights; `shift` moves the window pattern along so no two walls repeat. */
+  const face = (pts: [P3, P3, P3, P3], outward: Pt, shift: number, code = scatter, color = stone, bay = BAY): void => {
+    const along = (p: P3): number => Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) / bay + shift;
+    out.walls.quad(pts[0], pts[1], pts[2], pts[3], game(outward), color, {
+      uv: [[along(pts[0]), v(pts[0][2])], [along(pts[1]), v(pts[1][2])], [along(pts[2]), v(pts[2][2])], [along(pts[3]), v(pts[3][2])]], a: code.a, b: code.b,
+    });
+  };
+  const away = (a: Pt, b: Pt): Pt => {
+    const n: Pt = [(b[1] - a[1]) / span(a, b), -(b[0] - a[0]) / span(a, b)];
+    return n[0] * ((a[0] + b[0]) / 2 - middle[0]) + n[1] * ((a[1] + b[1]) / 2 - middle[1]) < 0 ? [-n[0], -n[1]] : n;
+  };
+  const upright = (a: Pt, b: Pt, h0: number, h1: number, shift: number): void => face([up(a, h0), up(b, h0), up(b, h1), up(a, h1)], away(a, b), shift);
+
+  // ---- outside
+  upright(NW, SW, low, top, 40);
+  upright(SW, SE, low, top, 80);
+  const eastLen = span(NE0, SE), outEast = away(NE, SE);
+  upright(NE0, SE, low, g, 120);
+  patch(out.walls, (s, t) => up(eastAt(s, g + H * t), g + H * t), (s, t) => [(s * eastLen) / BAY + 120, v(g + H * t)], [0, 1, 0, 1], [10, 10], game(outEast), stone, scatter);
+  // The avenue front above the hollow: wider at the top than at the bottom.
+  face([up(NW, zv), up(eastAt(0, zv), zv), up(NE, top), up(NW, top)], north, 0);
+
+  // ---- the hollow
+  const west0 = move(NW, east, FIN), westBack = move(west0, north, -DEPTH);
+  const eastIn = (s: number, h: number): Pt => move(eastAt(s, h), east, -FIN);
+  // West side: the inner face of the wall and its end toward the avenue.
+  face([up(west0, low), up(westBack, low), up(westBack, zv), up(west0, zv)], east, 160);
+  face([up(NW, low), up(west0, low), up(west0, zv), up(NW, zv)], north, 0);
+  // East side: the inner face of the leaning wall and its end.
+  const share = (zv - g) / H;
+  patch(out.walls, (s, t) => up(eastIn(s, g + H * t), g + H * t), (s, t) => [(s * eastLen) / BAY + 200, v(g + H * t)], [0, sBack, 0, share], [3, 6], game([-east[0], -east[1]]), stone, scatter);
+  face([up(eastIn(0, g), low), up(eastAt(0, g), low), up(eastAt(0, zv), zv), up(eastIn(0, zv), zv)], north, 0);
+  // The glass wall at the back.
+  face([up(westBack, low), up(eastIn(sBack, g), low), up(eastIn(sBack, zv), zv), up(westBack, zv)], north, 0, glass, glassTint, GLASS_BAY);
+  // Ceiling and paved floor.
+  cap(out.roofs, ringRegion(oriented([NW, eastAt(0, zv), eastAt(sBack, zv), move(NW, north, -DEPTH)], true)), zv, false, linear(shade(stone, 0.55)));
+  // The paving lies on the level pad the ground was given under the hollow (see cubePads).
+  const floor = env.ground((floorRing[0][0] + floorRing[2][0]) / 2, (floorRing[0][1] + floorRing[2][1]) / 2);
+  cap(out.roofs, ringRegion(oriented(floorRing, true)), floor + 0.1, true, linear(hex('#8d8a85')));
+
+  // ---- roof
+  cap(out.roofs, ringRegion(oriented([NW, NE, SE, SW], true)), top, true, linear(hex('#4d4b49')));
+};
+
+export const landmarks: Record<string, Landmark> = {
+  w432717173: cube,
+};
+
+/** Ground a landmark needs levelled before anything is built on it. */
+export const pads: Record<string, Pads> = {
+  w432717173: cubePads,
+};

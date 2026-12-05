@@ -20,6 +20,8 @@ export interface Manifest {
   /** Five numbers per lamp: x, y, ground height, heading in radians clockwise from north, height of the light. */
   lamps: PlacedIndex;
   overview: string;
+  /** Outlines, ids and drawn kinds of the buildings, fetched only when the player asks what a building is. */
+  buildings: string;
   spawn: { x: number; y: number; heading: number };
   /** Spots the player can jump to with the number keys. */
   places: { name: string; x: number; y: number; heading: number }[];

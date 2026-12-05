@@ -15,7 +15,7 @@ import { buildBaseTerrain } from './lib/terrain.ts';
 import { extractAreas, extractBuildings, r2 } from './lib/features.ts';
 import { loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
 import type { Street } from './lib/streets.ts';
-import { COVER, buildCover, buildGround, coverAt, rasterNormal, sampleRaster } from './lib/ground.ts';
+import { COVER, buildCover, buildGround, coverAt, levelGround, rasterNormal, sampleRaster } from './lib/ground.ts';
 import { area, bufferLine, clean, difference, grow, intersect, rawRegion, rectRegion, ringRegion, toPolygons, union } from './lib/clip.ts';
 import type { Region } from './lib/clip.ts';
 import { Mesh, surface, walls } from './lib/mesh.ts';
@@ -29,6 +29,7 @@ import { buildBuilding, lookOf } from './lib/buildings.ts';
 import type { ShopName, SignSpot, Surroundings } from './lib/buildings.ts';
 import { Spacing, arcOf, lineAt, placeStreetLife } from './lib/streetlife.ts';
 import { bakeFurniture } from './lib/furniture.ts';
+import { loadLandmarks } from './lib/landmarks.ts';
 import type { Solid } from './lib/furniture.ts';
 import type { Footprint } from './lib/features.ts';
 import { centroid, oriented, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
@@ -62,7 +63,11 @@ const streets = loadStreets(osm, resolve(ROOT, 'districts', district.id, 'overri
 // paths, stairs and sidewalks are then solved on that reshaped ground and
 // pinned to the streets wherever they meet them, so a stair ends level with its street.
 const driving = streets.filter((s) => s.kind === 'drive'), walking = streets.filter((s) => s.kind !== 'drive');
-const streetNodes = solveElevations(driving, (x, y) => base.hf.sample(x, y));
+// Through streets are graded first; yard and service lanes are then laid on the land those streets have corrected.
+const through = driving.filter((s) => s.cls !== 'service'), lanes = driving.filter((s) => s.cls === 'service');
+const streetNodes = solveElevations(through, (x, y) => base.hf.sample(x, y));
+const throughGround = buildGround(base.hf, through);
+for (const [id, z] of solveElevations(lanes, (x, y) => sampleRaster(throughGround, x, y), streetNodes)) streetNodes.set(id, z);
 const roadGround = buildGround(base.hf, driving);
 solveElevations(walking, (x, y) => sampleRaster(roadGround, x, y), streetNodes);
 const ground = buildGround(base.hf, streets);
@@ -80,6 +85,11 @@ const COVER_OF: Record<string, number | undefined> = {
   play: COVER.bare, construction: COVER.bare,
 };
 const { footprints } = extractBuildings(osm, { sample: H }, resolve(ROOT, 'districts', district.id, 'overrides/buildings.json'), inGrid);
+// Hand-built landmarks (Phase 4), and the ground some of them need levelled first.
+const { landmarks, pads } = await loadLandmarks(district.id);
+for (const f of footprints) {
+  for (const pad of pads[`${f.b.rel ? 'r' : 'w'}${f.b.id}`]?.(f, H) ?? []) levelGround(ground, pad.ring, pad.level, 4);
+}
 // Unmapped ground is bare earth around buildings and streets, rough grass everywhere else.
 const builtUp: { x: number; y: number; r: number }[] = [];
 for (const f of footprints) {
@@ -336,6 +346,9 @@ const detailOf = (k: string): { detail: Mesh; glaze: Mesh; rail: Mesh } => {
 };
 const signClaims: SignSpot[] = [];
 const archCount: Record<string, number> = {};
+/** Every building standing on the ground, for the game's "what is this building" key. */
+const listed: { id: string; host?: string; kind: Archetype; levels?: number; h: number; name?: string; addr?: string; outer: number[] }[] = [];
+const osmKey = (f: Footprint): string => `${f.b.rel ? 'r' : 'w'}${f.b.id}`;
 for (const [k, list] of buildingTile) {
   const [tx, ty] = k.split('_').map(Number);
   const ck = key(Math.floor(tx / CHUNK), Math.floor(ty / CHUNK));
@@ -346,7 +359,18 @@ for (const [k, list] of buildingTile) {
   for (const f of list) {
     const arch: Archetype = classify(f, avenues);
     if (!f.host) archCount[arch] = (archCount[arch] ?? 0) + 1;
-    buildBuilding(f, lookOf(f, arch), surroundings, { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims });
+    if (f.b.minH < 3) {
+      const t = (f.host ?? f).tags, addr = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
+      listed.push({
+        id: osmKey(f), host: f.host ? osmKey(f.host) : undefined, kind: arch, levels: f.b.levels, h: Math.round(f.b.h * 10) / 10,
+        name: t['name:en'] ?? t.name, addr: addr || undefined, outer: f.outer.flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]),
+      });
+    }
+    const meshes = { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims };
+    // A hand-built landmark takes the place of the generated building.
+    const landmark = f.host ? undefined : landmarks[osmKey(f)];
+    if (landmark) landmark(f, surroundings, meshes);
+    else buildBuilding(f, lookOf(f, arch), surroundings, meshes);
   }
   chunk.wallRanges[k] = [w0, chunk.walls.idx.length - w0];
   chunk.roofRanges[k] = [r0, chunk.roofs.idx.length - r0];
@@ -666,6 +690,7 @@ const overview = {
 };
 const overviewJson = JSON.stringify(overview);
 writeFileSync(resolve(outDir, 'overview.json'), overviewJson);
+writeFileSync(resolve(outDir, 'buildings.json'), JSON.stringify(listed));
 
 const heights = new Float32Array(bm.cols * bm.rows);
 for (let j = 0; j < bm.rows; j++) for (let i = 0; i < bm.cols; i++) heights[j * bm.cols + i] = H(X0 + i * bm.cell, Y0 + j * bm.cell);
@@ -696,6 +721,7 @@ const manifest = {
   trees: treeIndex,
   lamps: lampIndex,
   overview: 'overview.json',
+  buildings: 'buildings.json',
   spawn: { x: spawn.x, y: spawn.y, heading: spawn.heading },
   places: places.map(({ name, x, y, heading }) => ({ name, x, y, heading })),
   tiles: manifestTiles,

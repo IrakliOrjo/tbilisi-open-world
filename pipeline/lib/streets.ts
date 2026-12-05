@@ -267,7 +267,14 @@ export function solveElevations(
 ): Map<number, number> {
   const STEP: Record<StreetKind, number> = { drive: 12, foot: 8, steps: 2, sidewalk: 8 };
   // How far (metres) bumps are smoothed out along each kind of street.
-  const SMOOTH: Record<StreetKind, number> = { drive: 35, foot: 12, steps: 6, sidewalk: 12 };
+  const SMOOTH: Record<StreetKind, number> = { drive: 45, foot: 12, steps: 6, sidewalk: 12 };
+  // The elevation data is radar from orbit: it sees rooftops and trees, so among tall buildings it
+  // wanders a few metres up and down. A real avenue is graded to an even slope, so the wider the
+  // street, the more firmly its bumps are ironed out; yard lanes stay closest to the ground they cross.
+  const DRIVE_SMOOTH: Record<string, number> = {
+    motorway: 170, trunk: 170, primary: 170, secondary: 150, tertiary: 110, service: 35,
+    motorway_link: 90, trunk_link: 90, primary_link: 90, secondary_link: 90, tertiary_link: 90,
+  };
 
   const nodeOf = new Map<number, number>(); // OSM node id -> graph node
   const want: number[] = [], mass: number[] = [], pinned: boolean[] = [];
@@ -301,7 +308,7 @@ export function solveElevations(
     }
     s.line = line;
     graphNodes.push(nodes);
-    const L = SMOOTH[s.kind];
+    const L = (s.kind === 'drive' ? DRIVE_SMOOTH[s.cls] : undefined) ?? SMOOTH[s.kind];
     for (let i = 1; i < line.length; i++) {
       const len = Math.max(0.05, Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
       const a = nodes[i - 1], b = nodes[i], w = (L * L) / len;
@@ -314,14 +321,62 @@ export function solveElevations(
     if (s.kind === 'steps') { mass[nodes[0]] += 1e4; mass[nodes[nodes.length - 1]] += 1e4; }
   }
 
+  // The two carriageways of a divided road are one street. Each is tied to the spot beside it on
+  // the other, so the road does not tilt or step across its middle.
+  const TIE = 3000, CELL = 40;
+  const halves = new Map<string, [number, number][]>(); // grid cell -> [street, segment]
+  streets.forEach((s, si) => {
+    if (s.dual === undefined) return;
+    for (let i = 1; i < s.line.length; i++) {
+      const k = `${Math.floor(s.line[i][0] / CELL)},${Math.floor(s.line[i][1] / CELL)}`;
+      let cell = halves.get(k);
+      if (!cell) halves.set(k, (cell = []));
+      cell.push([si, i]);
+    }
+  });
+  streets.forEach((s, si) => {
+    if (s.dual === undefined) return;
+    const reach = s.dual * 1.5 + 2;
+    s.line.forEach(([px, py], n) => {
+      let best = reach, pair: [number, number, number] | null = null;
+      const cx = Math.floor(px / CELL), cy = Math.floor(py / CELL);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+        for (const [oi, i] of halves.get(`${gx},${gy}`) ?? []) {
+          const o = streets[oi];
+          if (oi === si || o.name !== s.name) continue;
+          const [ax, ay] = o.line[i - 1], [bx, by] = o.line[i];
+          const ex = bx - ax, ey = by - ay;
+          const t = Math.max(0, Math.min(1, ((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey || 1)));
+          const d = Math.hypot(px - ax - ex * t, py - ay - ey * t);
+          if (d < best) { best = d; pair = [graphNodes[oi][i - 1], graphNodes[oi][i], t]; }
+        }
+      }
+      if (!pair) return;
+      const a = graphNodes[si][n];
+      for (const [b, w] of [[pair[0], TIE * (1 - pair[2])], [pair[1], TIE * pair[2]]]) {
+        if (w < 1 || a === b) continue;
+        adj[a].push([b, w]);
+        adj[b].push([a, w]);
+      }
+    });
+  });
+
   const z = Float64Array.from(want);
-  for (let iter = 0; iter < 400; iter++) {
-    for (let i = 0; i < z.length; i++) {
+  // Sweeps alternate direction and overshoot a little, which settles long smooth stretches far sooner.
+  const RELAX = 1.85;
+  for (let iter = 0; iter < 3000; iter++) {
+    let moved = 0;
+    for (let n = 0; n < z.length; n++) {
+      const i = iter % 2 ? z.length - 1 - n : n;
       if (pinned[i]) continue;
       let numer = mass[i] * want[i], denom = mass[i];
       for (const [j, w] of adj[i]) { numer += w * z[j]; denom += w; }
-      if (denom > 0) z[i] = numer / denom;
+      if (denom <= 0) continue;
+      const step = (numer / denom - z[i]) * RELAX;
+      z[i] += step;
+      if (Math.abs(step) > moved) moved = Math.abs(step);
     }
+    if (moved < 0.0005) break;
   }
   streets.forEach((s, i) => { s.z = graphNodes[i].map((n) => z[n]); });
   const solved = new Map<number, number>();
