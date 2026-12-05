@@ -18,6 +18,8 @@ import type { Car, TrafficSim } from './trafficSim.ts';
 export const WALK = 0, WAIT = 1, STAND = 2, BOARD = 3, ALIGHT = 4;
 /** Where the doors of a bus and of a minibus are, in metres ahead of its middle. */
 const DOORS = [[4.7, 0.35, -4.1], [0.8]];
+/** Over this many metres before a crossing the people on a walkway draw in to its line. */
+const NARROWS = 3;
 
 /** A car that people must get out of the way of (the one the player drives). Map metres; `heading` clockwise from north. */
 export interface Hazard { x: number; y: number; heading: number; speed: number; halfLength: number; halfWidth: number }
@@ -92,10 +94,22 @@ export class PeopleSim {
   alighted = 0;
   private time = 0;
 
+  /** Walkways (not crossings) whose first or last corner is at a crossing. */
+  private readonly kerbA: Uint8Array;
+  private readonly kerbB: Uint8Array;
+
   constructor(nav: Nav, traffic: TrafficSim | null, random: () => number) {
     this.nav = nav;
     this.traffic = traffic;
     this.random = random;
+    const n = nav.paths.count, cross = (node: number): number => (nav.nodePaths[node].some((o) => nav.pathKind[o] === PATH_CROSSING) ? 1 : 0);
+    this.kerbA = new Uint8Array(n);
+    this.kerbB = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (nav.pathKind[i] === PATH_CROSSING) continue;
+      this.kerbA[i] = cross(nav.pathA[i]);
+      this.kerbB[i] = cross(nav.pathB[i]);
+    }
   }
 
   private make(): Walker {
@@ -270,6 +284,22 @@ export class PeopleSim {
     return t !== null && this.nav.crossingSignal[crossing] >= 0 && this.nav.walkLeft(crossing, t.time) < Math.min(need + 2, 13);
   }
 
+  /**
+   * Must a walker at the corner ahead wait before stepping onto the walkway `next`? A red light, a car coming, or
+   * the cars' turn: on that crossing, and, where it ends in the middle of the road with nothing but more crossing
+   * to walk on, on the rest of the way over too. Nobody stops out there.
+   */
+  private mustWait(w: Walker, next: number): boolean {
+    const nav = this.nav, t = this.traffic, P = nav.paths;
+    if (!t || nav.pathKind[next] !== PATH_CROSSING) return false;
+    const held = (c: number, need: number): boolean => c >= 0 && ((nav.crossingSignal[c] >= 0 && this.redMan(c, need)) || t.carsTurn(c) || t.unsafe(c, need));
+    const need = P.length[next] / w.pace + 0.5;
+    if (held(nav.pathCrossing[next], need)) return true;
+    const far = nav.pathA[next] === this.ahead(w) ? nav.pathB[next] : nav.pathA[next], on = nav.nodePaths[far];
+    if (on.length > 1 && on.every((o) => nav.pathKind[o] === PATH_CROSSING)) for (const o of on) if (o !== next && held(nav.pathCrossing[o], need + P.length[o] / w.pace)) return true;
+    return false;
+  }
+
   /** The corner a walker is heading for. */
   private ahead(w: Walker): number {
     return w.dir > 0 ? this.nav.pathB[w.path] : this.nav.pathA[w.path];
@@ -326,7 +356,11 @@ export class PeopleSim {
   /** Works out where a walker is from its place on its walkway. `snap` 1 puts it there at once. */
   private place(w: Walker, snap: number): void {
     const nav = this.nav, p = nav.paths.at(w.path, w.s, this.spot);
-    const dx = p.dx * w.dir, dy = p.dy * w.dir, room = nav.pathRoom[w.path];
+    const dx = p.dx * w.dir, dy = p.dy * w.dir;
+    // Where a walkway comes to a crossing people draw in to its line: its width there may reach over the kerb.
+    let room = nav.pathRoom[w.path];
+    if (this.kerbA[w.path]) room *= Math.min(1, Math.max(0.15, w.s / NARROWS));
+    if (this.kerbB[w.path]) room *= Math.min(1, Math.max(0.15, (nav.paths.length[w.path] - w.s) / NARROWS));
     // To the right of the way it is going.
     const want = Math.max(-room, Math.min(room, room * (0.25 + w.liking)));
     w.side += (want - w.side) * Math.min(1, snap * 0.35 + (snap < 1 ? 0 : 1));
@@ -437,14 +471,14 @@ export class PeopleSim {
           t.crossingWaiting[c] += ask ? 1 : -1;
           w.waitingAt = ask ? c : -1;
         }
-        if (c < 0 || !t || !((lit && this.redMan(c, need)) || t.unsafe(c, need) || t.carsTurn(c))) {
+        if (!this.mustWait(w, w.next)) {
           if (t && w.waitingAt >= 0) t.crossingWaiting[c]--;
           w.waitingAt = -1;
           w.state = WALK;
           this.enter(w, w.next);
         } else if (w.timer > (lit ? 150 : nav.crossingMarked[c] ? 60 : 22)) {
           // Tired of waiting: another way (looked at afresh on the next step).
-          if (w.waitingAt >= 0) t.crossingWaiting[c]--;
+          if (t && w.waitingAt >= 0) t.crossingWaiting[c]--;
           w.waitingAt = -1;
           w.state = WALK;
           w.next = this.choose(w, w.next);
@@ -467,8 +501,7 @@ export class PeopleSim {
       if (rem <= step && w.next >= 0) {
         // Looking before stepping off the kerb. Someone already in the middle of the road (a corner where only crossings meet) keeps going.
         const inRoad = nav.pathKind[w.path] === PATH_CROSSING && nav.nodePaths[this.ahead(w)].every((o) => nav.pathKind[o] === PATH_CROSSING);
-        const c = w.next === w.path || inRoad ? -1 : nav.pathCrossing[w.next];
-        if (t && c >= 0 && ((nav.crossingSignal[c] >= 0 && this.redMan(c, P.length[w.next] / w.pace + 0.5)) || t.carsTurn(c) || t.unsafe(c, P.length[w.next] / w.pace + 0.5))) {
+        if (t && w.next !== w.path && !inRoad && this.mustWait(w, w.next)) {
           w.s = w.dir > 0 ? len : 0;
           w.state = WAIT;
           w.timer = 0;

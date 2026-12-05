@@ -150,7 +150,7 @@ Where junctions stand a few metres apart (the two sides of an avenue, the triang
 between them count as part of the crossing: a car takes the whole way through in one go or waits outside it. A
 car that has stood at its line for twenty seconds is let in by the others.
 
-**Traffic lights** stand where the map has them: 47 sets for 93 junctions, and 39 crossings on their own. The map says
+**Traffic lights** stand where the map has them: 47 sets for 93 junctions, and 37 crossings on their own. The map says
 where the signals are, not how they run, so the build works that out (`pipeline/lib/signals.ts`): junctions a
 few metres apart share one set of lights; the two directions of a street get their green together and the
 street across goes next; a crossing for people walks while the cars that would drive straight over it are held
@@ -165,6 +165,17 @@ Where the map lists a street's lanes one by one, the game follows it: more lanes
 up to the lights at Vake Park, two coming back), the arrows that keep a lane for one turn, no parking at the
 kerb there. The line beside a bus lane is unbroken and the lane has BUS painted on it. People who get off a bus
 at an island in the middle of the avenue walk along it to the nearest crossing and wait there for their green.
+
+**People and the kerb.** Nobody on foot should be where a car's side sweeps past. The build keeps them clear
+(`buildWalkways` in `pipeline/lib/nav.ts`): a walkway stops 0.6 m short of the carriageway and 1.5 m from the
+middle of the nearest lane, further back where it meets the street at a slant; one that runs close beside a lane is
+narrowed; a few metres of sidewalk that lead only into the mouth of a side street are left out; the short links
+kept for buses are not walked down the middle. A crossing counts as over a lane from the place where a car
+would first meet somebody on it, also when it goes over at a slant or only comes right up to the lane. In the
+game, people draw in to the line of the walkway as they come up to a crossing, look over the whole way across
+before stepping off the kerb (not only the first half, where the map joins two halves in the middle of the
+road), and no new car appears just before a crossing somebody is on. `npm run check:traffic` prints the times a
+moving car came within 1.1 m of a walker as "hits": it should be 0 at every place.
 
 **Going round.** A car that comes up behind a bus standing at its stop, or behind a car you have left in the
 road, stops a little further back than in a queue and then drives round it: into the lane beside it when that

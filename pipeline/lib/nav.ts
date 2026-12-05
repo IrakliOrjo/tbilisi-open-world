@@ -905,6 +905,10 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
 
 // ---------------------------------------------------------------- walkways
 const SIDE = 0, PATH = 1, STEPS = 2, YARD = 3, CROSS = 4, LINK = 5;
+/** People waiting to cross stand at least this far from the edge of the carriageway, m. */
+const STAND_BACK = 0.6;
+/** People on a walkway keep this far from the middle of a traffic lane, m: half a car and a step. */
+const CAR_ROOM = 1.35;
 /** How many people a street's sidewalks draw, against a main avenue. */
 const FOOTFALL: Record<string, number> = { primary: 1, secondary: 1, trunk: 0.5, tertiary: 0.75, unclassified: 0.35, residential: 0.4, living_street: 0.3 };
 /** A street no wider than this is crossed anywhere; a wider one only where the map has a crossing. */
@@ -991,8 +995,9 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
           weight: FOOTFALL[s.cls] ?? 0.2, cross: 0, gen: true, beside: s,
         });
       }
-      // Yard lanes and streets without sidewalks that carry no traffic are walked down the middle.
-      if (s.cls === 'service' || s.cls === 'living_street' || (carries(s) && !layout(s))) {
+      // Yard lanes and streets without sidewalks that carry no traffic are walked down the middle; not the short
+      // links kept for buses.
+      if ((s.cls === 'service' && !busLanes(s).all) || s.cls === 'living_street' || (carries(s) && !layout(s))) {
         raw.push({ pts: s.pts, ids: s.nodeIds, kind: YARD, room: Math.max(0.3, Math.min(1.2, Math.min(s.halfL, s.halfR) - 0.5)), weight: s.cls === 'service' ? 0.12 : 0.3, cross: 0, gen: false, beside: s });
       }
     } else if (s.kind === 'sidewalk') raw.push({ pts: s.pts, ids: s.nodeIds, kind: SIDE, room: 0.8, weight: 0.85, cross: 0, gen: false });
@@ -1034,6 +1039,21 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
     });
   }
 
+  const laneGrid = new SegmentGrid<{ lane: number; at: number }>();
+  lanes.forEach((l, i) => {
+    const arc = arcOf(l.pts);
+    for (let k = 1; k < l.pts.length; k++) laneGrid.add(l.pts[k - 1], l.pts[k], { lane: i, at: arc[k - 1] });
+  });
+  /** How far a point is from the middle of the nearest traffic lane (9 when none is near). */
+  const laneGap = (p: Pt): number => {
+    let best = 9;
+    for (const hit of laneGrid.near(p, p, 4)) {
+      const ex = hit.b[0] - hit.a[0], ey = hit.b[1] - hit.a[1];
+      const t = Math.max(0, Math.min(1, ((p[0] - hit.a[0]) * ex + (p[1] - hit.a[1]) * ey) / (ex * ex + ey * ey || 1)));
+      best = Math.min(best, Math.hypot(p[0] - hit.a[0] - ex * t, p[1] - hit.a[1] - ey * t));
+    }
+    return best;
+  };
   // ---- cutting: a walkway stops at the edge of a carriageway unless people may cross there
   let dropped = 0;
   for (const line of raw) {
@@ -1064,7 +1084,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
       const p = pointAt(line.pts, arc, d), road = roads.at(p[0], p[1], line.beside);
       return road !== null && road.gap < -0.15;
     };
-    const cut = (i: number): number => {
+    const edge = (i: number): number => {
       let lo = (total * i) / n, hi = (total * (i + 1)) / n;
       if ((state[i] === 1) === (state[i + 1] === 1)) return (lo + hi) / 2;
       const loOn = state[i] === 1;
@@ -1072,7 +1092,20 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
         const mid = (lo + hi) / 2;
         if (onRoad(mid) === loOn) lo = mid; else hi = mid;
       }
-      return Math.max(0, Math.min(total, (lo + hi) / 2 + (loOn ? 0.45 : -0.45)));
+      return (lo + hi) / 2;
+    };
+    const cut = (i: number): number => {
+      if ((state[i] === 1) === (state[i + 1] === 1)) return edge(i);
+      const loOn = state[i] === 1;
+      // Back from the edge until there is room to stand clear of it: further along a walkway that meets the road at a slant.
+      const out = loOn ? 1 : -1;
+      let d = edge(i) + out * 0.45;
+      for (let k = 0; k < 60 && d > 0 && d < total; k++, d += out * 0.15) {
+        const p = pointAt(line.pts, arc, d), road = roads.at(p[0], p[1], line.beside);
+        // Clear of the cars too: on a narrow street they drive right along the edge.
+        if ((!road || road.gap >= STAND_BACK) && laneGap(p) >= CAR_ROOM + 0.15) break;
+      }
+      return Math.max(0, Math.min(total, d));
     };
     for (let i = 0; i <= n;) {
       let j = i;
@@ -1087,7 +1120,9 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
           const width = street.halfL + street.halfR;
           const mid = pointAt(line.pts, arc, (from + to) / 2);
           const marked = crossingNear(mid, Math.max(5, width / 2 + 1));
-          if (to - from <= width * 1.6 + 3 && (width <= CROSS_ANYWHERE || marked)) cross = marked?.marked ? 2 : 1;
+          // How far it is over the road itself, whatever the room left at each end for standing.
+          const over = (j === n ? total : edge(j)) - (i === 0 ? 0 : edge(i - 1));
+          if (over <= width * 1.6 + 2.1 && (width <= CROSS_ANYWHERE || marked)) cross = marked?.marked ? 2 : 1;
           else { dropped++; i = j + 1; continue; }
         }
         const pts = slice(line.pts, arc, from, to);
@@ -1353,15 +1388,25 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
     }
     return z + 0.08;
   };
-  const laneGrid = new SegmentGrid<{ lane: number; at: number }>();
-  lanes.forEach((l, i) => {
-    const arc = arcOf(l.pts);
-    for (let k = 1; k < l.pts.length; k++) laneGrid.add(l.pts[k - 1], l.pts[k], { lane: i, at: arc[k - 1] });
-  });
   const dense = new Map<number, number>();
   const chains: Chain[] = [], crossings: { marked: number; lanes: number[] }[] = [];
   const lengthBy = [0, 0, 0, 0, 0, 0];
-  for (const c of makeChains()) {
+  const made = makeChains();
+  // A few metres of walkway that lead nowhere but out among the cars (the tail of a sidewalk in the mouth of a
+  // side street) are left out.
+  const spanOf = (c: (typeof made)[number]): number => arcOf(c.nodes.map((n) => nodeAt[n])).at(-1)!;
+  const meet = new Map<number, (typeof made)[number][]>();
+  for (const c of made) for (const n of c.a === c.b ? [c.a] : [c.a, c.b]) meet.set(n, [...(meet.get(n) ?? []), c]);
+  const tail = (c: (typeof made)[number]): boolean => c.e.cross === 0 && spanOf(c) < 4;
+  const stray = new Set<(typeof made)[number]>();
+  let strays = 0;
+  for (const [n, list] of meet) {
+    if (laneGap(nodeAt[n]) >= 1.2 || !list.every((c) => tail(c) && (c.a === list[0].a || c.a === list[0].b) && (c.b === list[0].a || c.b === list[0].b))) continue;
+    for (const c of list) stray.add(c);
+    strays++;
+  }
+  for (const c of made) {
+    if (stray.has(c)) continue;
     const pts = densify(c.nodes.map((n) => nodeAt[n]), WALK_STEP);
     const id = (n: number): number => {
       let d = dense.get(n);
@@ -1377,14 +1422,28 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
           if (x) over.set(hit.item.lane, hit.item.at + x[1] * dist(hit.a, hit.b));
         }
       }
+      // Where a car would first brush somebody on it: a crossing that goes over at a slant, or along the lane for a
+      // few steps, is in a car's way before the place where it meets the middle of the lane. The same for a lane
+      // it only comes right up to.
+      for (const p of pts) {
+        for (const hit of laneGrid.near(p, p, 2)) {
+          const ex = hit.b[0] - hit.a[0], ey = hit.b[1] - hit.a[1], l = Math.hypot(ex, ey) || 1;
+          const t = Math.max(0, Math.min(1, ((p[0] - hit.a[0]) * ex + (p[1] - hit.a[1]) * ey) / (l * l)));
+          if (Math.hypot(p[0] - hit.a[0] - ex * t, p[1] - hit.a[1] - ey * t) >= 1.2) continue;
+          over.set(hit.item.lane, Math.min(over.get(hit.item.lane) ?? Infinity, hit.item.at + t * l));
+        }
+      }
       if (over.size) {
         crossingId = crossings.length;
         crossings.push({ marked: c.e.cross === 2 ? 1 : 0, lanes: [...over].flatMap(([lane, at]) => [lane, Math.round(at * 10)]) });
       }
     }
     const stairs = c.e.stairs;
+    // Beside a traffic lane the walkway is no wider than leaves a car room to pass.
+    let room = c.e.room;
+    if (c.e.cross === 0) for (const p of pts) room = Math.min(room, Math.max(0.1, laneGap(p) - CAR_ROOM));
     chains.push({
-      pts, z: pts.map((p) => (stairs ? stairHeight(stairs, p) : walkHeight(p))), a: id(c.a), b: id(c.b), kind: c.e.kind, room: c.e.room, weight: c.e.weight,
+      pts, z: pts.map((p) => (stairs ? stairHeight(stairs, p) : walkHeight(p))), a: id(c.a), b: id(c.b), kind: c.e.kind, room, weight: c.e.weight,
       cross: c.e.cross, crossing: crossingId, stairs,
     });
     lengthBy[c.e.kind] += arcOf(pts).at(-1)!;
@@ -1392,7 +1451,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
   const km = (v: number): string => (v / 1000).toFixed(1);
   report.push(`walkways: ${chains.length} stretches between ${dense.size} corners: sidewalks ${km(lengthBy[SIDE])} km, paths ${km(lengthBy[PATH])} km, stairs ${km(lengthBy[STEPS])} km, ` +
     `yard lanes ${km(lengthBy[YARD])} km, crossings ${km(lengthBy[CROSS])} km; ${crossings.length} crossings over traffic (${crossings.filter((c) => c.marked).length} marked), ` +
-    `${links} loose ends joined, ${dropped} places where a walkway stops at a wide street, ${crossingNodes.length} crossing points on the map`);
+    `${links} loose ends joined, ${dropped} places where a walkway stops at a wide street, ${strays} tails left out that ended among the cars, ${crossingNodes.length} crossing points on the map`);
   return { chains, nodes: dense.size, crossings };
 }
 

@@ -271,8 +271,18 @@ export class TrafficSim {
       if (!at || !hidden(this.probe.x, this.probe.y)) continue;
       const px = this.probe.x, py = this.probe.y;
       if (this.obstacles.some((o) => Math.hypot(o.x - px, o.y - py) < 14)) continue;
+      // Not where it would arrive at speed upon people already walking over the street.
+      if (this.peopleAhead(at.line, at.s - 4, at.s + 32)) continue;
       this.spawn(at.line, at.s);
     }
+  }
+
+  /** Is anybody on a crossing over this lane between `from` and `to` metres along it, or over the lanes it leads to? */
+  private peopleAhead(lane: number, from: number, to: number): boolean {
+    const nav = this.nav, len = nav.lanes.length[lane];
+    for (const x of nav.laneCrossings[lane]) if (x.s >= from && x.s <= to && this.crossingBusy[x.crossing] > 0) return true;
+    if (to > len) for (const next of nav.laneNext[lane]) if (this.peopleAhead(next, from - len, to - len)) return true;
+    return false;
   }
 
   remove(car: Car): void {
