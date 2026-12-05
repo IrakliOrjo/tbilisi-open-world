@@ -15,7 +15,7 @@ import type { Nav, Spot } from './nav.ts';
 import { PATH_CROSSING, PATH_LINK, PATH_STEPS } from './nav.ts';
 import type { Car, TrafficSim } from './trafficSim.ts';
 
-export const WALK = 0, WAIT = 1, STAND = 2, BOARD = 3;
+export const WALK = 0, WAIT = 1, STAND = 2, BOARD = 3, ALIGHT = 4;
 /** Where the doors of a bus and of a minibus are, in metres ahead of its middle. */
 const DOORS = [[4.7, 0.35, -4.1], [0.8]];
 
@@ -219,12 +219,21 @@ export class PeopleSim {
     }
     this.served.set(at, []);
     this.emptied.set(at, this.time);
-    // Getting off: only where there is a sidewalk to step onto.
+    // Getting off: onto the sidewalk, or at an island in the middle of the avenue along it to the nearest crossing.
     const n = Math.floor(this.random() * 2.6);
     for (let k = 0; k < n; k++) {
       const [x, y] = door(Math.floor(this.random() * doors.length));
       const path = nav.nearestPath(x, y, 7, this.peek);
-      if (!path || nav.pathKind[path.line] === PATH_CROSSING) continue;
+      if (!path || nav.pathKind[path.line] === PATH_CROSSING) {
+        const along = nav.nearestCrossing(x, y, 45, this.peek, (px, py) => { const across = (px - x) * cos - (py - y) * sin; return across > -0.4 && across < 3.2; });
+        if (!along) continue;
+        const w = this.spawn(along.line, along.s);
+        w.toX = w.x; w.toY = w.y;
+        w.x = x; w.y = y;
+        w.state = ALIGHT;
+        this.alighted++;
+        continue;
+      }
       const w = this.spawn(path.line, path.s);
       // Starts at the door, off its walkway, and drifts onto it as it walks away.
       w.pushX = x - w.x;
@@ -248,6 +257,17 @@ export class PeopleSim {
     const t = (this.time + crossing * 7.31) % cycle;
     // Not with the turn nearly over.
     return t < open && open - t > Math.min(need * 0.5, open - 2);
+  }
+
+  /**
+   * At a crossing run by a light: must someone who needs `need` seconds to get
+   * over wait? They set off only with time to get across (on a very wide
+   * street, most of the way: the cars' amber and the pause after it cover the
+   * rest).
+   */
+  private redMan(crossing: number, need: number): boolean {
+    const t = this.traffic;
+    return t !== null && this.nav.crossingSignal[crossing] >= 0 && this.nav.walkLeft(crossing, t.time) < Math.min(need + 2, 13);
   }
 
   /** The corner a walker is heading for. */
@@ -335,6 +355,28 @@ export class PeopleSim {
         w.moving += (1 - w.moving) * Math.min(1, 6 * dt);
         continue;
       }
+      if (w.state === ALIGHT) {
+        // Off the bus at an island: along it to the crossing, then over when the light and the cars allow.
+        const dx = w.toX - w.x, dy = w.toY - w.y, d = Math.hypot(dx, dy), step = w.pace * dt;
+        if (d > Math.max(step, 0.3)) {
+          w.x += (dx / d) * step;
+          w.y += (dy / d) * step;
+          w.heading = turnTo(w.heading, Math.atan2(dx, dy), 6 * dt);
+          w.speed = w.pace;
+          w.walked += step;
+          w.moving += (1 - w.moving) * Math.min(1, 6 * dt);
+          continue;
+        }
+        const c = nav.pathCrossing[w.path], left = w.dir > 0 ? this.nav.paths.length[w.path] - w.s : w.s, need = left / w.pace + 0.5;
+        if (t && c >= 0 && ((nav.crossingSignal[c] >= 0 && this.redMan(c, need)) || t.carsTurn(c) || t.unsafe(c, need))) {
+          w.speed = 0;
+          w.moving += (0 - w.moving) * Math.min(1, 6 * dt);
+          continue;
+        }
+        w.state = WALK;
+        if (t && c >= 0) { w.crossing = c; t.crossingBusy[c]++; }
+        continue;
+      }
       // ---- getting out of the way
       let slow = 1, shoved = false;
       for (const h of this.hazards) {
@@ -388,17 +430,19 @@ export class PeopleSim {
         w.timer += dt;
         const c = nav.pathCrossing[w.next], need = P.length[w.next] / w.pace + 0.5;
         // Cars are asked to stop only during the crossing's turn.
-        const ask = t !== null && c >= 0 && this.walkTime(c, need) && !t.carsTurn(c);
+        const lit = c >= 0 && nav.crossingSignal[c] >= 0;
+        // Cars are asked to stop only during the crossing's turn; at a light nobody asks, the light does it.
+        const ask = t !== null && c >= 0 && !lit && this.walkTime(c, need) && !t.carsTurn(c);
         if (t && ask !== (w.waitingAt >= 0)) {
           t.crossingWaiting[c] += ask ? 1 : -1;
           w.waitingAt = ask ? c : -1;
         }
-        if (c < 0 || !t || !(t.unsafe(c, need) || t.carsTurn(c))) {
+        if (c < 0 || !t || !((lit && this.redMan(c, need)) || t.unsafe(c, need) || t.carsTurn(c))) {
           if (t && w.waitingAt >= 0) t.crossingWaiting[c]--;
           w.waitingAt = -1;
           w.state = WALK;
           this.enter(w, w.next);
-        } else if (w.timer > (nav.crossingMarked[c] ? 60 : 22)) {
+        } else if (w.timer > (lit ? 150 : nav.crossingMarked[c] ? 60 : 22)) {
           // Tired of waiting: another way (looked at afresh on the next step).
           if (w.waitingAt >= 0) t.crossingWaiting[c]--;
           w.waitingAt = -1;
@@ -424,10 +468,12 @@ export class PeopleSim {
         // Looking before stepping off the kerb. Someone already in the middle of the road (a corner where only crossings meet) keeps going.
         const inRoad = nav.pathKind[w.path] === PATH_CROSSING && nav.nodePaths[this.ahead(w)].every((o) => nav.pathKind[o] === PATH_CROSSING);
         const c = w.next === w.path || inRoad ? -1 : nav.pathCrossing[w.next];
-        if (t && c >= 0 && (t.carsTurn(c) || t.unsafe(c, P.length[w.next] / w.pace + 0.5))) {
+        if (t && c >= 0 && ((nav.crossingSignal[c] >= 0 && this.redMan(c, P.length[w.next] / w.pace + 0.5)) || t.carsTurn(c) || t.unsafe(c, P.length[w.next] / w.pace + 0.5))) {
           w.s = w.dir > 0 ? len : 0;
           w.state = WAIT;
           w.timer = 0;
+          // Waiting on the island in the middle for the second half: the half just walked is clear again.
+          if (w.crossing >= 0) { t.crossingBusy[w.crossing]--; w.crossing = -1; }
         } else {
           this.enter(w, w.next);
           // Now and then somebody stops for a moment: a phone, a shop window.

@@ -13,10 +13,16 @@ export interface NavFile {
   paths: { first: number[]; a: number[]; b: number[]; kind: number[]; room: number[]; weight: number[]; crossing: number[] };
   walkNodes: number;
   routes?: RouteFile[];
+  signals?: SignalFile;
   stops: number[];
 }
 
 /** One direction of a bus line as the map file gives it (see NavRoute in pipeline/lib/nav.ts). */
+/** Traffic lights as the map file holds them (pipeline/lib/signals.ts writes it and explains it). */
+export interface SignalFile { cycle: number[]; offset: number[]; phases: number[][]; lanes: number[]; crossing: number[]; walk: number[]; stop: number[]; heads: number[] }
+/** How long a light shows amber after its green, s. */
+export const AMBER = 3;
+export const LIGHT_RED = 0, LIGHT_AMBER = 1, LIGHT_GREEN = 2;
 export interface RouteFile { ref: string; to: string; mini: number; headway: number; lanes: number[]; stops: number[] }
 
 /** A bus line through the area: the lanes it drives and where it stops along them. */
@@ -136,9 +142,15 @@ export class Nav {
   readonly crossingLanes: number[][];
   /** Four numbers per bus stop: x, map y, height, heading. */
   readonly stops: number[];
+  /** Traffic lights. For each junction curve the controller that holds it (-1 none) and its phase; the same for each crossing, with the phases people walk in. */
+  readonly signals: SignalFile;
+  readonly laneSignal: Int16Array;
+  readonly lanePhase: Int8Array;
+  readonly crossingSignal: Int16Array;
   /** Places to put a new car or walker: which line and how far along, by 64 m square of the map. */
   private readonly laneCells = new Map<string, { line: number; s: number; weight: number }[]>();
   private readonly pathCells = new Map<string, { line: number; s: number; weight: number }[]>();
+  private readonly crossingCells = new Map<string, { line: number; s: number; weight: number }[]>();
 
   constructor(file: NavFile, points: Float32Array) {
     const L = file.lanes, P = file.paths;
@@ -178,6 +190,12 @@ export class Nav {
     });
     for (const list of this.laneCrossings) list.sort((a, b) => a.s - b.s);
     this.stops = file.stops;
+    const S = (this.signals = file.signals ?? { cycle: [], offset: [], phases: [], lanes: [], crossing: [], walk: [], stop: [], heads: [] });
+    this.laneSignal = new Int16Array(L.tight.length).fill(-1);
+    this.lanePhase = new Int8Array(L.tight.length);
+    for (let i = 0; i + 2 < S.lanes.length; i += 3) { this.laneSignal[S.lanes[i]] = S.lanes[i + 1]; this.lanePhase[S.lanes[i]] = S.lanes[i + 2]; }
+    this.crossingSignal = new Int16Array(file.crossings.marked.length).fill(-1);
+    S.crossing.forEach((c, i) => { this.crossingSignal[i] = c; });
     this.routes = (file.routes ?? []).map((r) => {
       const start = new Float32Array(r.lanes.length + 1);
       r.lanes.forEach((l, i) => { start[i + 1] = start[i] + this.lanes.length[l]; });
@@ -188,6 +206,40 @@ export class Nav {
     this.bendSpeed = this.bends();
     this.index(this.lanes, this.laneCells, 14, (i) => (this.laneJunction[i] < 0 && this.lanes.length[i] > 12 ? this.laneWeight[i] : 0));
     this.index(this.paths, this.pathCells, 10, (i) => (this.pathKind[i] === PATH_CROSSING || this.pathKind[i] === PATH_LINK ? 0 : this.pathWeight[i]));
+    this.index(this.paths, this.crossingCells, 8, (i) => (this.pathKind[i] === PATH_CROSSING ? 1 : 0));
+  }
+
+  /** What a light shows at time `t` (seconds on the traffic's clock): LIGHT_RED, LIGHT_AMBER or LIGHT_GREEN. */
+  light(controller: number, phase: number, t: number): number {
+    const S = this.signals, cycle = S.cycle[controller], at = (((t + S.offset[controller]) % cycle) + cycle) % cycle;
+    const start = S.phases[controller][phase * 2], green = S.phases[controller][phase * 2 + 1];
+    return at < start ? LIGHT_RED : at < start + green ? LIGHT_GREEN : at < start + green + AMBER ? LIGHT_AMBER : LIGHT_RED;
+  }
+
+  /** May a car start this junction curve now, as far as the lights go? */
+  laneGreen(lane: number, t: number): boolean {
+    const c = this.laneSignal[lane];
+    return c < 0 || this.light(c, this.lanePhase[lane], t) === LIGHT_GREEN;
+  }
+
+  /** At a crossing run by a light: how many seconds of walking time are left; 0 while people must wait. */
+  walkLeft(crossing: number, t: number): number {
+    const c = this.crossingSignal[crossing];
+    if (c < 0) return Infinity;
+    const S = this.signals, cycle = S.cycle[c], at = (((t + S.offset[c]) % cycle) + cycle) % cycle, mask = S.walk[crossing];
+    let left = 0;
+    for (let k = 0; k * 2 < S.phases[c].length; k++) {
+      if (!(mask & (1 << k))) continue;
+      const start = S.phases[c][k * 2], green = S.phases[c][k * 2 + 1];
+      if (at >= start && at < start + green) left = Math.max(left, start + green - at);
+    }
+    return left;
+  }
+
+  /** At a signalled crossing away from a junction: must the cars stop at it now? */
+  crossingRed(crossing: number, t: number): boolean {
+    const c = this.crossingSignal[crossing];
+    return c >= 0 && this.signals.stop[crossing] === 1 && this.light(c, 0, t) !== LIGHT_GREEN;
   }
 
   static async load(base: string, entry: { file: string; points: string }): Promise<Nav> {
@@ -265,16 +317,25 @@ export class Nav {
 
   /** The walkway nearest a point, within `reach` metres (no more than a few tens): which one and how far along; null when none is that near. `out` gets the spot. */
   nearestPath(x: number, y: number, reach: number, out: Spot): { line: number; s: number; d: number } | null {
+    return this.nearestIn(this.pathCells, x, y, reach, out);
+  }
+
+  /** The nearest point of a crossing for people within `reach` metres, among those `accept` allows. */
+  nearestCrossing(x: number, y: number, reach: number, out: Spot, accept: (x: number, y: number) => boolean): { line: number; s: number; d: number } | null {
+    return this.nearestIn(this.crossingCells, x, y, reach, out, accept);
+  }
+
+  private nearestIn(cells: Map<string, { line: number; s: number; weight: number }[]>, x: number, y: number, reach: number, out: Spot, accept?: (x: number, y: number) => boolean): { line: number; s: number; d: number } | null {
     let best: { line: number; s: number; d: number } | null = null;
     const span = Math.ceil((reach + 8) / CELL), cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
     for (let i = cx - span; i <= cx + span; i++) {
       for (let j = cy - span; j <= cy + span; j++) {
-        for (const c of this.pathCells.get(`${i},${j}`) ?? []) {
+        for (const c of cells.get(`${i},${j}`) ?? []) {
           // The marks on the grid are some metres apart: look a little either side of each.
           for (let k = -5; k <= 5; k++) {
             const s = Math.max(0, Math.min(this.paths.length[c.line], c.s + k));
             const p = this.paths.at(c.line, s, out), d = Math.hypot(p.x - x, p.y - y);
-            if (d <= reach && (!best || d < best.d)) best = { line: c.line, s, d };
+            if (d <= reach && (!best || d < best.d) && (!accept || accept(p.x, p.y))) best = { line: c.line, s, d };
           }
         }
       }

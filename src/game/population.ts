@@ -10,6 +10,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
 import type { Atmosphere } from './atmosphere.ts';
 import { BusService } from './buses.ts';
+import { SignalHeads } from './signalHeads.ts';
 import { CAR_SIZE } from './cars.ts';
 import type { Character } from './character.ts';
 import { Crowd } from './crowd.ts';
@@ -53,6 +54,8 @@ export class Population {
   readonly people: PeopleSim | null;
   /** The bus timetable (step 7.4); null when there is no traffic or the map has no bus lines. */
   readonly buses: BusService | null;
+  /** The traffic lights that are drawn (step 7.5). */
+  readonly lights: SignalHeads | null;
   crowd: Crowd | null = null;
   private readonly world: World;
   private readonly physics: Physics;
@@ -81,6 +84,7 @@ export class Population {
     this.people = options.people > 0 ? new PeopleSim(nav, this.traffic, random) : null;
     this.buses = this.traffic && nav.routes.length ? new BusService(nav, this.traffic, random) : null;
     if (this.buses) world.life.cars.addBuses(scene, this.buses.signs);
+    this.lights = this.traffic ? new SignalHeads(scene, nav) : null;
     if (this.traffic) {
       for (let i = 0; i < SOLID; i++) {
         const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -1000, 0));
@@ -131,6 +135,7 @@ export class Population {
       this.buses?.update(dt, px, py, this.atmosphere.hours, (x, y) => hidden(x, y) && ready(x, y));
       traffic.populate(px, py, Math.round(CARS * carShare * this.options.traffic), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 10);
       traffic.update(dt);
+      this.lights?.update(traffic.time);
       this.ground(traffic.cars, px, py);
       this.solid(traffic.cars, px, py, p.y);
       if (onFoot) this.shove(traffic.cars);

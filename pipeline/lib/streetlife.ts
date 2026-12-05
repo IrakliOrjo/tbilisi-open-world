@@ -18,7 +18,7 @@ import { islandAt } from './islands.ts';
 import type { Island } from './islands.ts';
 import type { Osm } from './osm.ts';
 import type { Projection } from './projection.ts';
-import { offsetLine } from './streets.ts';
+import { eachWay, offsetLine } from './streets.ts';
 import type { Street } from './streets.ts';
 
 export const SPECIES = { plane: 0, broadleaf: 1, pine: 2, cypress: 3 } as const;
@@ -201,6 +201,8 @@ const LOCAL = new Set(['residential', 'unclassified', 'living_street']);
 export function kerbParking(s: Street): number[] {
   const width = s.halfL + s.halfR;
   let sides: number[] = [];
+  // Where the map lists the lanes one by one (arrows before a junction, more lanes one way than the other) they fill the street from kerb to kerb.
+  if (eachWay(s) || Object.keys(s.tags).some((k) => k.startsWith('turn:lanes'))) return [];
   if (LOCAL.has(s.cls) || s.cls === 'tertiary') sides = width >= 7.6 ? [1, -1] : width >= 5.5 ? [-1] : [];
   else if (s.cls === 'secondary') sides = width >= 11 ? [1, -1] : [];
   return s.dual !== undefined ? sides.filter((side) => side < 0) : sides;

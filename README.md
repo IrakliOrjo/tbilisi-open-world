@@ -15,7 +15,7 @@ npm run dev              # http://localhost:5173
 ```
 
 - Game: http://localhost:5173
-- 2D debug map: http://localhost:5173/tools/map.html (needs `npm run build:greybox`). Its "lanes", "walkways" and "bus routes" layers show what the cars, people and buses follow; `?layers=lanes,bus routes&x=…&y=…&zoom=…` opens it on a place.
+- 2D debug map: http://localhost:5173/tools/map.html (needs `npm run build:greybox`). Its "lanes", "walkways" and "bus routes" layers show what the cars, people and buses follow, and "lights" the traffic lights (a colour for each group of streets that go together, the poles, the crossings a light runs); `?layers=lanes,bus routes&x=…&y=…&zoom=…` opens it on a place.
 - Grey-box viewer: http://localhost:5173/tools/greybox.html (needs `npm run build:greybox`)
 - Renderer benchmark: http://localhost:5173/tools/bench.html
 - Character check: http://localhost:5173/tools/character.html
@@ -45,6 +45,7 @@ copies that as one line of text. The top-left panel always shows your position.
   - `lib/streetlife.ts` – where trees, lamps, benches, bus stops and parked cars go
   - `lib/nav.ts` – the lanes cars follow, the bus lanes and bus routes, and the walkways people follow, written to `nav.json` and `nav.bin`
   - `lib/islands.ts` – the bus-stop platforms in the middle of an avenue
+  - `lib/signals.ts` – the traffic lights: which junctions and crossings have them and how they run
   - `check-traffic.ts` – runs the traffic and pedestrians with nobody watching and reports jams and collisions
   - `lib/furniture.ts` – the shapes of benches, bins, drinking fountains, bus shelters and park gates
 - `src/game/` – the game: tile streaming, materials, physics, character, camera, sky
@@ -60,7 +61,7 @@ copies that as one line of text. The top-left panel always shows your position.
     `signs.ts` (shop signs and street name plates), `instancing.ts` (drawing one model thousands of times)
   - `light.ts` – street-lamp light at night, shared by every material
   - `population.ts` – ties the moving cars and the pedestrians to the player, the camera and the physics;
-    `nav.ts` reads the lanes and walkways, `trafficSim.ts` moves the cars and buses, `buses.ts` is the bus timetable, `peopleSim.ts` moves the walkers,
+    `nav.ts` reads the lanes and walkways, `trafficSim.ts` moves the cars and buses, `buses.ts` is the bus timetable, `signalHeads.ts` draws the traffic lights, `peopleSim.ts` moves the walkers,
     `crowd.ts` draws all the walkers in two draw calls
 - `src/shared/` – code used by both the game and the pipeline
   - `facadeStyles.ts` – window sizes per building type and the meaning of the bytes stored on each wall
@@ -149,12 +150,26 @@ Where junctions stand a few metres apart (the two sides of an avenue, the triang
 between them count as part of the crossing: a car takes the whole way through in one go or waits outside it. A
 car that has stood at its line for twenty seconds is let in by the others.
 
-There are no traffic lights yet: junctions that have them in the real city work by give-way rules here. The
-junction at Vake Park is the one place where that still jams; it is waiting for its lights (step 7.5).
+**Traffic lights** stand where the map has them: 47 sets for 93 junctions, and 39 crossings on their own. The map says
+where the signals are, not how they run, so the build works that out (`pipeline/lib/signals.ts`): junctions a
+few metres apart share one set of lights; the two directions of a street get their green together and the
+street across goes next; a crossing for people walks while the cars that would drive straight over it are held
+(cars that have turned on the way give way, as at any crossing); a signalled crossing away from a junction
+alternates between the cars and the people. The timings are a guess, the same everywhere: 40 s of green for an
+avenue, 20 s for a side street, 3 s of amber, 2 s with everything red, 14 s for people on a crossing of their
+own; they are the numbers at the top of that file. Cars stop at the painted line, people wait for their green,
+and the lamps on the poles show what both obey. A car waiting at red, or in the queue behind one, does not
+count as stuck. Where a street is full, the room that opens in it goes to whoever has waited longest for it.
+
+Where the map lists a street's lanes one by one, the game follows it: more lanes one way than the other (four
+up to the lights at Vake Park, two coming back), the arrows that keep a lane for one turn, no parking at the
+kerb there. The line beside a bus lane is unbroken and the lane has BUS painted on it. People who get off a bus
+at an island in the middle of the avenue walk along it to the nearest crossing and wait there for their green.
 
 `npm run check:traffic` runs both simulations for ten simulated minutes at each named place and prints the
-average speed, how long cars stood, any overlaps, what the buses did, and for the first vehicles that stand two
-minutes what each was waiting for. The numbers at the top of `src/game/population.ts` set how
+average speed, how long cars stood (time at a red light is counted apart), any overlaps, what the buses did, and
+for the first vehicles that stand two minutes what each was waiting for. `WHY=<lane number> npm run check:traffic`
+adds what the cars standing on that lane were waiting for. The numbers at the top of `src/game/population.ts` set how
 many cars and people there are; those at the top of `src/game/trafficSim.ts` set how the cars drive.
 
 ## Your own character

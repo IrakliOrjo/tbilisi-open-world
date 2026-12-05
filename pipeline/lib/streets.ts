@@ -56,6 +56,26 @@ export interface StreetOverride {
 interface OverrideFile { byName?: Record<string, StreetOverride>; byWay?: Record<string, StreetOverride> }
 
 export const LANE_WIDTH = 3.25;
+
+/**
+ * The lanes each way on a two-way street, [the way it is drawn, coming back],
+ * where the map says and they are not simply half and half: an avenue that
+ * widens to four lanes before its lights, with two left for coming back.
+ */
+export function eachWay(s: Street): [number, number] | null {
+  if (s.oneway || s.lanes < 3) return null;
+  const t = s.tags;
+  const count = (dir: string): number | undefined => {
+    const n = Number(t[`lanes:${dir}`]);
+    if (t[`lanes:${dir}`] && Number.isFinite(n)) return n;
+    return [t[`turn:lanes:${dir}`], t[`bus:lanes:${dir}`], t[`psv:lanes:${dir}`]].find((v) => v?.includes('|'))?.split('|').length;
+  };
+  let f = count('forward'), b = count('backward');
+  if (f === undefined && b === undefined) return null;
+  f ??= s.lanes - b!;
+  b ??= s.lanes - f;
+  return f >= 1 && b >= 1 && f + b === s.lanes && f !== b ? [f, b] : null;
+}
 const DRIVE = new Set([
   'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'service',
   'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',

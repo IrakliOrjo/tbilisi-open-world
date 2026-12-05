@@ -12,10 +12,12 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 const canvas = $<HTMLCanvasElement>('map');
 const ctx = canvas.getContext('2d')!;
 
-const LAYERS = ['relief', 'contours', 'land cover', 'roads', 'footpaths', 'buildings', 'trees', 'bus stops', 'labels', 'outlines', 'lanes', 'walkways', 'bus routes'] as const;
+const LAYERS = ['relief', 'contours', 'land cover', 'roads', 'footpaths', 'buildings', 'trees', 'bus stops', 'labels', 'outlines', 'lanes', 'walkways', 'bus routes', 'lights'] as const;
 type Layer = (typeof LAYERS)[number];
 /** What the game's cars, buses and walkers follow (step 7.9). Off until asked for: they hide the streets under them. */
-const NAV_LAYERS: Layer[] = ['lanes', 'walkways', 'bus routes'];
+const NAV_LAYERS: Layer[] = ['lanes', 'walkways', 'bus routes', 'lights'];
+/** Traffic lights: one colour for each phase of a controller (the streets that go together). */
+const PHASE_COLOURS = ['#0a9a4a', '#c8208a', '#e07a00', '#0a8ac0', '#7a50d0'];
 const on: Record<Layer, boolean> = Object.fromEntries(LAYERS.map((l) => [l, !NAV_LAYERS.includes(l)])) as Record<Layer, boolean>;
 
 const HEIGHT_BANDS: [number, string][] = [[7, '#d7dde6'], [13, '#b4c1d3'], [20, '#8fa3bf'], [32, '#6c84a8'], [50, '#4d6690'], [80, '#34497a'], [Infinity, '#1f2d5c']];
@@ -44,6 +46,7 @@ const GRID = 80;
 // The lanes and walkways of the game, when the world has been built.
 let nav: Nav | null = null;
 let lanePath: Path2D, curvePath: Path2D, busLanePath: Path2D, laneArrows: Path2D, busArrows: Path2D, walkPath: Path2D, crossPath: Path2D, stairPath: Path2D, routePath: Path2D;
+let phasePaths: Path2D[] = [], headPaths: Path2D[] = [], litCrossings: Path2D;
 const halts: { x: number; y: number; refs: Set<string> }[] = [];
 const routeLabels: { x: number; y: number; text: string }[] = [];
 
@@ -68,6 +71,18 @@ function prepareNav(n: Nav): void {
     arrows.closePath();
   }
   for (let i = 0; i < n.paths.count; i++) line(n.pathKind[i] === PATH_CROSSING ? crossPath : n.pathKind[i] === PATH_STEPS ? stairPath : walkPath, n.paths, i);
+  // Traffic lights: the ways through a junction that wait for a light, by phase; the heads; the crossings a light runs.
+  phasePaths = PHASE_COLOURS.map(() => new Path2D()); headPaths = PHASE_COLOURS.map(() => new Path2D()); litCrossings = new Path2D();
+  for (let i = 0; i < n.lanes.count; i++) if (n.laneSignal[i] >= 0) line(phasePaths[n.lanePhase[i] % PHASE_COLOURS.length], n.lanes, i);
+  for (let i = 0; i + 5 < n.signals.heads.length; i += 6) {
+    const h = n.signals.heads, path = headPaths[h[i + 5] % PHASE_COLOURS.length], a = h[i + 3];
+    path.moveTo(h[i] + 1.3, h[i + 1]);
+    path.arc(h[i], h[i + 1], 1.3, 0, Math.PI * 2);
+    // A tick the way the lamps face.
+    path.moveTo(h[i], h[i + 1]);
+    path.lineTo(h[i] + Math.sin(a) * 3, h[i + 1] + Math.cos(a) * 3);
+  }
+  for (let i = 0; i < n.paths.count; i++) if (n.pathKind[i] === PATH_CROSSING && n.pathCrossing[i] >= 0 && n.crossingSignal[n.pathCrossing[i]] >= 0) line(litCrossings, n.paths, i);
   const drawn = new Set<number>(), stopAt = new Map<string, { x: number; y: number; refs: Set<string> }>();
   const labelled = new Map<string, Set<string>>();
   for (const r of n.routes) {
@@ -350,6 +365,18 @@ function draw(): void {
       ctx.strokeStyle = 'rgba(255, 150, 0, 0.45)';
       ctx.lineWidth = Math.max(3.4, 4 * px);
       ctx.stroke(routePath);
+    }
+    if (on.lights) {
+      ctx.lineWidth = Math.max(0.9, 2.2 * px);
+      phasePaths.forEach((path, k) => { ctx.strokeStyle = PHASE_COLOURS[k]; ctx.globalAlpha = 0.75; ctx.stroke(path); });
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#111';
+      ctx.setLineDash([1.2, 0.8]);
+      ctx.lineWidth = Math.max(1.2, 2.4 * px);
+      ctx.stroke(litCrossings);
+      ctx.setLineDash([]);
+      ctx.lineWidth = Math.max(0.5, 1.4 * px);
+      headPaths.forEach((path, k) => { ctx.fillStyle = PHASE_COLOURS[k]; ctx.strokeStyle = '#111'; ctx.fill(path); ctx.stroke(path); });
     }
     if (on.lanes) {
       ctx.lineWidth = Math.max(0.35, 1 * px);

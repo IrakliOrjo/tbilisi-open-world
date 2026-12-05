@@ -2,7 +2,8 @@
 // regions: stairs, painted markings, zebra crossings and bridge decks.
 import type { Pt } from '../../src/shared/geom.ts';
 import type { Mesh, P3 } from './mesh.ts';
-import { LANE_WIDTH, offsetLine } from './streets.ts';
+import { busLanes } from './nav.ts';
+import { LANE_WIDTH, eachWay, offsetLine } from './streets.ts';
 import type { Street } from './streets.ts';
 
 type Height = (x: number, y: number) => number;
@@ -139,14 +140,19 @@ export function buildLaneLines(s: Street, gaps: [number, number][], mesh: Mesh, 
   if (!free.length) return;
 
   const lines: { d: number; dashed: boolean }[] = [];
+  // The line beside a bus lane is unbroken.
+  const bus = busLanes(s);
   if (s.oneway) {
-    for (let k = 1; k < s.lanes; k++) lines.push({ d: (k - s.lanes / 2) * LANE_WIDTH, dashed: true });
+    for (let k = 1; k < s.lanes; k++) lines.push({ d: (k - s.lanes / 2) * LANE_WIDTH, dashed: !((k === 1 && bus.kerb) || (k === s.lanes - 1 && (bus.inner || bus.contra))) });
     // The middle of a divided road whose two halves share one surface.
     if (s.dual !== undefined) lines.push({ d: s.halfL - 0.16, dashed: false });
   } else if (s.lanes >= 2) {
-    if (s.lanes >= 4) lines.push({ d: 0.16, dashed: false }, { d: -0.16, dashed: false });
+    // More lanes one way than the other: the middle line moves over.
+    const [fwd, back] = eachWay(s) ?? [Math.floor(s.lanes / 2), Math.floor(s.lanes / 2)], mid = ((fwd - back) / 2) * LANE_WIDTH;
+    if (s.lanes >= 4) lines.push({ d: mid + 0.16, dashed: false }, { d: mid - 0.16, dashed: false });
     else lines.push({ d: 0, dashed: !main });
-    for (let k = 1; k < Math.floor(s.lanes / 2); k++) lines.push({ d: k * LANE_WIDTH, dashed: true }, { d: -k * LANE_WIDTH, dashed: true });
+    for (let k = 1; k < back; k++) lines.push({ d: mid + k * LANE_WIDTH, dashed: !(k === back - 1 && bus.backKerb) });
+    for (let k = 1; k < fwd; k++) lines.push({ d: mid - k * LANE_WIDTH, dashed: !(k === fwd - 1 && bus.kerb) });
   }
   for (const { d, dashed } of lines) {
     if (d > s.halfL - 0.1 || -d > s.halfR - 0.1) continue;
@@ -155,6 +161,52 @@ export function buildLaneLines(s: Street, gaps: [number, number][], mesh: Mesh, 
       if (!dashed) paint(mesh, path, side, f0, f1, 0.12, H);
       else for (let a = f0; a + 3 <= f1; a += 9) paint(mesh, path, side, a, a + 3, 0.12, H);
     }
+  }
+}
+
+/** The line cars stop at before a traffic light, from one end to the other. */
+export function buildStopLine(a: Pt, b: Pt, mesh: Mesh, H: Height): void {
+  const WIDTH = 0.4, l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (l < 0.5) return;
+  const ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l, nx = (-uy * WIDTH) / 2, ny = (ux * WIDTH) / 2;
+  // In short pieces, so that it lies on a cambered or sloping road.
+  for (let d = 0; d < l - 0.01; d += 2) {
+    const e = Math.min(l, d + 2), p: Pt = [a[0] + ux * d, a[1] + uy * d], q: Pt = [a[0] + ux * e, a[1] + uy * e];
+    const c: Pt[] = [[p[0] - nx, p[1] - ny], [q[0] - nx, q[1] - ny], [q[0] + nx, q[1] + ny], [p[0] + nx, p[1] + ny]];
+    const v = c.map(([x, y]): P3 => [x, y, H(x, y) + 0.035]);
+    mesh.quad(v[0], v[1], v[2], v[3], UP);
+  }
+}
+
+// Road lettering, drawn tall so that it reads from a driver's seat. Rows from the top.
+const LETTERS: Record<string, string[]> = {
+  B: ['##.', '#.#', '##.', '#.#', '##.'],
+  U: ['#.#', '#.#', '#.#', '#.#', '###'],
+  S: ['###', '#..', '###', '..#', '###'],
+};
+
+/** A lane kept for buses: BUS painted along it every so often, facing those who drive it. */
+export function buildBusLane(pts: Pt[], mesh: Mesh, H: Height): void {
+  const path = new Path(pts);
+  if (path.length < 30) return;
+  const WIDE = 0.6, TALL = 2.6, GAP = 0.22, cw = WIDE / 3, ch = TALL / 5, word = 'BUS', total = word.length * WIDE + (word.length - 1) * GAP;
+  const every = path.length < 90 ? path.length : 70;
+  for (let s = Math.min(14, path.length / 2); s + 4 < path.length; s += every) {
+    const [i0, t0] = path.locate(s), [i1, t1] = path.locate(s + 1.5);
+    const p = lerpPt(pts, i0, t0), q = lerpPt(pts, i1, t1), l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (l < 0.01) continue;
+    const dx = (q[0] - p[0]) / l, dy = (q[1] - p[1]) / l, rx = dy, ry = -dx;
+    [...word].forEach((letter, n) => {
+      LETTERS[letter].forEach((row, r) => {
+        [...row].forEach((cell, col) => {
+          if (cell !== '#') return;
+          const x0 = -total / 2 + n * (WIDE + GAP) + col * cw, y0 = (2 - r - 0.5) * ch;
+          const corner = (x: number, y: number): P3 => { const wx = p[0] + rx * x + dx * y, wy = p[1] + ry * x + dy * y; return [wx, wy, H(wx, wy) + 0.035]; };
+          // Anticlockwise seen from above: across to the right, then forward.
+          mesh.quad(corner(x0, y0), corner(x0 + cw, y0), corner(x0 + cw, y0 + ch), corner(x0, y0 + ch), UP);
+        });
+      });
+    });
   }
 }
 

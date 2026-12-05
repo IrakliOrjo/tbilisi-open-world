@@ -22,7 +22,7 @@ import { Mesh, surface, walls } from './lib/mesh.ts';
 import type { Rgb } from './lib/mesh.ts';
 import { writeGlb } from './lib/glb.ts';
 import type { GlbMesh } from './lib/glb.ts';
-import { buildBridge, buildLaneLines, buildSteps, buildZebra, stepsOutline } from './lib/details.ts';
+import { buildBridge, buildBusLane, buildLaneLines, buildSteps, buildStopLine, buildZebra, stepsOutline } from './lib/details.ts';
 import { ARCHETYPES, AvenueIndex, FootprintIndex, classify } from './lib/archetypes.ts';
 import type { Archetype } from './lib/archetypes.ts';
 import { buildBuilding, lookOf } from './lib/buildings.ts';
@@ -591,6 +591,11 @@ for (const s of driveMain) {
   put(linesByTile, [...seen][0], s);
 }
 
+// Paint that comes with the traffic: stop lines at the lights, BUS on the bus lanes.
+const stopLinesByTile = new Map<string, [Pt, Pt][]>(), busLanesByTile = new Map<string, Pt[][]>();
+for (const line of nav.stopLines) put(stopLinesByTile, key(tileOf((line[0][0] + line[1][0]) / 2), tileOf((line[0][1] + line[1][1]) / 2)), line);
+for (const lane of nav.busLanes) put(busLanesByTile, key(tileOf(lane[0][0]), tileOf(lane[0][1])), lane);
+
 const manifestTiles: { ix: number; iy: number; triangles: number; minH: number; maxH: number }[] = [];
 let tileBytes = 0, tileTriangles = 0;
 const totals: Record<string, number> = {};
@@ -670,6 +675,8 @@ for (const [ix, iy] of nearTiles) {
   }
   for (const s of linesByTile.get(k) ?? []) buildLaneLines(s, lineGaps(s), meshes.marking, H);
   for (const z of zebrasByTile.get(k) ?? []) buildZebra(z.s, z.i, meshes.marking, H);
+  for (const [a, b] of stopLinesByTile.get(k) ?? []) buildStopLine(a, b, meshes.marking, H);
+  for (const lane of busLanesByTile.get(k) ?? []) buildBusLane(lane, meshes.marking, H);
 
   let minH = Infinity, maxH = -Infinity;
   for (const m of Object.values(meshes)) {
