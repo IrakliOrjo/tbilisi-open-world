@@ -23,6 +23,17 @@ export class Physics {
     return this.world.createCollider(RAPIER.ColliderDesc.trimesh(positions, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES));
   }
 
+  /** A fixed upright post standing on (x, y, z): tree trunks and lamp posts. */
+  addPost(x: number, y: number, z: number, height: number, radius: number): Collider {
+    return this.world.createCollider(RAPIER.ColliderDesc.cylinder(height / 2, radius).setTranslation(x, y + height / 2, z));
+  }
+
+  /** A fixed box centred on (x, y, z) and turned about the vertical axis. Before turning, hx runs east and hz south. */
+  addBox(x: number, y: number, z: number, hx: number, hy: number, hz: number, turn: number): Collider {
+    return this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z)
+      .setRotation({ x: 0, y: Math.sin(turn / 2), z: 0, w: Math.cos(turn / 2) }));
+  }
+
   remove(collider: Collider): void {
     this.world.removeCollider(collider, false);
   }

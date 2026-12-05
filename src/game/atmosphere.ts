@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { facadeLight } from './facade.ts';
+import { nightAmount } from './light.ts';
 
 const RAD = Math.PI / 180;
 const SHADOW_DISTANCE = 320; // metres from the camera that get shadows
@@ -70,6 +71,8 @@ export class Atmosphere {
     this.fog.color.setRGB(0.05 + 0.72 * day, 0.07 + 0.76 * day, 0.12 + 0.76 * day);
     // Windows: what they reflect, and how many are lit.
     facadeLight.night.value = 1 - day;
+    // Street lamps come on as the light goes.
+    nightAmount.value = smooth(0.35, 0.8, 1 - day);
     (facadeLight.sky.value as THREE.Color).setRGB(0.04 + 0.5 * day + 0.2 * (day - high) * day, 0.05 + 0.62 * day, 0.09 + 0.78 * day - 0.25 * (day - high) * day);
     const h = this.hours;
     facadeLight.lit.value = h >= 17 && h < 23 ? 0.5 : h >= 23 || h < 1 ? 0.28 : h < 5 ? 0.06 : h < 8 ? 0.22 : 0.12;

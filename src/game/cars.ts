@@ -1,0 +1,216 @@
+// Step 3.3: parked cars. Three simple body shapes built here in code, painted
+// in the colours Tbilisi streets are full of, each with a Georgian number
+// plate. All the cars of a body shape are drawn in one go.
+import * as THREE from 'three/webgpu';
+import { floor, mix, mod, normalLocal, normalize, positionLocal, step, texture, transformNormalToView, uniformArray, uv, varying, vec2 } from 'three/tsl';
+import { facadeLight } from './facade.ts';
+import { Pool, Shape, farness, ia, ib, paint, randomStream, rgb, tipped, turned } from './instancing.ts';
+import type { Rgba, V3 } from './instancing.ts';
+import { lit } from './light.ts';
+
+// Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Node = any;
+
+const RANGE = 280;
+const PAINTS = ['#e9e9e6', '#b9bcc0', '#6d7074', '#17181a', '#1e2f4d', '#8e1b1b', '#23402f', '#b5a88a', '#7fa3c7'];
+const PLATE_COLUMNS = 2, PLATE_ROWS = 8;
+
+interface Body {
+  /** Sections along the car from nose to tail: where, half-width, underside, top of the metal. */
+  sections: [z: number, half: number, bottom: number, top: number][];
+  /** The glasshouse: windscreen foot, roof front, roof back, rear window foot, each [z, height]; half-widths at the waist and roof. */
+  cabin: { a: [number, number]; b: [number, number]; c: [number, number]; d: [number, number]; waist: number; roof: number };
+  wheel: number;
+  axles: [number, number];
+}
+/** Half-length, half-width and height of each body, for the thing you bump into. */
+export const CAR_SIZE: [number, number, number][] = [[2.25, 0.9, 1.42], [2.0, 0.88, 1.47], [2.3, 0.94, 1.7]];
+const BODIES: Body[] = [
+  { // saloon
+    sections: [[-2.25, 0.78, 0.27, 0.68], [-2.1, 0.87, 0.22, 0.79], [-1.0, 0.89, 0.2, 0.93], [0.9, 0.89, 0.2, 0.97], [1.9, 0.87, 0.22, 0.96], [2.25, 0.8, 0.28, 0.86]],
+    cabin: { a: [-1.0, 0.93], b: [-0.25, 1.44], c: [0.75, 1.44], d: [1.6, 0.96], waist: 0.85, roof: 0.68 },
+    wheel: 0.31, axles: [-1.4, 1.35],
+  },
+  { // hatchback
+    sections: [[-2.0, 0.76, 0.27, 0.7], [-1.85, 0.85, 0.22, 0.8], [-0.9, 0.87, 0.2, 0.94], [1.45, 0.87, 0.2, 0.98], [1.9, 0.85, 0.24, 0.96], [2.0, 0.8, 0.3, 0.88]],
+    cabin: { a: [-0.88, 0.94], b: [-0.15, 1.48], c: [1.3, 1.46], d: [1.92, 0.97], waist: 0.83, roof: 0.67 },
+    wheel: 0.3, axles: [-1.25, 1.25],
+  },
+  { // tall four-by-four
+    sections: [[-2.3, 0.82, 0.34, 0.86], [-2.15, 0.91, 0.3, 0.98], [-1.0, 0.94, 0.28, 1.08], [1.7, 0.94, 0.28, 1.1], [2.18, 0.91, 0.32, 1.06], [2.3, 0.85, 0.38, 0.96]],
+    cabin: { a: [-0.98, 1.08], b: [-0.22, 1.7], c: [1.66, 1.68], d: [2.18, 1.08], waist: 0.9, roof: 0.73 },
+    wheel: 0.37, axles: [-1.42, 1.42],
+  },
+];
+
+// The fourth colour number says what a surface is: 1 body paint, 0.5 glass, 0 anything else.
+const PAINT: Rgba = [1, 1, 1, 1], GLASS: Rgba = [0.03, 0.04, 0.05, 0.5];
+const TRIM = rgb('#1b1c1e'), TYRE = rgb('#121212'), HUB = rgb('#6f7275'), LIGHT = rgb('#e6e4d8'), RED = rgb('#7a0f0f');
+
+function carModel(body: Body): THREE.BufferGeometry {
+  const s = new Shape(), S = body.sections;
+  const SILL = 0.15;
+  for (let i = 1; i < S.length; i++) {
+    const [z0, w0, b0, t0] = S[i - 1], [z1, w1, b1, t1] = S[i];
+    for (const side of [-1, 1]) {
+      // Each side is a dark sill under a painted panel that leans in a little toward the top.
+      const p = (z: number, w: number, y: number, lean: number): V3 => [side * (w - lean), y, z];
+      const quad = (a: V3, b: V3, c: V3, d: V3, color: Rgba): void => (side > 0 ? s.face(a, b, c, d, color) : s.face(b, a, d, c, color));
+      quad(p(z1, w1, b1, 0), p(z0, w0, b0, 0), p(z0, w0, b0 + SILL, 0), p(z1, w1, b1 + SILL, 0), TRIM);
+      quad(p(z1, w1, b1 + SILL, 0), p(z0, w0, b0 + SILL, 0), p(z0, w0, t0, 0.05), p(z1, w1, t1, 0.05), PAINT);
+    }
+    // Bonnet, boot and the deck under the glass.
+    s.face([-(w0 - 0.05), t0, z0], [-(w1 - 0.05), t1, z1], [w1 - 0.05, t1, z1], [w0 - 0.05, t0, z0], PAINT);
+  }
+  // Nose and tail.
+  const [zf, wf, bf, tf] = S[0], [zr, wr, br, tr] = S[S.length - 1];
+  s.face([wf, bf, zf], [-wf, bf, zf], [-wf, bf + SILL, zf], [wf, bf + SILL, zf], TRIM);
+  s.face([wf, bf + SILL, zf], [-wf, bf + SILL, zf], [-(wf - 0.05), tf, zf], [wf - 0.05, tf, zf], PAINT);
+  s.face([-wr, br, zr], [wr, br, zr], [wr, br + SILL, zr], [-wr, br + SILL, zr], TRIM);
+  s.face([-wr, br + SILL, zr], [wr, br + SILL, zr], [wr - 0.05, tr, zr], [-(wr - 0.05), tr, zr], PAINT);
+
+  // Glasshouse.
+  const { a, b, c, d, waist, roof } = body.cabin;
+  s.face([-waist, a[1], a[0]], [waist, a[1], a[0]], [roof, b[1], b[0]], [-roof, b[1], b[0]], GLASS);
+  s.face([-roof, b[1], b[0]], [roof, b[1], b[0]], [roof, c[1], c[0]], [-roof, c[1], c[0]], PAINT);
+  s.face([-roof, c[1], c[0]], [roof, c[1], c[0]], [waist, d[1], d[0]], [-waist, d[1], d[0]], GLASS);
+  for (const side of [-1, 1]) {
+    const A: V3 = [side * waist, a[1], a[0]], B: V3 = [side * roof, b[1], b[0]], C: V3 = [side * roof, c[1], c[0]], D: V3 = [side * waist, d[1], d[0]];
+    if (side > 0) s.face(D, A, B, C, GLASS); else s.face(A, D, C, B, GLASS);
+    // The door pillar.
+    const zm = (b[0] + c[0]) / 2 + 0.1, x0 = side * (waist + 0.004), x1 = side * (roof + 0.004), ym = (a[1] + d[1]) / 2;
+    const P: [V3, V3, V3, V3] = [[x0, ym, zm + 0.06], [x0, ym, zm - 0.06], [x1, b[1], zm - 0.06], [x1, b[1], zm + 0.06]];
+    if (side > 0) s.face(P[0], P[1], P[2], P[3], PAINT); else s.face(P[1], P[0], P[3], P[2], PAINT);
+  }
+
+  // Wheels: a tyre, a hub, and the dark arch behind them.
+  const SIDES = 12, r = body.wheel;
+  for (const z of body.axles) {
+    for (const side of [-1, 1]) {
+      const half = S[2][1], x1 = side * (half + 0.012), x0 = side * (half - 0.2);
+      const ring = (x: number, rad: number, k: number): V3 => {
+        const ang = (k / SIDES) * Math.PI * 2;
+        return [x, r + Math.cos(ang) * rad, z + Math.sin(ang) * rad];
+      };
+      for (let k = 0; k < SIDES; k++) {
+        const n = k + 1;
+        // Tread, tyre wall, hub.
+        if (side > 0) {
+          s.face(ring(x0, r, k), ring(x0, r, n), ring(x1, r, n), ring(x1, r, k), TYRE);
+          s.flat([x1, r, z], ring(x1, r, k), ring(x1, r, n), TYRE);
+          s.flat([x1 + 0.004, r, z], ring(x1 + 0.004, r * 0.52, k), ring(x1 + 0.004, r * 0.52, n), HUB);
+          s.flat([x1 - 0.006, r, z], ring(x1 - 0.006, r * 1.22, k), ring(x1 - 0.006, r * 1.22, n), TRIM);
+        } else {
+          s.face(ring(x0, r, n), ring(x0, r, k), ring(x1, r, k), ring(x1, r, n), TYRE);
+          s.flat([x1, r, z], ring(x1, r, n), ring(x1, r, k), TYRE);
+          s.flat([x1 - 0.004, r, z], ring(x1 - 0.004, r * 0.52, n), ring(x1 - 0.004, r * 0.52, k), HUB);
+          s.flat([x1 + 0.006, r, z], ring(x1 + 0.006, r * 1.22, n), ring(x1 + 0.006, r * 1.22, k), TRIM);
+        }
+      }
+    }
+  }
+
+  // Lamps, grille and plates sit a hair proud of the nose and tail.
+  const e = 0.006, yl = (bf + SILL + tf) / 2 + 0.06;
+  for (const side of [-1, 1]) {
+    const x0 = side * (wf - 0.36), x1 = side * (wf - 0.06), lo = Math.min(x0, x1), hi = Math.max(x0, x1);
+    s.face([hi, yl - 0.06, zf - e], [lo, yl - 0.06, zf - e], [lo, yl + 0.06, zf - e], [hi, yl + 0.06, zf - e], LIGHT);
+    const yr = (br + SILL + tr) / 2 + 0.1, r0 = side * (wr - 0.34), r1 = side * (wr - 0.05), rl = Math.min(r0, r1), rh = Math.max(r0, r1);
+    s.face([rl, yr - 0.06, zr + e], [rh, yr - 0.06, zr + e], [rh, yr + 0.06, zr + e], [rl, yr + 0.06, zr + e], RED);
+  }
+  s.face([wf - 0.42, yl - 0.07, zf - e], [-(wf - 0.42), yl - 0.07, zf - e], [-(wf - 0.42), yl + 0.05, zf - e], [wf - 0.42, yl + 0.05, zf - e], TRIM);
+  const py = bf + SILL + 0.02;
+  s.face([0.26, py, zf - 2 * e], [-0.26, py, zf - 2 * e], [-0.26, py + 0.112, zf - 2 * e], [0.26, py + 0.112, zf - 2 * e], [1, 1, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  const ry = br + SILL + 0.04;
+  s.face([-0.26, ry, zr + 2 * e], [0.26, ry, zr + 2 * e], [0.26, ry + 0.112, zr + 2 * e], [-0.26, ry + 0.112, zr + 2 * e], [1, 1, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  return s.build();
+}
+
+/** A sheet of Georgian number plates: two letters, three digits, two letters, with the flag and GE at the left. */
+function platePicture(): THREE.CanvasTexture {
+  const W = 256, H = 56, c = document.createElement('canvas');
+  c.width = W * PLATE_COLUMNS; c.height = H * PLATE_ROWS;
+  const g = c.getContext('2d')!, rand = randomStream(2024);
+  const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const pick = (from: string): string => from[Math.floor(rand() * from.length)];
+  for (let row = 0; row < PLATE_ROWS; row++) {
+    for (let col = 0; col < PLATE_COLUMNS; col++) {
+      const x = col * W, y = row * H;
+      g.fillStyle = '#111';
+      g.fillRect(x, y, W, H);
+      g.fillStyle = '#f4f4f0';
+      g.fillRect(x + 3, y + 3, W - 6, H - 6);
+      // The flag: a red cross on white with a small cross in each quarter.
+      const fx = x + 9, fy = y + 9, fw = 24, fh = 16;
+      g.fillStyle = '#fff';
+      g.fillRect(fx, fy, fw, fh);
+      g.fillStyle = '#d5202a';
+      g.fillRect(fx + fw / 2 - 1.5, fy, 3, fh);
+      g.fillRect(fx, fy + fh / 2 - 1.5, fw, 3);
+      for (const [qx, qy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) g.fillRect(fx + fw * qx - 1.5, fy + fh * qy - 1.5, 3, 3);
+      g.fillStyle = '#111';
+      g.font = 'bold 15px "Helvetica Neue", Arial, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('GE', fx + fw / 2, y + H - 15);
+      const text = `${pick(LETTERS)}${pick(LETTERS)}-${Math.floor(rand() * 1000).toString().padStart(3, '0')}-${pick(LETTERS)}${pick(LETTERS)}`;
+      g.font = 'bold 38px "DIN Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
+      g.fillText(text, x + 38 + (W - 44) / 2, y + H / 2 + 2, W - 52);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Per car: ia = x, y, z, turn; ib = nose-up tilt, paint number, plate number. */
+function carMaterial(plates: THREE.Texture): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
+  const shown: Node = step(farness(), RANGE);
+  m.positionNode = ia.xyz.add(turned(tipped(positionLocal, ib.x), ia.w).mul(shown));
+  m.normalNode = transformNormalToView(normalize(varying(turned(tipped(normalLocal, ib.x), ia.w))));
+  const isPaint: Node = step(0.75, paint.a), isGlass: Node = step(0.25, paint.a).mul(isPaint.oneMinus()), isPlate: Node = step(0, uv().x);
+  const paints = uniformArray(PAINTS.map((p) => new THREE.Color(p)));
+  const coat: Node = (paints as Node).element(ib.y.add(0.5).toInt());
+  const n: Node = ib.z.add(0.5).floor();
+  const plateUv: Node = vec2(uv().x.add(mod(n, PLATE_COLUMNS)).div(PLATE_COLUMNS), uv().y.add(floor(n.div(PLATE_COLUMNS))).div(PLATE_ROWS));
+  let color: Node = mix(paint.rgb, coat, isPaint);
+  // Windows show a little of the sky.
+  color = mix(color, mix(paint.rgb, facadeLight.sky, 0.16), isGlass);
+  color = mix(color, texture(plates, plateUv).rgb, isPlate);
+  m.colorNode = color;
+  m.roughnessNode = mix(mix(0.75, 0.32, isPaint), 0.08, isGlass);
+  return lit(m, color);
+}
+
+export class Cars {
+  private readonly pools: Pool[];
+  private readonly tiles = new Map<string, number[]>();
+
+  constructor(scene: THREE.Scene) {
+    const material = carMaterial(platePicture());
+    this.pools = BODIES.map((b) => new Pool(carModel(b), material, 1400, true));
+    for (const p of this.pools) scene.add(p.mesh);
+  }
+
+  /** `cars` holds seven numbers per car: x, map y, ground height, heading, tilt, body, paint. */
+  setTile(id: string, cars: number[] | null): void {
+    if (cars && cars.length) this.tiles.set(id, cars); else if (!this.tiles.delete(id)) return;
+    for (const p of this.pools) p.clear();
+    for (const list of this.tiles.values()) {
+      for (let i = 0; i + 6 < list.length; i += 7) {
+        const x = list[i], y = list[i + 1];
+        // Every car keeps its own plate.
+        const plate = Math.abs(Math.round(x * 7 + y * 13)) % (PLATE_COLUMNS * PLATE_ROWS);
+        this.pools[list[i + 5]]?.add(x, list[i + 2], -y, -list[i + 3], list[i + 4], list[i + 6], plate, 0);
+      }
+    }
+    for (const p of this.pools) p.commit();
+  }
+
+  get shown(): number {
+    return this.pools.reduce((n, p) => n + p.count, 0);
+  }
+}

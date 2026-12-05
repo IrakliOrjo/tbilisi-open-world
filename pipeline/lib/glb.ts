@@ -25,7 +25,7 @@ export interface GlbMesh {
  * With `compact`, positions are stored as 16-bit integers and normals and
  * colours as 8-bit, which makes the file about a third of the size.
  */
-export async function writeGlb(path: string, fileOrigin: [number, number, number], meshes: GlbMesh[], compact = false): Promise<number> {
+export async function writeGlb(path: string, fileOrigin: [number, number, number], meshes: GlbMesh[], compact = false, props?: Record<string, unknown>): Promise<number> {
   const doc = new Document();
   if (compact || meshes.some((m) => m.compact)) doc.createExtension(KHRMeshQuantization).setRequired(true);
   const buffer = doc.createBuffer();
@@ -93,6 +93,8 @@ export async function writeGlb(path: string, fileOrigin: [number, number, number
     scene.addChild(node);
     triangles += src.idx.length / 3;
   }
+  // Things the game places itself (parked cars, sign boards, …) ride along as plain data on an empty node.
+  if (props) scene.addChild(doc.createNode('props').setExtras(props));
   const bytes = await new NodeIO().registerExtensions([KHRMeshQuantization]).writeBinary(doc);
   writeFileSync(path, bytes);
   return triangles;

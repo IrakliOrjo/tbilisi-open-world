@@ -26,6 +26,8 @@ export interface DistrictConfig {
   core: LonLatRing;
   /** Spots on the ground the game can jump to; `spawn: true` marks where the player starts. */
   places: { name: string; lon: number; lat: number; heading: number; spawn?: boolean }[];
+  /** Placeholder park entrances: where the gap is, which way you walk in (degrees clockwise from north) and how wide it is. */
+  gates?: { name: string; lon: number; lat: number; heading: number; width: number; through?: number }[];
   /** Camera positions for the grey-box viewer. */
   viewpoints: { name: string; lon: number; lat: number; height: number; heading: number; pitch: number }[];
 }

@@ -13,6 +13,7 @@ import {
   positionWorld, pow, smoothstep, step, texture, uniform, uniformArray, uv, vec2, vec3,
 } from 'three/tsl';
 import { FLOOR, GROUND, MAT, STYLE, WINDOWS } from '../shared/facadeStyles.ts';
+import { lampGlow, lit } from './light.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -291,7 +292,7 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
   const facade = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   facade.colorNode = color;
   facade.roughnessNode = mix(float(0.92), float(0.1), glassMask.mul(one(frameMask)).mul(one(solidDoor)).mul(one(far)));
-  facade.emissiveNode = mix(glow, farGlow, far).add(sign.mul(signZone).mul(facadeLight.night).mul(0.8));
+  facade.emissiveNode = mix(glow, farGlow, far).add(sign.mul(signZone).mul(facadeLight.night).mul(0.8)).add(lampGlow(color));
 
   // ------------------------------------------------------------ railings, laundry, glass balcony fronts
   const rail = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.7, side: THREE.DoubleSide });
@@ -311,6 +312,7 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
     rail.roughnessNode = mix(float(0.75), float(0.08), pane);
     rail.opacityNode = solid;
     rail.alphaTest = 0.5;
+    lit(rail, tint);
   }
 
   // ------------------------------------------------------------ roofs (step 2.4)
@@ -327,9 +329,10 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
     const blotch: Node = texture(tex.weathered, vec2(positionWorld.x, positionWorld.z).div(9)).g.div(tex.average.weathered[1]);
     roof.colorNode = paint.mul(mix(gravel, vec3(sheet).mul(one(seamLine.mul(0.35))), pitched)).mul(mix(float(1), blotch, 0.35));
     roof.roughnessNode = mix(float(0.95), float(0.5), pitched);
+    lit(roof, roof.colorNode);
   }
 
   // Balcony slabs, cornices, pipes, air conditioners: plain painted surfaces.
-  const trim = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+  const trim = lit(new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 }), attribute('color', 'vec3'));
   return { facade, rail, roof, trim };
 }

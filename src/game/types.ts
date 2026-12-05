@@ -15,6 +15,10 @@ export interface Manifest {
   /** Land cover grid, one byte per cell: 0 bare, 1 grass, 2 woodland, 3 water. Row 0 is the southern edge. */
   cover: { file: string; cols: number; rows: number; cell: number };
   far: string;
+  /** Five numbers per tree (x, y, ground height, tree height, kind) in a file of 32-bit floats; `tiles` says which rows stand in each tile. */
+  trees: PlacedIndex;
+  /** Five numbers per lamp: x, y, ground height, heading in radians clockwise from north, height of the light. */
+  lamps: PlacedIndex;
   overview: string;
   spawn: { x: number; y: number; heading: number };
   /** Spots the player can jump to with the number keys. */
@@ -41,4 +45,16 @@ export interface Overview {
   extent: [number, number, number, number];
   areas: { kind: string; outer: number[]; holes?: number[][] }[];
   streets: OverviewStreet[];
+}
+
+/** Where the rows of each tile start in a file of placed things, and how many there are. */
+export interface PlacedIndex { file: string; count: number; tiles: Record<string, [number, number]> }
+
+/** What a tile file carries for the game to place: parked cars, things to bump into, and boards with words. */
+export interface TileProps {
+  /** Seven numbers per car: x, y, ground height, heading, pitch (radians), body type, colour number. */
+  cars: number[];
+  /** Seven numbers per box: x, y, bottom, top, half-size along, half-size across, heading. */
+  solids: number[];
+  boards: { x: number; y: number; h: number; w: number; ht: number; a: number; t: string; s?: string; k: number }[];
 }

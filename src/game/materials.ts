@@ -5,6 +5,7 @@
 // across tile borders.
 import * as THREE from 'three/webgpu';
 import { makeBuildingMaterials } from './facade.ts';
+import { lit } from './light.ts';
 import { attribute, dot, mix, normalWorldGeometry, normalize, positionWorld, step, texture, transformNormalToView, vec2, vec3 } from 'three/tsl';
 
 /** Texture sets in public/textures (downloaded by pipeline/fetch-textures.ts) and the ground size one repeat covers. */
@@ -98,7 +99,7 @@ function ground(set: TextureSet, o: GroundOptions): THREE.MeshStandardNodeMateri
   m.normalNode = bumped(texture(set.normal, uv).rgb, o.bump ?? 1);
   m.roughness = o.roughness;
   m.metalness = 0;
-  return m;
+  return lit(m, m.colorNode);
 }
 
 export async function loadMaterials(anisotropy: number): Promise<Materials> {
@@ -156,12 +157,14 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
     terrain.normalNode = bumped(mix(mix(normal(dirt), normal(grass), w.x), normal(wood), w.y), 1);
     terrain.roughness = 1;
     terrain.metalness = 0;
+    lit(terrain, terrain.colorNode);
   }
 
   const marking = new THREE.MeshStandardNodeMaterial({ color: 0xd8d8d2, roughness: 0.55, metalness: 0 });
   marking.polygonOffset = true;
   marking.polygonOffsetFactor = -2;
   marking.polygonOffsetUnits = -4;
+  lit(marking, vec3(0.68, 0.68, 0.64));
 
   const concrete = ground(set.rough_concrete, { roughness: 0.9 });
   const byName: Record<string, THREE.Material> = {
@@ -191,7 +194,7 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
       const m = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
       // The picture has north at the top; map y is -z.
       m.colorNode = texture(picture, vec2(positionWorld.x.sub(x0).div(x1 - x0), positionWorld.z.negate().sub(y0).div(y1 - y0))).rgb;
-      return m;
+      return lit(m, m.colorNode);
     },
   };
 }

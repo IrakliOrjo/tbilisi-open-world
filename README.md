@@ -34,8 +34,14 @@ In the game: `W` `A` `S` `D` walk, `Shift` run, `Space` jump, click and move the
   - `lib/streets.ts` – street widths and heights; `lib/ground.ts` – terrain shaped around streets
   - `lib/archetypes.ts` – decides which kind of Tbilisi building each footprint is
   - `lib/buildings.ts` – walls, roofs, balconies and wall clutter for one building; the colour palette
+  - `lib/streetlife.ts` – where trees, lamps, benches, bus stops and parked cars go
+  - `lib/furniture.ts` – the shapes of benches, bins, drinking fountains, bus shelters and park gates
 - `src/game/` – the game: tile streaming, materials, physics, character, camera, sky
   - `facade.ts` – the shader that draws windows, doors, shopfronts and wall materials on flat walls
+  - `streetlife.ts` – ties together everything that stands in the streets:
+    `trees.ts` (four kinds of tree, three levels of detail), `lamps.ts`, `cars.ts` (parked cars and number plates),
+    `signs.ts` (shop signs and street name plates), `instancing.ts` (drawing one model thousands of times)
+  - `light.ts` – street-lamp light at night, shared by every material
 - `src/shared/` – code used by both the game and the pipeline
   - `facadeStyles.ts` – window sizes per building type and the meaning of the bytes stored on each wall
 - `tools/` – debug map, grey-box viewer and benchmark pages
@@ -54,6 +60,19 @@ building was built for almost none of them, so the kind is guessed from use, sto
 To see the guess, open the 2D debug map and choose "Colour buildings by: building type"; click a building for its id.
 
 Rebuild with `npm run build:world` (and `npm run build:greybox` for the 2D map) after editing either file.
+
+## Street life
+
+Trees come from the map where it has them (single trees and tree rows). Everywhere else they are planted by
+rule: along sidewalks wide enough for them, and scattered through parks, woods and courtyards. Lamps and parked
+cars are placed by rule along the streets; benches, bins, drinking fountains and bus stops stand where the map
+has them. Shop signs show the real names from the map, in Georgian with the Latin name underneath.
+
+The build writes `trees.bin` and `lamps.bin` (whole district) and puts each tile's cars, signs and
+solid boxes into the tile file. Number plates on cars are random.
+
+`gates` in `districts/<id>/district.json` adds a placeholder park entrance: a stone portal at a position and
+heading. With `through`, a passage that many metres long is cut through any building standing in the way.
 
 ## Swapping the character
 

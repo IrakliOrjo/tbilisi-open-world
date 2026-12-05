@@ -1,0 +1,92 @@
+// Phase 3: everything that stands in the streets. Trees and lamps are known
+// for the whole district from the start; parked cars, sign boards and the
+// boxes you bump into arrive with each tile of ground.
+import * as THREE from 'three/webgpu';
+import { Cars, CAR_SIZE } from './cars.ts';
+import { viewer } from './instancing.ts';
+import { Lamps } from './lamps.ts';
+import { LampField } from './light.ts';
+import type { Collider, Physics } from './physics.ts';
+import { disposeBoards, makeBoards } from './signs.ts';
+import { Trees, trunkRadius } from './trees.ts';
+import type { Manifest, TileProps } from './types.ts';
+
+export class StreetLife {
+  readonly trees: Trees;
+  readonly lamps: Lamps;
+  readonly cars: Cars;
+  private readonly field: LampField;
+  private readonly scene: THREE.Scene;
+  private readonly physics: Physics;
+  private readonly anisotropy: number;
+  private readonly boards = new Map<string, THREE.Mesh>();
+
+  private constructor(scene: THREE.Scene, physics: Physics, manifest: Manifest, trees: Float32Array, lamps: Float32Array, anisotropy: number) {
+    this.scene = scene;
+    this.physics = physics;
+    this.anisotropy = anisotropy;
+    this.trees = new Trees(scene, trees, manifest.trees, manifest.tileSize);
+    this.lamps = new Lamps(scene, lamps, manifest.lamps, manifest.tileSize);
+    this.cars = new Cars(scene);
+    this.field = new LampField(lamps, manifest.lamps, manifest.tileSize);
+  }
+
+  static async load(base: string, manifest: Manifest, scene: THREE.Scene, physics: Physics, anisotropy: number): Promise<StreetLife> {
+    const [trees, lamps] = await Promise.all([
+      fetch(`${base}/${manifest.trees.file}`).then((r) => r.arrayBuffer()),
+      fetch(`${base}/${manifest.lamps.file}`).then((r) => r.arrayBuffer()),
+    ]);
+    return new StreetLife(scene, physics, manifest, new Float32Array(trees), new Float32Array(lamps), anisotropy);
+  }
+
+  /** Call every frame with the camera position. */
+  update(camera: THREE.Vector3): void {
+    (viewer.value as THREE.Vector3).copy(camera);
+    this.trees.update(camera.x, camera.z);
+    this.lamps.update(camera.x, camera.z);
+    this.field.update(camera.x, camera.z);
+  }
+
+  /** A tile of ground has arrived: shows its cars and signs, and returns the solid things standing in it. */
+  addTile(id: string, props: TileProps | undefined): Collider[] {
+    const solid: Collider[] = [], physics = this.physics;
+    const [t0, tn] = this.trees.inTile(id);
+    for (let n = t0; n < t0 + tn; n++) {
+      const t = this.trees.trunk(n);
+      solid.push(physics.addPost(t.x, t.g - 0.3, t.z, Math.min(4, t.h * 0.4), Math.max(0.1, trunkRadius(t.species, t.h) * 0.85)));
+    }
+    const [l0, ln] = this.lamps.inTile(id);
+    for (let n = l0; n < l0 + ln; n++) {
+      const l = this.lamps.post(n);
+      solid.push(physics.addPost(l.x, l.g - 0.3, l.z, Math.min(l.h, 5), 0.11));
+    }
+    if (!props) return solid;
+    const boxes = props.solids ?? [], cars = props.cars ?? [];
+    for (let i = 0; i + 6 < boxes.length; i += 7) {
+      // x, map y, bottom, top, half-size along, half-size across, heading.
+      const y0 = boxes[i + 2], y1 = boxes[i + 3];
+      solid.push(physics.addBox(boxes[i], (y0 + y1) / 2, -boxes[i + 1], boxes[i + 4], (y1 - y0) / 2, boxes[i + 5], -boxes[i + 6]));
+    }
+    for (let i = 0; i + 6 < cars.length; i += 7) {
+      const [halfLength, halfWidth, height] = CAR_SIZE[cars[i + 5]] ?? CAR_SIZE[0];
+      solid.push(physics.addBox(cars[i], cars[i + 2] + height / 2 + 0.1, -cars[i + 1], halfWidth, height / 2 - 0.1, halfLength, -cars[i + 3]));
+    }
+    this.cars.setTile(id, cars);
+    const mesh = makeBoards(props.boards ?? [], this.anisotropy);
+    if (mesh) {
+      this.boards.set(id, mesh);
+      this.scene.add(mesh);
+    }
+    return solid;
+  }
+
+  removeTile(id: string): void {
+    this.cars.setTile(id, null);
+    const mesh = this.boards.get(id);
+    if (mesh) {
+      this.scene.remove(mesh);
+      disposeBoards(mesh);
+      this.boards.delete(id);
+    }
+  }
+}

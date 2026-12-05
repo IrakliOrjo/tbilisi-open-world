@@ -130,6 +130,7 @@ async function start(): Promise<void> {
     physics.step(dt);
     follow.update(dt, p, physics, character.collider, (x, z) => world.heightAt(x, z));
     atmosphere.update(camera);
+    world.life.update(camera.position);
     renderer.render(scene, camera);
 
     const waiting = world.groundState(p.x, p.z) === 'pending';

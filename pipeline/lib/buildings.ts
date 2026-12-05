@@ -20,10 +20,10 @@ import type { Footprint } from './features.ts';
 import { PLAIN } from './mesh.ts';
 import type { Bytes4, Mesh, P3, Rgb } from './mesh.ts';
 
-const hex = (h: string): Rgb => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+export const hex = (h: string): Rgb => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const linear = (c: Rgb): Rgb => [lin(c[0]), lin(c[1]), lin(c[2])];
-const shade = (c: Rgb, k: number): Rgb => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
+export const shade = (c: Rgb, k: number): Rgb => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
 
 // ---------------------------------------------------------------- the Tbilisi palette (step 2.5)
 type WallChoice = [material: number, weight: number, colours: string[]];
@@ -115,6 +115,21 @@ export interface Surroundings {
   shopsAlong(a: Pt, b: Pt): number;
   /** True when the building stands on a main street. */
   onAvenue(f: Footprint): boolean;
+  /** Named shops, cafés and offices within reach of the segment, for sign boards. */
+  shopNames?(a: Pt, b: Pt): ShopName[];
+}
+
+export interface ShopName { id: number; p: Pt; name: string; sub?: string; kind: number }
+/** A sign board over a shopfront: centre point on the wall, size, the way it faces, and what it says. */
+export interface SignSpot {
+  id: number;
+  /** How far the mapped shop is from this wall; the nearest wall wins when several claim it. */
+  dist: number;
+  x: number; y: number; h: number;
+  w: number; height: number;
+  /** Map direction the board faces. */
+  nx: number; ny: number;
+  name: string; sub?: string; kind: number;
 }
 
 export interface BuildingMeshes {
@@ -128,6 +143,8 @@ export interface BuildingMeshes {
   glaze: Mesh | null;
   /** Railings, laundry and glass balcony fronts: thin things seen from both sides. */
   rail: Mesh | null;
+  /** Collects sign boards for the named shops along the building's shopfronts. */
+  signs?: SignSpot[];
 }
 
 // ---------------------------------------------------------------- walls
@@ -187,12 +204,12 @@ function along(run: Run, s: number, out = 0): { p: Pt; e: Edge } {
 
 // ---------------------------------------------------------------- small geometry helpers
 /** A frame standing on a wall: x runs along it, d points out of it. */
-interface Frame { o: Pt; tx: number; ty: number; nx: number; ny: number }
-const at = (f: Frame, x: number, d: number): Pt => [f.o[0] + f.tx * x + f.nx * d, f.o[1] + f.ty * x + f.ny * d];
+export interface Frame { o: Pt; tx: number; ty: number; nx: number; ny: number }
+export const at = (f: Frame, x: number, d: number): Pt => [f.o[0] + f.tx * x + f.nx * d, f.o[1] + f.ty * x + f.ny * d];
 const game = (x: number, y: number): [number, number, number] => [x, 0, -y];
 
 /** An upright rectangle between two points of a frame. It faces the left of travel from the first point to the second. */
-function upright(mesh: Mesh, f: Frame, x0: number, d0: number, x1: number, d1: number, y0: number, y1: number, color: Rgb,
+export function upright(mesh: Mesh, f: Frame, x0: number, d0: number, x1: number, d1: number, y0: number, y1: number, color: Rgb,
   attr?: { uv: [Pt, Pt, Pt, Pt]; a: Bytes4; b: Bytes4 }): void {
   const p = at(f, x0, d0), q = at(f, x1, d1);
   const dx = q[0] - p[0], dy = q[1] - p[1];
@@ -200,13 +217,13 @@ function upright(mesh: Mesh, f: Frame, x0: number, d0: number, x1: number, d1: n
 }
 
 /** A level rectangle in a frame, facing up or down. */
-function level(mesh: Mesh, f: Frame, x0: number, x1: number, d0: number, d1: number, y: number, up: boolean, color: Rgb): void {
+export function level(mesh: Mesh, f: Frame, x0: number, x1: number, d0: number, d1: number, y: number, up: boolean, color: Rgb): void {
   const a = at(f, x0, d0), b = at(f, x1, d0), c = at(f, x1, d1), d = at(f, x0, d1);
   mesh.quad([a[0], a[1], y], [b[0], b[1], y], [c[0], c[1], y], [d[0], d[1], y], [0, up ? 1 : -1, 0], color);
 }
 
 /** A box standing out from a wall. The face against the wall is left out. */
-function box(mesh: Mesh, f: Frame, x0: number, x1: number, d0: number, d1: number, y0: number, y1: number, color: Rgb, bottom = true): void {
+export function box(mesh: Mesh, f: Frame, x0: number, x1: number, d0: number, d1: number, y0: number, y1: number, color: Rgb, bottom = true): void {
   upright(mesh, f, x1, d1, x0, d1, y0, y1, color); // front
   upright(mesh, f, x0, d1, x0, d0, y0, y1, shade(color, 0.92));
   upright(mesh, f, x1, d0, x1, d1, y0, y1, shade(color, 0.92));
@@ -215,7 +232,7 @@ function box(mesh: Mesh, f: Frame, x0: number, x1: number, d0: number, d1: numbe
 }
 
 /** A free-standing box: all four sides and the top. */
-function block(mesh: Mesh, f: Frame, x0: number, x1: number, d0: number, d1: number, y0: number, y1: number, color: Rgb): void {
+export function block(mesh: Mesh, f: Frame, x0: number, x1: number, d0: number, d1: number, y0: number, y1: number, color: Rgb): void {
   box(mesh, f, x0, x1, d0, d1, y0, y1, color, false);
   upright(mesh, f, x0, d0, x1, d0, y0, y1, shade(color, 0.92));
 }
@@ -445,6 +462,35 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
   if (!out.detail || !out.rail || !out.glaze) return;
   const detail = out.detail, rail = out.rail, glaze = out.glaze;
 
+  // ---- sign boards of the named shops (step 3.4): one bay each, over the shopfront
+  if (out.signs && env.shopNames && b.minH === 0) {
+    for (const run of runs) {
+      if (!run.bays || (run.ground !== GROUND.shops && run.ground !== GROUND.arcade)) continue;
+      const taken = new Set<number>();
+      for (const e of run.edges) {
+        for (const shop of env.shopNames(e.a, e.b)) {
+          const along2 = Math.max(0, Math.min(e.len, (shop.p[0] - e.a[0]) * e.tx + (shop.p[1] - e.a[1]) * e.ty));
+          const across = (shop.p[0] - e.a[0]) * e.nx + (shop.p[1] - e.a[1]) * e.ny;
+          let bay = Math.min(run.bays - 1, Math.floor((e.s0 + along2) / run.bayW));
+          for (const step of [0, 1, -1, 2, -2]) {
+            if (bay + step >= 0 && bay + step < run.bays && !taken.has(bay + step)) { bay += step; break; }
+          }
+          if (taken.has(bay)) continue;
+          const s = (bay + 0.5) * run.bayW;
+          const { p, e: edge } = along(run, s, 0.07);
+          if (s - run.bayW * 0.45 < edge.s0 - 0.05 || s + run.bayW * 0.45 > edge.s0 + edge.len + 0.05) continue;
+          taken.add(bay);
+          const arcade = run.ground === GROUND.arcade;
+          out.signs.push({
+            id: shop.id, dist: Math.abs(across), x: p[0], y: p[1], h: base + (arcade ? 0.565 : 0.85) * FLOOR,
+            w: run.bayW * (arcade ? 0.66 : 0.94), height: FLOOR * (arcade ? 0.13 : 0.18), nx: edge.nx, ny: edge.ny,
+            name: shop.name, sub: shop.sub, kind: shop.kind,
+          });
+        }
+      }
+    }
+  }
+
   // ---- inside of the parapet and things on a flat roof
   if (parapet > 0) {
     for (const run of runs) {
@@ -578,7 +624,7 @@ function inside(p: Pt, ring: Ring): boolean {
 
 // ---------------------------------------------------------------- the facade kit (step 2.2)
 /** A thin piece seen from both sides: railing bars (kind 0 iron, 1 stone balusters, 2 wood), cloth (3) or a glass pane (4). u and v are metres. */
-function railQuad(rail: Mesh, f: Frame, x0: number, d0: number, x1: number, d1: number, y0: number, y1: number, color: Rgb, kind: number): void {
+export function railQuad(rail: Mesh, f: Frame, x0: number, d0: number, x1: number, d1: number, y0: number, y1: number, color: Rgb, kind: number): void {
   const len = Math.hypot(x1 - x0, d1 - d0), h = y1 - y0;
   upright(rail, f, x0, d0, x1, d1, y0, y1, color, { uv: [[0, 0], [len, 0], [len, h], [0, h]], a: [kind, 0, 0, 0], b: PLAIN.b });
 }

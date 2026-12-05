@@ -6,7 +6,8 @@ import { Heightfield } from '../shared/heightfield.ts';
 import type { Materials } from './materials.ts';
 import { paintOverview } from './overviewPicture.ts';
 import type { Collider, Physics } from './physics.ts';
-import type { Manifest, Overview, OverviewStreet } from './types.ts';
+import { StreetLife } from './streetlife.ts';
+import type { Manifest, Overview, OverviewStreet, TileProps } from './types.ts';
 
 const LOAD_RADIUS = 300; // tiles whose centre is this close get loaded
 const KEEP_RADIUS = 390; // and are dropped beyond this
@@ -121,6 +122,8 @@ export class World {
   readonly manifest: Manifest;
   readonly heights: Heightfield;
   readonly streets: StreetFinder;
+  /** Trees, lamps, parked cars and signs. */
+  readonly life: StreetLife;
   private readonly base: string;
   private readonly scene: THREE.Scene;
   private readonly physics: Physics;
@@ -129,12 +132,15 @@ export class World {
   private readonly available = new Map<string, { cx: number; cz: number }>();
   private readonly tiles = new Map<string, Tile>();
   private readonly farTerrain: RangedMesh;
+  /** Tiles that have arrived and wait their turn: one is put into the world per frame, so several arriving together do not cause a stutter. */
+  private readonly arrivals: (() => void)[] = [];
   /** For each tile, the parts of the building meshes that stand in it. */
   private readonly buildingParts = new Map<string, { mesh: THREE.Mesh; range: [number, number] }[]>();
 
   private constructor(base: string, manifest: Manifest, heights: Heightfield, overview: Overview, cover: Uint8Array, far: THREE.Group,
-    scene: THREE.Scene, physics: Physics, materials: Materials, anisotropy: number) {
+    scene: THREE.Scene, physics: Physics, materials: Materials, anisotropy: number, life: StreetLife) {
     this.base = base;
+    this.life = life;
     this.manifest = manifest;
     this.heights = heights;
     this.scene = scene;
@@ -175,14 +181,15 @@ export class World {
     const manifestRes = await fetch(`${base}/manifest.json`);
     if (!manifestRes.ok) throw new Error('World data is missing. Run "npm run pipeline" first.');
     const manifest = (await manifestRes.json()) as Manifest;
-    const [heightBuf, coverBuf, overview, far] = await Promise.all([
+    const [heightBuf, coverBuf, overview, far, life] = await Promise.all([
       fetch(`${base}/${manifest.height.file}`).then((r) => r.arrayBuffer()),
       fetch(`${base}/${manifest.cover.file}`).then((r) => r.arrayBuffer()),
       fetch(`${base}/${manifest.overview}`).then((r) => r.json() as Promise<Overview>),
       new GLTFLoader().loadAsync(`${base}/${manifest.far}`),
+      StreetLife.load(base, manifest, scene, physics, anisotropy),
     ]);
     const heights = new Heightfield(manifest.height, new Float32Array(heightBuf));
-    return new World(base, manifest, heights, overview, new Uint8Array(coverBuf), far.scene, scene, physics, materials, anisotropy);
+    return new World(base, manifest, heights, overview, new Uint8Array(coverBuf), far.scene, scene, physics, materials, anisotropy, life);
   }
 
   /** Ground height from the coarse grid (10 m): good for placing things before tiles arrive. */
@@ -210,6 +217,7 @@ export class World {
 
   /** Call every frame with the player's position. */
   update(x: number, z: number): void {
+    this.arrivals.shift()?.();
     let changed = false;
     for (const tile of this.tiles.values()) {
       if (tile.state !== 'loading' && Math.hypot(tile.cx - x, tile.cz - z) > KEEP_RADIUS) {
@@ -237,6 +245,7 @@ export class World {
     this.tiles.set(id, tile);
     try {
       const gltf = await this.loader.loadAsync(`${this.base}/tiles/${id}.glb`);
+      await new Promise<void>((go) => this.arrivals.push(go));
       const group = gltf.scene;
       group.updateMatrixWorld(true);
       const positions: number[] = [], indices: number[] = [];
@@ -268,6 +277,7 @@ export class World {
         const solid = this.physics.addTrimesh(Float32Array.from(t.positions), Uint32Array.from(t.indices));
         if (solid) tile.colliders.push(solid);
       }
+      tile.colliders.push(...this.life.addTile(id, group.getObjectByName('props')?.userData as TileProps | undefined));
       tile.group = group;
       tile.state = 'ready';
       this.scene.add(group);
@@ -280,6 +290,7 @@ export class World {
 
   private unload(tile: Tile): void {
     for (const c of tile.colliders) this.physics.remove(c);
+    if (tile.state === 'ready') this.life.removeTile(tile.id);
     if (tile.group) {
       this.scene.remove(tile.group);
       tile.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());

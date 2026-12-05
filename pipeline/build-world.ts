@@ -26,9 +26,12 @@ import { buildBridge, buildLaneLines, buildSteps, buildZebra, stepsOutline } fro
 import { ARCHETYPES, AvenueIndex, FootprintIndex, classify } from './lib/archetypes.ts';
 import type { Archetype } from './lib/archetypes.ts';
 import { buildBuilding, lookOf } from './lib/buildings.ts';
-import type { Surroundings } from './lib/buildings.ts';
+import type { ShopName, SignSpot, Surroundings } from './lib/buildings.ts';
+import { Spacing, arcOf, lineAt, placeStreetLife } from './lib/streetlife.ts';
+import { bakeFurniture } from './lib/furniture.ts';
+import type { Solid } from './lib/furniture.ts';
 import type { Footprint } from './lib/features.ts';
-import { centroid, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
+import { centroid, oriented, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
 import type { Pt, Ring } from '../src/shared/geom.ts';
 
 const CURB = 0.15; // kerb height, metres
@@ -204,7 +207,33 @@ function lineGaps(s: Street): [number, number][] {
 }
 
 // ---------------------------------------------------------------- buildings (Phase 2)
-const solid = footprints.filter((f) => !f.b.replaced);
+// Park gates. Where a building stands across the way in, a passage is cut through it.
+const gates = (district.gates ?? []).map((g) => {
+  const [x, y] = proj.toLocal(g.lon, g.lat);
+  return { x, y, heading: g.heading, width: g.width, through: g.through ?? 0 };
+});
+function cutPassages(list: Footprint[]): Footprint[] {
+  const out: Footprint[] = [];
+  for (const f of list) {
+    let region: Region | null = null;
+    for (const g of gates) {
+      if (!g.through || f.b.minH > 3) continue;
+      const a = (g.heading * Math.PI) / 180, dx = Math.sin(a), dy = Math.cos(a), hw = g.width / 2;
+      const at = (along: number, side: number): Pt => [g.x + dx * along + dy * side, g.y + dy * along - dx * side];
+      const gap = ringRegion([at(-1, -hw), at(-1, hw), at(g.through, hw), at(g.through, -hw)]);
+      let whole = ringRegion(f.outer);
+      for (const h of f.holes) whole = difference(whole, ringRegion(h));
+      if (area(intersect(region ?? whole, gap)) > 1) region = difference(region ?? whole, gap);
+    }
+    if (!region) { out.push(f); continue; }
+    for (const piece of toPolygons(region, 4)) {
+      const flat = (r: Pt[]): number[] => r.flatMap(([x, y]) => [r2(x), r2(y)]);
+      out.push({ ...f, outer: piece.outer, holes: piece.holes, area: Math.abs(signedArea(piece.outer)), b: { ...f.b, outer: flat(piece.outer), holes: piece.holes.map(flat) } });
+    }
+  }
+  return out;
+}
+const solid = cutPassages(footprints.filter((f) => !f.b.replaced));
 const avenues = new AvenueIndex(streets);
 const footIndex = new FootprintIndex(solid);
 const onAvenue = new Map<Footprint, boolean>();
@@ -230,6 +259,15 @@ const onStreet = (x: number, y: number): boolean =>
   (streetGrid.get(`${Math.floor(x / GRID)},${Math.floor(y / GRID)}`) ?? []).some((g) => segmentDistance(x, y, g.a, g.b) <= g.reach);
 // Mapped shops, cafés, offices and the like.
 const shopGrid = new Map<string, Pt[]>();
+const nameGrid = new Map<string, ShopName[]>();
+const georgian = /[\u10a0-\u10ff]/;
+/** Sign colours go by trade: 0 food, 1 cafés and restaurants, 2 health, 3 banks and offices, 4 clothes and beauty, 5 the rest. */
+const tradeOf = (t: Record<string, string>): number =>
+  ['convenience', 'supermarket', 'greengrocer', 'bakery', 'butcher', 'alcohol', 'confectionery', 'deli', 'pastry'].includes(t.shop ?? '') ? 0
+    : ['cafe', 'restaurant', 'fast_food', 'bar', 'pub', 'ice_cream'].includes(t.amenity ?? '') ? 1
+      : ['pharmacy', 'dentist', 'clinic'].includes(t.amenity ?? '') || ['chemist', 'optician', 'medical_supply'].includes(t.shop ?? '') ? 2
+        : t.amenity === 'bank' || t.amenity === 'bureau_de_change' || t.office ? 3
+          : ['clothes', 'beauty', 'hairdresser', 'shoes', 'jewelry', 'cosmetics', 'florist', 'boutique'].includes(t.shop ?? '') ? 4 : 5;
 let shopCount = 0;
 for (const n of osm.nodes.values()) {
   const t = n.tags;
@@ -238,6 +276,13 @@ for (const n of osm.nodes.values()) {
   if (!inGrid(p)) continue;
   put(shopGrid, `${Math.floor(p[0] / GRID)},${Math.floor(p[1] / GRID)}`, p);
   shopCount++;
+  // What the sign says: the Georgian name, with the Latin one under it when the map has both.
+  const name = (t['name:ka'] ?? t.name ?? '').trim();
+  if (name && name.length <= 34) {
+    const latin = (t['name:en'] ?? (t.name && !georgian.test(t.name) ? t.name : '')).trim();
+    const sub = georgian.test(name) && latin && latin !== name && latin.length <= 34 ? latin : undefined;
+    put(nameGrid, `${Math.floor(p[0] / GRID)},${Math.floor(p[1] / GRID)}`, { id: n.id, p, name, sub, kind: tradeOf(t) });
+  }
 }
 const surroundings: Surroundings = {
   ground: H,
@@ -259,6 +304,15 @@ const surroundings: Surroundings = {
     }
     return n;
   },
+  shopNames(a, b) {
+    const out: ShopName[] = [];
+    for (let x = Math.floor((Math.min(a[0], b[0]) - 9) / GRID); x <= Math.floor((Math.max(a[0], b[0]) + 9) / GRID); x++) {
+      for (let y = Math.floor((Math.min(a[1], b[1]) - 9) / GRID); y <= Math.floor((Math.max(a[1], b[1]) + 9) / GRID); y++) {
+        for (const q of nameGrid.get(`${x},${y}`) ?? []) if (segmentDistance(q.p[0], q.p[1], a, b) <= 9) out.push(q);
+      }
+    }
+    return out;
+  },
   onAvenue(f) {
     let v = onAvenue.get(f);
     if (v === undefined) onAvenue.set(f, (v = avenues.fronts(f.outer)));
@@ -275,25 +329,153 @@ for (const f of solid) {
 interface Chunk { walls: Mesh; roofs: Mesh; wallRanges: Record<string, [number, number]>; roofRanges: Record<string, [number, number]> }
 const chunks = new Map<string, Chunk>();
 const tileDetail = new Map<string, { detail: Mesh; glaze: Mesh; rail: Mesh }>();
+const detailOf = (k: string): { detail: Mesh; glaze: Mesh; rail: Mesh } => {
+  let d = tileDetail.get(k);
+  if (!d) tileDetail.set(k, (d = { detail: new Mesh(true, false, true), glaze: new Mesh(true, true), rail: new Mesh(true, true) }));
+  return d;
+};
+const signClaims: SignSpot[] = [];
 const archCount: Record<string, number> = {};
 for (const [k, list] of buildingTile) {
   const [tx, ty] = k.split('_').map(Number);
   const ck = key(Math.floor(tx / CHUNK), Math.floor(ty / CHUNK));
   let chunk = chunks.get(ck);
   if (!chunk) chunks.set(ck, (chunk = { walls: new Mesh(true, true), roofs: new Mesh(true), wallRanges: {}, roofRanges: {} }));
-  const near = nearKeys.has(k) ? { detail: new Mesh(true, false, true), glaze: new Mesh(true, true), rail: new Mesh(true, true) } : null;
-  if (near) tileDetail.set(k, near);
+  const near = nearKeys.has(k) ? detailOf(k) : null;
   const w0 = chunk.walls.idx.length, r0 = chunk.roofs.idx.length;
   for (const f of list) {
     const arch: Archetype = classify(f, avenues);
     if (!f.host) archCount[arch] = (archCount[arch] ?? 0) + 1;
-    buildBuilding(f, lookOf(f, arch), surroundings, { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null });
+    buildBuilding(f, lookOf(f, arch), surroundings, { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims });
   }
   chunk.wallRanges[k] = [w0, chunk.walls.idx.length - w0];
   chunk.roofRanges[k] = [r0, chunk.roofs.idx.length - r0];
 }
 console.log(`buildings: ${solid.length} in ${chunks.size} blocks, ${shopCount} mapped shops (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 console.log('building types:', ARCHETYPES.map((a) => `${a.id} ${archCount[a.id] ?? 0}`).join(', '));
+
+// ---------------------------------------------------------------- street life (Phase 3)
+const life = placeStreetLife({ osm, proj, streets, areas, footIndex, H, cover, extent: [X0, Y0, X1, Y1], zebraNodes, gates });
+const keyAt = (x: number, y: number): string => key(tileOf(x), tileOf(y));
+const r3 = (v: number): number => Math.round(v * 1000) / 1000;
+
+/** A board with words on it, drawn by the game: where it hangs, its size, the way it faces, what it says. kind 9 is a street name plate. */
+interface Board { x: number; y: number; h: number; w: number; ht: number; a: number; t: string; s?: string; k: number }
+const tileProps = new Map<string, { cars: number[]; solids: number[]; boards: Board[] }>();
+const propsOf = (k: string): { cars: number[]; solids: number[]; boards: Board[] } => {
+  let p = tileProps.get(k);
+  if (!p) tileProps.set(k, (p = { cars: [], solids: [], boards: [] }));
+  return p;
+};
+let furnitureCount = 0;
+for (const item of life.furniture) {
+  const k = keyAt(item.x, item.y);
+  if (!nearKeys.has(k)) continue;
+  const d = detailOf(k), solids: Solid[] = [];
+  bakeFurniture(item, H, d.detail, d.rail, solids);
+  for (const s of solids) propsOf(k).solids.push(r2(s[0]), r2(s[1]), r2(s[2]), r2(s[3]), r2(s[4]), r2(s[5]), r3(s[6]));
+  furnitureCount++;
+}
+let carCount = 0;
+for (const c of life.cars) {
+  const k = keyAt(c.x, c.y);
+  if (!nearKeys.has(k)) continue;
+  propsOf(k).cars.push(r2(c.x), r2(c.y), r2(c.g), r3(c.heading), r3(c.pitch), c.type, c.color);
+  carCount++;
+}
+// Each named shop gets one board, on the wall nearest to where the map puts it.
+const bestClaim = new Map<number, SignSpot>();
+for (const c of signClaims) {
+  const b = bestClaim.get(c.id);
+  if (!b || c.dist < b.dist) bestClaim.set(c.id, c);
+}
+const boardSpots = new Spacing(4);
+let signCount = 0;
+for (const c of bestClaim.values()) {
+  const k = keyAt(c.x, c.y);
+  if (!nearKeys.has(k) || boardSpots.near(c.x, c.y, 1.2)) continue;
+  boardSpots.add(c.x, c.y);
+  propsOf(k).boards.push({ x: r2(c.x), y: r2(c.y), h: r2(c.h), w: r2(c.w), ht: r2(c.height), a: r3(Math.atan2(c.nx, c.ny)), t: c.name, s: c.sub, k: c.kind });
+  signCount++;
+}
+// Street name plates on the walls near every corner (step 3.4).
+interface WallEdge { a: Pt; len: number; tx: number; ty: number; nx: number; ny: number }
+const wallGrid = new Map<string, WallEdge[]>();
+for (const f of solid) {
+  if (f.b.minH > 0) continue;
+  const ring = oriented(f.outer, true);
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 2.2) continue;
+    const tx = (b[0] - a[0]) / len, ty = (b[1] - a[1]) / len;
+    const edge: WallEdge = { a, len, tx, ty, nx: ty, ny: -tx };
+    for (let x = Math.floor((Math.min(a[0], b[0]) - 10) / GRID); x <= Math.floor((Math.max(a[0], b[0]) + 10) / GRID); x++) {
+      for (let y = Math.floor((Math.min(a[1], b[1]) - 10) / GRID); y <= Math.floor((Math.max(a[1], b[1]) + 10) / GRID); y++) put(wallGrid, `${x},${y}`, edge);
+    }
+  }
+}
+const plateSpots = new Map<string, Spacing>();
+let plateCount = 0;
+for (const s of driveMain) {
+  if (!s.name) continue;
+  const arc = arcOf(s.pts), total = arc[arc.length - 1];
+  let spots = plateSpots.get(s.name);
+  if (!spots) plateSpots.set(s.name, (spots = new Spacing(32)));
+  s.nodeIds.forEach((id, i) => {
+    const others = (nodeUse.get(id) ?? []).filter((u) => u.s !== s && u.s.name !== s.name);
+    if (!others.length) return;
+    const clear = Math.max(...others.map((u) => Math.max(u.s.paveL, u.s.paveR))) + 5;
+    for (const dir of [1, -1]) {
+      const d = arc[i] + dir * clear;
+      if (d < 1 || d > total - 1) continue;
+      const p = lineAt(s.pts, arc, d);
+      for (const side of [1, -1]) {
+        const out = (side > 0 ? s.paveL : s.paveR) + 1.5;
+        const qx = p.x - p.ty * side * out, qy = p.y + p.tx * side * out;
+        let best: { x: number; y: number; e: WallEdge; d: number } | null = null;
+        for (const e of wallGrid.get(`${Math.floor(qx / GRID)},${Math.floor(qy / GRID)}`) ?? []) {
+          const t = Math.max(0.7, Math.min(e.len - 0.7, (qx - e.a[0]) * e.tx + (qy - e.a[1]) * e.ty));
+          const cx = e.a[0] + e.tx * t, cy = e.a[1] + e.ty * t, dist = Math.hypot(qx - cx, qy - cy);
+          // The wall must look onto this street.
+          const toStreet = Math.hypot(p.x - cx, p.y - cy) || 1;
+          if (dist > 9 || ((p.x - cx) * e.nx + (p.y - cy) * e.ny) / toStreet < 0.7) continue;
+          if (!best || dist < best.d) best = { x: cx, y: cy, e, d: dist };
+        }
+        if (!best || !s.name || spots!.near(best.x, best.y, 28)) continue;
+        const k = keyAt(best.x, best.y);
+        if (!nearKeys.has(k)) continue;
+        spots!.add(best.x, best.y);
+        propsOf(k).boards.push({
+          x: r2(best.x + best.e.nx * 0.06), y: r2(best.y + best.e.ny * 0.06), h: r2(H(best.x, best.y) + 3.0), w: 1.15, ht: 0.36,
+          a: r3(Math.atan2(best.e.nx, best.e.ny)), t: s.name, s: s.nameEn, k: 9,
+        });
+        plateCount++;
+      }
+    }
+  });
+}
+// Trees and lamps are needed far beyond the detailed tiles, so they go into two files of their own, sorted by tile.
+function writeSorted<T extends { x: number; y: number }>(file: string, items: T[], row: (t: T) => number[]): { file: string; count: number; tiles: Record<string, [number, number]> } {
+  const byTile = new Map<string, T[]>();
+  for (const t of items) put(byTile, keyAt(t.x, t.y), t);
+  const tiles: Record<string, [number, number]> = {};
+  const data: number[] = [];
+  let n = 0;
+  for (const [k, list] of byTile) {
+    tiles[k] = [n, list.length];
+    for (const t of list) data.push(...row(t));
+    n += list.length;
+  }
+  mkdirSync(resolve(ROOT, 'public/world', district.id), { recursive: true });
+  writeFileSync(resolve(ROOT, 'public/world', district.id, file), Buffer.from(new Float32Array(data).buffer));
+  return { file, count: n, tiles };
+}
+const treeIndex = writeSorted('trees.bin', life.trees, (t) => [t.x, t.y, t.g, t.h, t.species + (t.wood ? 4 : 0) + t.seed / 1000]);
+const lampIndex = writeSorted('lamps.bin', life.lamps, (l) => [l.x, l.y, l.g, l.heading, l.h]);
+const bySpecies = [0, 0, 0, 0];
+for (const t of life.trees) bySpecies[t.species]++;
+console.log(`street life: ${life.trees.length} trees (plane ${bySpecies[0]}, broadleaf ${bySpecies[1]}, pine ${bySpecies[2]}, cypress ${bySpecies[3]}; ${life.trees.filter((t) => t.wood).length} in woods), ` +
+  `${life.lamps.length} lamps, ${carCount} parked cars, ${furnitureCount} pieces of furniture, ${signCount} shop signs, ${plateCount} street plates (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 
 // ---------------------------------------------------------------- build the tiles
 const outDir = resolve(ROOT, 'public/world', district.id);
@@ -425,7 +607,7 @@ for (const [ix, iy] of nearTiles) {
     );
   }
   const file = resolve(outDir, 'tiles', `${k}.glb`);
-  const triangles = await writeGlb(file, [x0 + TILE / 2, Math.round(minH), -(y0 + TILE / 2)], list, true);
+  const triangles = await writeGlb(file, [x0 + TILE / 2, Math.round(minH), -(y0 + TILE / 2)], list, true, tileProps.get(k));
   for (const m of list) totals[m.name] = (totals[m.name] ?? 0) + m.mesh.idx.length / 3;
   tileBytes += statSync(file).size;
   tileTriangles += triangles;
@@ -511,6 +693,8 @@ const manifest = {
   height: { file: 'height.bin', cols: bm.cols, rows: bm.rows, cell: bm.cell, originX: X0, originY: Y0, minH: r2(base.minH), maxH: r2(base.maxH) },
   cover: { file: 'cover.bin', ...coverOut },
   far: 'far.glb',
+  trees: treeIndex,
+  lamps: lampIndex,
   overview: 'overview.json',
   spawn: { x: spawn.x, y: spawn.y, heading: spawn.heading },
   places: places.map(({ name, x, y, heading }) => ({ name, x, y, heading })),
