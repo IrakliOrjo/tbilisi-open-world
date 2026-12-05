@@ -9,6 +9,7 @@ import { Lamps } from './lamps.ts';
 import { LampField } from './light.ts';
 import type { Collider, Physics } from './physics.ts';
 import { disposeBoards, makeBoards } from './signs.ts';
+import { disposePaint, makePaint } from './paint.ts';
 import { Trees, trunkRadius } from './trees.ts';
 import type { Manifest, TileProps } from './types.ts';
 
@@ -21,6 +22,7 @@ export class StreetLife {
   private readonly physics: Physics;
   private readonly anisotropy: number;
   private readonly boards = new Map<string, THREE.Mesh>();
+  private readonly paint = new Map<string, THREE.Mesh>();
   /** The box you bump into for each parked car, and which cars stand in each tile. */
   private readonly carBoxes = new Map<string, Collider>();
   private readonly tileCars = new Map<string, string[]>();
@@ -87,6 +89,11 @@ export class StreetLife {
       this.boards.set(id, mesh);
       this.scene.add(mesh);
     }
+    const paint = makePaint(props.paint ?? [], this.anisotropy);
+    if (paint) {
+      this.paint.set(id, paint);
+      this.scene.add(paint);
+    }
     return solid;
   }
 
@@ -111,6 +118,12 @@ export class StreetLife {
       this.scene.remove(mesh);
       disposeBoards(mesh);
       this.boards.delete(id);
+    }
+    const paint = this.paint.get(id);
+    if (paint) {
+      this.scene.remove(paint);
+      disposePaint(paint);
+      this.paint.delete(id);
     }
   }
 }

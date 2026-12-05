@@ -12,7 +12,7 @@ import {
   abs, attribute, cameraPosition, clamp, dot, float, floor, fract, fwidth, hash, max, min, mix, mod, normalWorldGeometry, normalize,
   positionWorld, pow, smoothstep, step, texture, uniform, uniformArray, uv, vec2, vec3,
 } from 'three/tsl';
-import { FLOOR, GROUND, MAT, STYLE, WINDOWS } from '../shared/facadeStyles.ts';
+import { FINISH, FLOOR, GROUND, MAT, STYLE, WINDOWS } from '../shared/facadeStyles.ts';
 import { lampGlow, lit } from './light.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
@@ -65,6 +65,10 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
   const material: Node = mod(fb.z, 8);
   const loggias: Node = step(0.5, mod(floor(fb.z.div(8)), 2));
   const plain: Node = step(9.5, style);
+  // Finishes asked for by hand-built walls (see FINISH); 0 everywhere else.
+  const finish = (bit: number): Node => step(0.5, mod(floor(fb.w.div(bit)), 2));
+  const fAshlar: Node = finish(FINISH.ashlar), fLattice: Node = finish(FINISH.lattice);
+  const fLouvre: Node = finish(FINISH.louvre), fFrieze: Node = finish(FINISH.frieze);
 
   const table = (pick: (w: (typeof WINDOWS)[number]) => THREE.Vector4): Node => uniformArray(WINDOWS.map(pick), 'vec4').element(min(style, WINDOWS.length - 1).toInt());
   const A: Node = table((w) => new THREE.Vector4(w.w, w.h, w.sill, w.recess));
@@ -103,7 +107,7 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
   let y: Node = fy;
   let active: Node = upper.mul(hasWindows);
   let panes: Node = float(1).add(step(0.5, bars)).add(step(2.5, bars));
-  let darkFrames: Node = step(rnd(1), B.z);
+  let darkFrames: Node = sat(step(rnd(1), B.z).mul(one(fLattice)).add(finish(FINISH.dark))).mul(one(finish(FINISH.light)));
 
   // Balcony door: wider, down to the floor.
   const mDoorWin: Node = upper.mul(balconyColumn).mul(one(stairColumn)).mul(one(loggias)).mul(hasWindows);
@@ -210,6 +214,33 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
   const near: Node = one(smoothstep(0.02, 0.09, fwidth(v)));
   const seam: Node = sat(step(fx, 0.012).add(step(0.988, fx)).add(step(fy, 0.014)).add(step(0.986, fy)));
   wall = wall.mul(one(seam.mul(0.3).mul(is(material, MAT.panel)).mul(sat(upper.add(ground))).mul(near)));
+  // Rusticated stone: blocks a metre long in courses of half a metre, each row offset by half a block,
+  // with deep joints, a lit top edge and a shadowed bottom edge, and a slightly different tone per block.
+  {
+    const ay: Node = metres.y.div(0.5), row: Node = floor(ay);
+    const ax: Node = metres.x.add(mod(row, 2).mul(0.5)), col: Node = floor(ax);
+    const fyB: Node = fract(ay), fxB: Node = fract(ax);
+    const joint: Node = sat(step(fxB, 0.035).add(step(0.985, fxB)).add(step(fyB, 0.08)).add(step(0.97, fyB)));
+    const relief: Node = mix(float(0.9), float(1.06), smoothstep(0.08, 0.9, fyB));
+    const tone: Node = mix(float(0.93), float(1.06), hash(col.add(row.mul(131)).add(seed)));
+    const blocks: Node = mix(tone, relief.mul(tone).mul(one(joint.mul(0.5))), near);
+    wall = mix(wall, wall.mul(blocks), fAshlar);
+  }
+  // Louvred shutters: a frame round slats that catch the light on top and fall into shadow below.
+  {
+    const slat: Node = fract(positionWorld.y.div(0.075));
+    const rim: Node = sat(step(fx, 0.1).add(step(0.9, fx)).add(step(fy, 0.05)).add(step(0.95, fy)).add(step(abs(fy.sub(0.5)), 0.025)));
+    const slats: Node = mix(float(0.97), mix(float(0.68), float(1.1), smoothstep(0.05, 0.75, slat)), near).mul(one(rim)).add(rim.mul(1.04));
+    wall = mix(wall, wall.mul(slats), fLouvre);
+  }
+  // A frieze of running waves between two fillets.
+  {
+    const wave: Node = float(0.5).add(fract(metres.x.div(0.42)).mul(6.2832).sin().mul(0.26));
+    const line: Node = step(abs(fy.sub(wave)), 0.09).mul(step(0.16, fy)).mul(step(fy, 0.84));
+    const fillets: Node = sat(step(fy, 0.1).add(step(0.9, fy)));
+    const pattern: Node = mix(float(0.86), one(line.mul(0.38)).mul(one(fillets.mul(0.18))), near);
+    wall = mix(wall, wall.mul(pattern), fFrieze);
+  }
   // Lighter surrounds, a band above the ground storey and a frieze under the roof on older masonry buildings.
   const trimColor: Node = tint.mul(plaster).mul(1.22);
   const margin: Node = vec2(0.1).div(cellSize);
@@ -248,8 +279,12 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
   const frameW: Node = vec2(0.055).div(cellSize.mul(span));
   const upright: Node = step(abs(fract(g.x.mul(panes).add(0.5)).sub(0.5)), frameW.x.mul(panes).mul(0.55));
   const topLight: Node = step(1.5, bars).mul(step(bars, 2.5)).mul(one(sat(ground.add(mStair).add(mLoggia)))).mul(step(abs(g.y.sub(0.72)), frameW.y.mul(0.5)));
-  const frameMask: Node = sat(upright.add(step(g.y, frameW.y)).add(step(float(1).sub(frameW.y), g.y)).add(topLight)).mul(near);
-  const frameColor: Node = mix(vec3(0.72, 0.71, 0.68), mix(vec3(0.07, 0.045, 0.03), vec3(0.03, 0.03, 0.035), step(rnd(3), 0.5)), darkFrames);
+  // Small panes: glazing bars about every 30 cm each way.
+  const latN: Node = max(floor(span.mul(cellSize).div(vec2(0.3, 0.34)).add(0.5)), vec2(1));
+  const lattice: Node = sat(step(abs(fract(g.x.mul(latN.x).add(0.5)).sub(0.5)), frameW.x.mul(latN.x).mul(0.32))
+    .add(step(abs(fract(g.y.mul(latN.y).add(0.5)).sub(0.5)), frameW.y.mul(latN.y).mul(0.32)))).mul(fLattice).mul(one(ground));
+  const frameMask: Node = sat(upright.add(step(g.y, frameW.y)).add(step(float(1).sub(frameW.y), g.y)).add(topLight).add(lattice)).mul(near);
+  const frameColor: Node = mix(mix(vec3(0.72, 0.71, 0.68), vec3(0.9, 0.9, 0.87), finish(FINISH.light)), mix(vec3(0.07, 0.045, 0.03), vec3(0.03, 0.03, 0.035), step(rnd(3), 0.5)), darkFrames);
 
   const day: Node = one(facadeLight.night);
   // Windows mirror the sky when you look up at them and the street when you look down.

@@ -39,7 +39,7 @@ function paintBoard(g: CanvasRenderingContext2D, b: Board, x: number, y: number)
   g.translate(x, y);
   g.scale(CELL_W / wide, 1);
   const plate = b.k === PLATE;
-  const styles = STYLES[Math.min(b.k, STYLES.length - 1)], [bg, fg] = plate ? ['#1d4f9c', '#ffffff'] : styles[hashOf(b.t) % styles.length];
+  const styles = STYLES[Math.min(b.k, STYLES.length - 1)], [bg, fg] = plate ? ['#1d4f9c', '#ffffff'] : b.c ?? styles[hashOf(b.t) % styles.length];
   g.fillStyle = bg;
   g.fillRect(0, 0, wide, CELL_H);
   if (plate) {

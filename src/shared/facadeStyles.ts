@@ -6,7 +6,7 @@
 // the wall, v counts storeys up from the ground-floor floor level (v = 0).
 // Two groups of four bytes say how to fill that grid:
 //   a = [style + 16 × ground-floor kind, seed, balcony columns, stairwell columns]
-//   b = [storeys, bay width code, wall material + 8 × flags, unused]
+//   b = [storeys, bay width code, wall material + 8 × flags, finishes]
 // A column pattern byte is `period + 16 × phase`: column i is marked when
 // (i − phase) is a multiple of period; period 0 means none.
 
@@ -18,6 +18,12 @@ export const GROUND = { homes: 0, shops: 1, arcade: 2, garage: 3, blank: 4 } as 
 export const MAT = { plaster: 0, weathered: 1, brick: 2, panel: 3, stone: 4, ribbed: 5, cladding: 6, flat: 7 } as const;
 /** Flag: the balcony columns are loggias set back into the wall, drawn by the shader alone. */
 export const FLAG_LOGGIA = 1;
+/**
+ * Finishes a hand-built wall can ask for, added together in the fourth byte of b (0 on generated walls):
+ * rusticated stone blocks with deep joints, windows glazed in small panes behind white frames,
+ * louvred shutters (on a plain face), a band of running waves (a frieze, on a plain face), and dark or white window frames.
+ */
+export const FINISH = { ashlar: 1, lattice: 2, louvre: 4, frieze: 8, dark: 16, light: 32 } as const;
 
 export interface WindowStyle {
   /** Window width as a share of the bay, height and sill height as shares of the storey. */

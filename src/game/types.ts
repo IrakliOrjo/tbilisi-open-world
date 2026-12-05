@@ -60,5 +60,12 @@ export interface TileProps {
   cars: number[];
   /** Seven numbers per box: x, y, bottom, top, half-size along, half-size across, heading. */
   solids: number[];
-  boards: { x: number; y: number; h: number; w: number; ht: number; a: number; t: string; s?: string; k: number }[];
+  /** Words on walls; `c` is the board and lettering colour when the real sign is known. */
+  boards: { x: number; y: number; h: number; w: number; ht: number; a: number; t: string; s?: string; k: number; c?: [string, string] }[];
+  /** Graffiti and posters on walls: see Paint in pipeline/lib/buildings.ts. */
+  paint?: WallPaint[];
 }
+
+/** A stretch of wall with paint on it: centre, height of its middle, size, heading, and the pieces painted. */
+export interface WallPaint { x: number; y: number; h: number; w: number; ht: number; a: number; seed: number; p: PaintPiece[] }
+export interface PaintPiece { k: 'spray' | 'bubble' | 'outline' | 'tag' | 'stencil' | 'scrawl' | 'mural' | 'posters'; x: number; y: number; s: number; c: string; c2?: string; t?: string; r?: number; w?: number; h?: number; drips?: boolean }

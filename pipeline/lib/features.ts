@@ -29,6 +29,13 @@ export interface BuildingOverride {
   material?: string;
   /** "glass" turns every wall into a glass curtain wall, as on an office tower. */
   facade?: string;
+  /**
+   * A base of rusticated stone blocks under the painted walls, as on many Stalin-era and newer
+   * Vake houses: how many storeys it covers (1 when left out) and the stone's colour, "#rrggbb".
+   */
+  base?: { levels?: number; color?: string };
+  /** What the street side of the ground floor is: "shops" (shopfronts), "homes" (flats' windows) or "arcade" (a row of arches). */
+  ground?: string;
 }
 export interface Footprint {
   b: GbBuilding; tags: Tags; outer: Ring; holes: Ring[]; area: number; partArea: number; inferred?: boolean;

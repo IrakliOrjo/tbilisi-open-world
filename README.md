@@ -71,12 +71,21 @@ copies that as one line of text. The top-left panel always shows your position.
 
 - `pipeline/landmarks/<id>.ts` – hand-built buildings: for one OSM id, walls written out by hand in place of the
   generated ones (a leaning wall, a hollow corner), plus any ground that must be levelled under them
-- `districts/<id>/overrides/streets.json` – lanes, carriageway and sidewalk widths per street name or way id
+- `districts/<id>/overrides/streets.json` – lanes, carriageway and sidewalk widths per street name or way id, and
+  `trees` (`plane` or `broadleaf` for an unbroken row of street trees, `none` for none)
+- `districts/<id>/overrides/cafes.json` – café terraces the map does not know about: for a building id and a point at its
+  shopfront, an awning with the café's name on it (plain or striped), tables and chairs, planter boxes round the
+  terrace, umbrellas and benches, in the real colours (fields in `pipeline/lib/cafes.ts`)
 - `districts/<id>/overrides/buildings.json` – per OSM id (press `E` in the game to read it off a building):
   `material` (plaster, weathered, brick, panel, stone, ribbed, cladding), `facade: "glass"` for a glass
   office tower (its `color` is then the tint of the glass), `height` or `levels`, `archetype` (the kind of
-  building it is drawn as) and `color` (wall paint, `#rrggbb`), for example
+  building it is drawn as), `color` (wall paint, `#rrggbb`), `base` (a rusticated stone base under the paint:
+  `{ "levels": 2, "color": "#7f766d" }`, one storey when `levels` is left out) and `ground` (what the street side of
+  the ground floor is: `shops`, `homes` or `arcade`), for example
   `{ "w123456": { "archetype": "block", "color": "#c9b596" } }`
+
+Where the map runs a lane or path through a building at street level (`tunnel=building_passage`), the
+build cuts an archway through it one storey high, lined inside, so you can walk or drive into the yard.
 
 The kinds are `avenue` (1940s–50s stone and plaster), `block` (1960s five-storey), `tower` (1970s–80s panel),
 `old` (2–3 storey houses), `modern` (new high-rises), `private`, `garage` and `public`. The map says when a

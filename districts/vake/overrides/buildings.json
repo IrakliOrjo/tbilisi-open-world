@@ -1,6 +1,24 @@
 {
-  "r20603885": { "archetype": "public", "color": "#cdc4b0" },
-  "r20609671": { "archetype": "public", "color": "#cdc4b0" },
-  "w92024806": { "levels": 18, "archetype": "modern", "facade": "glass", "color": "#2b5fa8" },
-  "w432717173": { "archetype": "public", "height": 32, "levels": 9 }
+  "r20603885": {"archetype": "public", "color": "#cdc4b0"},
+  "r20609671": {"archetype": "public", "color": "#cdc4b0"},
+  "w92024806": {"levels": 18, "archetype": "modern", "facade": "glass", "color": "#2b5fa8"},
+  "w432717173": {"archetype": "public", "height": 32, "levels": 9},
+  "w224228445": {"material": "brick", "color": "#a65a43"},
+  "w224228431": {"material": "cladding", "color": "#cfc6b6"},
+  "w1302708441": {"material": "plaster", "color": "#c3b9a8", "base": {"levels": 1, "color": "#726d67"}, "ground": "shops"},
+  "w1302708442": {"archetype": "avenue", "color": "#bfb5a3", "base": {"levels": 1, "color": "#77726b"}, "ground": "shops"},
+  "w92718069": {"levels": 6, "color": "#b4ab9b", "base": {"levels": 1, "color": "#6f6b66"}, "ground": "shops"},
+  "w224228682": {"archetype": "avenue", "material": "plaster", "color": "#ddd7c9", "base": {"levels": 1, "color": "#9b968d"}, "ground": "homes"},
+  "w224228680": {"material": "plaster", "color": "#ddd6c6", "base": {"levels": 2, "color": "#959089"}, "ground": "shops"},
+  "w224228677": {"archetype": "modern", "material": "plaster", "color": "#c4baa9", "base": {"levels": 2, "color": "#7f766d"}, "ground": "shops"},
+  "r18781556": {"material": "plaster", "color": "#d9c49c", "ground": "homes"},
+  "r15914072": {"archetype": "avenue", "color": "#d3c4a3", "ground": "homes"},
+  "r15914071": {"levels": 6, "color": "#b1aa9c", "base": {"levels": 1, "color": "#76716b"}, "ground": "shops"},
+  "w224235601": {"material": "plaster", "color": "#d6caa6", "ground": "homes"},
+  "w77527910": {"levels": 6, "material": "plaster", "color": "#b2a58c"},
+  "w224339535": {"levels": 6, "material": "plaster", "color": "#d3c29e"},
+  "w78367794": {"material": "weathered", "color": "#b3ad9b"},
+  "w224228464": {"material": "plaster", "color": "#d5d3cb"},
+  "w1254176481": {"material": "plaster", "color": "#d4d2ca"},
+  "w224228441": {"material": "weathered", "color": "#b9b2a2"}
 }

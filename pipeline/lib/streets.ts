@@ -33,6 +33,8 @@ export interface Street {
   dirt: boolean;
   /** Where the width came from, for the report. */
   widthSource: 'override' | 'sidewalk lines' | 'lanes' | 'width tag' | 'class default';
+  /** Street trees asked for in the corrections file (see StreetOverride.trees). */
+  trees?: string;
   /** Densified line with solved heights. */
   line: Pt[];
   z: number[];
@@ -48,6 +50,8 @@ export interface StreetOverride {
   sidewalk?: number;
   sidewalkL?: number;
   sidewalkR?: number;
+  /** Trees along both sidewalks: "plane" or "broadleaf" for an unbroken row of that kind, "none" for no trees. */
+  trees?: string;
 }
 interface OverrideFile { byName?: Record<string, StreetOverride>; byWay?: Record<string, StreetOverride> }
 
@@ -240,7 +244,8 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
     s.halfL = halfL;
     s.halfR = halfR;
 
-    const o = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
+    const { trees, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
+    if (trees) s.trees = trees;
     if (Object.keys(o).length) {
       s.widthSource = 'override';
       if (o.lanes) { s.lanes = o.lanes; s.lanesKnown = true; }

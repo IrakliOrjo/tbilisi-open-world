@@ -10,6 +10,9 @@ import { patch } from '../lib/landmarks.ts';
 import type { Footprint } from '../lib/features.ts';
 import type { Landmark, Pads } from '../lib/landmarks.ts';
 import type { Bytes4, P3 } from '../lib/mesh.ts';
+import { antreHouse } from './vake-antre.ts';
+import { house11 } from './vake-house11.ts';
+import { taktakishvili16 } from './vake-taktakishvili16.ts';
 
 /** The window grid stores bay widths in one byte; this is the width that byte really stands for. */
 const bayOf = (metres: number): number => 1.5 + (bayCode(metres) * 6) / 255;
@@ -121,6 +124,9 @@ const cube: Landmark = (f, env, out) => {
 
 export const landmarks: Record<string, Landmark> = {
   w432717173: cube,
+  w1364506213: antreHouse, // 13 Otar Taktakishvili Street, café Antre (Entrée)
+  w224228429: house11, // 11 Otar Taktakishvili Street, next to Antre's yard gate
+  w1364506200: taktakishvili16, // 16 Otar Taktakishvili Street / 33 Abashidze, across from Antre
 };
 
 /** Ground a landmark needs levelled before anything is built on it. */

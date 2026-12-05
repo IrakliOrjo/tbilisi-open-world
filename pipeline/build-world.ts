@@ -26,10 +26,11 @@ import { buildBridge, buildLaneLines, buildSteps, buildZebra, stepsOutline } fro
 import { ARCHETYPES, AvenueIndex, FootprintIndex, classify } from './lib/archetypes.ts';
 import type { Archetype } from './lib/archetypes.ts';
 import { buildBuilding, lookOf } from './lib/buildings.ts';
-import type { ShopName, SignSpot, Surroundings } from './lib/buildings.ts';
+import type { Paint, ShopName, SignSpot, Surroundings } from './lib/buildings.ts';
 import { Spacing, arcOf, lineAt, placeStreetLife } from './lib/streetlife.ts';
 import { bakeFurniture } from './lib/furniture.ts';
 import { loadLandmarks } from './lib/landmarks.ts';
+import { loadCafes } from './lib/cafes.ts';
 import { buildNav } from './lib/nav.ts';
 import type { Solid } from './lib/furniture.ts';
 import type { Footprint } from './lib/features.ts';
@@ -295,7 +296,21 @@ for (const n of osm.nodes.values()) {
     put(nameGrid, `${Math.floor(p[0] / GRID)},${Math.floor(p[1] / GRID)}`, { id: n.id, p, name, sub, kind: tradeOf(t) });
   }
 }
+// Lanes and paths that run through buildings at street level: each opens an archway (step: yard entrances).
+const passageLines: { pts: Pt[]; half: number; box: [number, number, number, number] }[] = [];
+for (const s of streets) {
+  const t = osm.ways.get(s.id)?.tags;
+  if (!t || !(t.tunnel === 'building_passage' || t.tunnel === 'covered' || t.covered === 'yes')) continue;
+  const xs = s.pts.map((p) => p[0]), ys = s.pts.map((p) => p[1]);
+  passageLines.push({ pts: s.pts, half: (s.halfL + s.halfR) / 2, box: [Math.min(...xs) - 3, Math.min(...ys) - 3, Math.max(...xs) + 3, Math.max(...ys) + 3] });
+}
+console.log(`passages through buildings: ${passageLines.length} on the map`);
 const surroundings: Surroundings = {
+  passages(f) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of f.outer) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    return passageLines.filter((l) => l.box[0] <= x1 && l.box[2] >= x0 && l.box[1] <= y1 && l.box[3] >= y0);
+  },
   ground: H,
   neighbour: (p, self) => footIndex.at(p, self)?.b.h ?? 0,
   facesStreet(p, nx, ny, self) {
@@ -346,6 +361,10 @@ const detailOf = (k: string): { detail: Mesh; glaze: Mesh; rail: Mesh } => {
   return d;
 };
 const signClaims: SignSpot[] = [];
+/** Solid boxes hand-built landmarks put outside their outlines; sorted into tiles with the street furniture. */
+const landmarkSolids: Solid[] = [];
+/** Graffiti and posters hand-built landmarks paint on their walls; sorted into tiles with the boards. */
+const landmarkPaint: Paint[] = [];
 const archCount: Record<string, number> = {};
 /** Every building standing on the ground, for the game's "what is this building" key. */
 const listed: { id: string; host?: string; kind: Archetype; levels?: number; h: number; name?: string; addr?: string; outer: number[] }[] = [];
@@ -367,10 +386,10 @@ for (const [k, list] of buildingTile) {
         name: t['name:en'] ?? t.name, addr: addr || undefined, outer: f.outer.flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]),
       });
     }
-    const meshes = { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims };
+    const meshes = { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims, solids: landmarkSolids, paint: landmarkPaint };
     // A hand-built landmark takes the place of the generated building.
     const landmark = f.host ? undefined : landmarks[osmKey(f)];
-    if (landmark) landmark(f, surroundings, meshes);
+    if (landmark) landmark(f, surroundings, meshes, (opts) => buildBuilding(f, lookOf(f, arch), surroundings, meshes, opts));
     else buildBuilding(f, lookOf(f, arch), surroundings, meshes);
   }
   chunk.wallRanges[k] = [w0, chunk.walls.idx.length - w0];
@@ -381,17 +400,27 @@ console.log('building types:', ARCHETYPES.map((a) => `${a.id} ${archCount[a.id] 
 
 // ---------------------------------------------------------------- street life (Phase 3)
 const life = placeStreetLife({ osm, proj, streets, areas, footIndex, H, cover, extent: [X0, Y0, X1, Y1], zebraNodes, gates });
+// Café terraces written by hand: their awnings, tables and planters join the street furniture, their names the shop signs.
+const cafes = loadCafes(resolve(ROOT, 'districts', district.id, 'overrides/cafes.json'), footprints, proj, osmKey);
+life.furniture.push(...cafes.furniture);
+for (const c of cafes.signs) signClaims.push({ ...c, h: c.h + H(c.x, c.y) });
+if (cafes.report.length) console.log(`cafés: ${cafes.report.join('; ')}`);
 const keyAt = (x: number, y: number): string => key(tileOf(x), tileOf(y));
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
 
 /** A board with words on it, drawn by the game: where it hangs, its size, the way it faces, what it says. kind 9 is a street name plate. */
-interface Board { x: number; y: number; h: number; w: number; ht: number; a: number; t: string; s?: string; k: number }
-const tileProps = new Map<string, { cars: number[]; solids: number[]; boards: Board[] }>();
-const propsOf = (k: string): { cars: number[]; solids: number[]; boards: Board[] } => {
+interface Board { x: number; y: number; h: number; w: number; ht: number; a: number; t: string; s?: string; k: number; c?: [string, string] }
+type Props = { cars: number[]; solids: number[]; boards: Board[]; paint?: Paint[] };
+const tileProps = new Map<string, Props>();
+const propsOf = (k: string): Props => {
   let p = tileProps.get(k);
   if (!p) tileProps.set(k, (p = { cars: [], solids: [], boards: [] }));
   return p;
 };
+for (const p of landmarkPaint) {
+  const k = keyAt(p.x, p.y);
+  if (nearKeys.has(k)) (propsOf(k).paint ??= []).push(p);
+}
 let furnitureCount = 0;
 for (const item of life.furniture) {
   const k = keyAt(item.x, item.y);
@@ -400,6 +429,10 @@ for (const item of life.furniture) {
   bakeFurniture(item, H, d.detail, d.rail, solids);
   for (const s of solids) propsOf(k).solids.push(r2(s[0]), r2(s[1]), r2(s[2]), r2(s[3]), r2(s[4]), r2(s[5]), r3(s[6]));
   furnitureCount++;
+}
+for (const s of landmarkSolids) {
+  const k = keyAt(s[0], s[1]);
+  if (nearKeys.has(k)) propsOf(k).solids.push(r2(s[0]), r2(s[1]), r2(s[2]), r2(s[3]), r2(s[4]), r2(s[5]), r3(s[6]));
 }
 let carCount = 0;
 for (const c of life.cars) {
@@ -411,6 +444,7 @@ for (const c of life.cars) {
 // Each named shop gets one board, on the wall nearest to where the map puts it.
 const bestClaim = new Map<number, SignSpot>();
 for (const c of signClaims) {
+  if (cafes.replaced.has(c.id)) continue;
   const b = bestClaim.get(c.id);
   if (!b || c.dist < b.dist) bestClaim.set(c.id, c);
 }
@@ -420,7 +454,7 @@ for (const c of bestClaim.values()) {
   const k = keyAt(c.x, c.y);
   if (!nearKeys.has(k) || boardSpots.near(c.x, c.y, 1.2)) continue;
   boardSpots.add(c.x, c.y);
-  propsOf(k).boards.push({ x: r2(c.x), y: r2(c.y), h: r2(c.h), w: r2(c.w), ht: r2(c.height), a: r3(Math.atan2(c.nx, c.ny)), t: c.name, s: c.sub, k: c.kind });
+  propsOf(k).boards.push({ x: r2(c.x), y: r2(c.y), h: r2(c.h), w: r2(c.w), ht: r2(c.height), a: r3(Math.atan2(c.nx, c.ny)), t: c.name, s: c.sub, k: c.kind, c: c.colors });
   signCount++;
 }
 // Street name plates on the walls near every corner (step 3.4).

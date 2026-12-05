@@ -10,7 +10,7 @@
 import earcut from 'earcut';
 import { oriented } from '../../src/shared/geom.ts';
 import type { Pt, Ring } from '../../src/shared/geom.ts';
-import { FLAG_LOGGIA, FLOOR, GROUND, MAT, STYLE, WINDOWS, bayCode, columnPattern, inPattern } from '../../src/shared/facadeStyles.ts';
+import { FINISH, FLAG_LOGGIA, FLOOR, GROUND, MAT, STYLE, WINDOWS, bayCode, columnPattern, inPattern } from '../../src/shared/facadeStyles.ts';
 import { chance, levelsOf, shapeOf } from './archetypes.ts';
 import type { Archetype } from './archetypes.ts';
 import { difference, keyOf, offsetSharp, ringRegion, toPolygons, union, vertexKeys } from './clip.ts';
@@ -19,6 +19,7 @@ import { PLINTH } from './features.ts';
 import type { Footprint } from './features.ts';
 import { PLAIN } from './mesh.ts';
 import type { Bytes4, Mesh, P3, Rgb } from './mesh.ts';
+import type { Solid } from './furniture.ts';
 
 export const hex = (h: string): Rgb => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -121,6 +122,8 @@ export interface Surroundings {
   shopsAlong(a: Pt, b: Pt): number;
   /** True when the building stands on a main street. */
   onAvenue(f: Footprint): boolean;
+  /** Lanes and paths the map runs through the building at street level (tunnel=building_passage): line and half-width. */
+  passages?(f: Footprint): { pts: Pt[]; half: number }[];
   /** Named shops, cafés and offices within reach of the segment, for sign boards. */
   shopNames?(a: Pt, b: Pt): ShopName[];
 }
@@ -136,6 +139,8 @@ export interface SignSpot {
   /** Map direction the board faces. */
   nx: number; ny: number;
   name: string; sub?: string; kind: number;
+  /** Board and lettering colours, "#rrggbb", when the real sign is known; otherwise picked by trade. */
+  colors?: [string, string];
 }
 
 export interface BuildingMeshes {
@@ -151,7 +156,24 @@ export interface BuildingMeshes {
   rail: Mesh | null;
   /** Collects sign boards for the named shops along the building's shopfronts. */
   signs?: SignSpot[];
+  /** Boxes the player bumps into, for things a hand-built landmark puts outside its outline (a porch, a gate). */
+  solids?: Solid[];
+  /** Paint on walls (graffiti, posters) a hand-built landmark asks for; the game draws it. */
+  paint?: Paint[];
 }
+
+/**
+ * One stretch of wall with paint on it, drawn by the game as a picture just in front of the wall:
+ * centre point and height of its middle, size in metres, the way it faces, and what is painted.
+ */
+export interface Paint { x: number; y: number; h: number; w: number; ht: number; a: number; seed: number; p: PaintPiece[] }
+/**
+ * One piece of paint, placed in metres from the bottom left corner of its stretch as seen from in front.
+ * Kinds with words (t): spray, bubble (filled, outlined in c2), outline, tag (hand-written), stencil.
+ * Kinds that fill a box w × h: scrawl (tangled lines), mural (coloured shapes outlined in black), posters.
+ * s is the letter height or line width; r a slant in degrees.
+ */
+export interface PaintPiece { k: 'spray' | 'bubble' | 'outline' | 'tag' | 'stencil' | 'scrawl' | 'mural' | 'posters'; x: number; y: number; s: number; c: string; c2?: string; t?: string; r?: number; w?: number; h?: number; drips?: boolean }
 
 // ---------------------------------------------------------------- walls
 interface Edge { a: Pt; b: Pt; len: number; tx: number; ty: number; nx: number; ny: number; s0: number }
@@ -167,6 +189,8 @@ interface Run {
   balconies: number;
   stairs: number;
   loggia: boolean;
+  /** Drawn by a hand-built landmark instead: the generator only puts the cornice on it. */
+  hand?: boolean;
 }
 
 /** Splits a ring into straight stretches of wall. The outside is on the right of travel. */
@@ -283,7 +307,7 @@ function skirt(mesh: Mesh, region: Region, y0: number, y1: number, color: Rgb): 
  * sharp corners, which is how roof planes of equal pitch meet, and each step
  * is lifted; the strips between steps are the roof planes.
  */
-function hipRoof(roofs: Mesh, detail: Mesh | null, region: Region, top: number, o: { pitch: number; maxRise: number; overhang: number; color: Rgb; trim: Rgb }): void {
+export function hipRoof(roofs: Mesh, detail: Mesh | null, region: Region, top: number, o: { pitch: number; maxRise: number; overhang: number; color: Rgb; trim: Rgb }): void {
   const eaves = offsetSharp(region, o.overhang);
   if (!eaves.length) return cap(roofs, region, top, true, o.color);
   const lip = 0.14, eave = top + lip;
@@ -345,7 +369,16 @@ function slabRoof(roofs: Mesh, detail: Mesh | null, region: Region, top: number,
 // ---------------------------------------------------------------- one building
 const AC_SHARE: Record<Archetype, number> = { avenue: 0.2, block: 0.24, tower: 0.26, old: 0.14, modern: 0.1, private: 0.05, garage: 0, public: 0.12 };
 
-export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: BuildingMeshes): void {
+/** What a hand-built landmark may change when it lets the generator draw most of a building. */
+export interface Generated {
+  /** Walls the landmark draws itself, by their ends (the outside on the right going from a to b). */
+  skip?: (a: Pt, b: Pt) => boolean;
+  /** Changes to the generated look, such as the wall colour. */
+  look?: Partial<Look>;
+}
+
+export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: BuildingMeshes, opts: Generated = {}): void {
+  if (opts.look) look = { ...look, ...opts.look };
   const b = f.b, owner = f.host ?? f, id = b.id;
   const outer = oriented(f.outer, true), holes = f.holes.map((h) => oriented(h, false));
   // Floors are counted from the ground level of the whole building, so detailed parts line up.
@@ -368,6 +401,10 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
   const avenue = env.onAvenue(owner);
   const rnd = (salt: number): number => chance(id, salt);
   const vOf = (y: number): number => (y - base) / FLOOR;
+  const asked = owner.fix?.base;
+  const stoneBase = asked && !curtain
+    ? { levels: Math.max(0.3, Math.min(4, asked.levels ?? 1)), color: asked.color && /^#[0-9a-f]{6}$/i.test(asked.color) ? hex(asked.color) : shade(look.wall, 0.62) }
+    : null;
 
   // ---- lay out every stretch of wall
   const runs: Run[] = [];
@@ -376,6 +413,7 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
     for (const edges of wallRuns(ring)) {
       const length = edges.reduce((sum2, e) => sum2 + e.len, 0);
       const run: Run = { edges, length, blind: false, front: false, bays: 0, bayW: look.bay, ground: GROUND.blank, balconies: 0, stairs: 0, loggia: false };
+      run.hand = !!opts.skip && edges.some((e) => opts.skip!(e.a, e.b));
       // A wall that touches a neighbour of about its own height has no windows.
       let covered = 0, samples = 0;
       for (let s = Math.min(1.2, length / 2); s < length; s += 2.5) {
@@ -404,7 +442,7 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
       run.ground = GROUND.blank;
       continue;
     }
-    if (run.blind || L < 2.4) continue;
+    if (run.blind || run.hand || L < 2.4) continue;
     run.bays = Math.max(1, Math.round(L / look.bay));
     if (L / run.bays > 6.4) run.bays = Math.ceil(L / 6.4);
     run.bayW = L / run.bays;
@@ -421,6 +459,9 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
       for (const e of run.edges) shops += env.shopsAlong(e.a, e.b);
       run.ground = shops > 0 || (avenue && (arch === 'modern' || arch === 'public' || rnd(salt) < 0.5)) ? GROUND.shops : GROUND.homes;
     } else run.ground = GROUND.homes;
+    // The corrections file can say what the street side really has.
+    const askedGround = owner.fix?.ground;
+    if (run.front && arch !== 'garage' && (askedGround === 'shops' || askedGround === 'homes' || askedGround === 'arcade')) run.ground = GROUND[askedGround];
 
     // Stairwells show on the courtyard side of Soviet blocks.
     if ((arch === 'block' || arch === 'tower') && !run.front && n >= 5) {
@@ -445,18 +486,104 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
     }
   }
 
+  // ---- passages through the building to the yard: a hole in each wall they cross, lined inside
+  // Each cut is [from, to, top] along one edge; each opening runs from where the lane goes in to where it comes out.
+  const cutsOf = new Map<Edge, [number, number, number][]>();
+  const openings: { p: Pt; q: Pt; half: number; top: number }[] = [];
+  if (env.passages && b.minH === 0) {
+    for (const pass of env.passages(f)) {
+      // The lane often ends on the wall itself, so it is carried on a little past both ends.
+      const pts = pass.pts.map((q) => [q[0], q[1]] as Pt);
+      for (const [i, j] of [[0, 1], [pts.length - 1, pts.length - 2]]) {
+        const dx = pts[i][0] - pts[j][0], dy = pts[i][1] - pts[j][1], l = Math.hypot(dx, dy) || 1;
+        pts[i] = [pts[i][0] + (dx / l) * 2.5, pts[i][1] + (dy / l) * 2.5];
+      }
+      const hits: { t: number; p: Pt; e: Edge; s: number; dx: number; dy: number }[] = [];
+      let acc = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const u = pts[i - 1], v = pts[i], ux = v[0] - u[0], uy = v[1] - u[1], ul = Math.hypot(ux, uy);
+        if (ul < 1e-6) continue;
+        for (const run of runs) {
+          for (const e of run.edges) {
+            const ex = e.b[0] - e.a[0], ey = e.b[1] - e.a[1], den = ux * ey - uy * ex;
+            if (Math.abs(den) < 1e-9) continue;
+            const wx = e.a[0] - u[0], wy = e.a[1] - u[1];
+            const t = (wx * ey - wy * ex) / den, k = (wx * uy - wy * ux) / den;
+            if (t < 0 || t > 1 || k < 0 || k > 1) continue;
+            hits.push({ t: acc + t * ul, p: [u[0] + ux * t, u[1] + uy * t], e, s: k * e.len, dx: ux / ul, dy: uy / ul });
+          }
+        }
+        acc += ul;
+      }
+      hits.sort((h1, h2) => h1.t - h2.t);
+      for (let k = 0; k + 1 < hits.length; k += 2) {
+        const h1 = hits[k], h2 = hits[k + 1];
+        const mid: Pt = [(h1.p[0] + h2.p[0]) / 2, (h1.p[1] + h2.p[1]) / 2];
+        if (!inside(mid, outer) || holes.some((h) => inside(mid, h))) continue;
+        const half = Math.max(1.3, Math.min(2.0, pass.half));
+        const gMax = Math.max(env.ground(...h1.p), env.ground(...h2.p));
+        const top = Math.max(gMax + 2.9, Math.min(gMax + 4.4, base + FLOOR - 0.3));
+        openings.push({ p: h1.p, q: h2.p, half, top });
+        for (const h of [h1, h2]) {
+          // A lane crossing a wall at a slant opens a wider hole in it.
+          const sin = Math.max(0.4, Math.abs(h.dx * h.e.ty - h.dy * h.e.tx));
+          const w = half / sin;
+          const list = cutsOf.get(h.e) ?? [];
+          list.push([Math.max(0, h.s - w), Math.min(h.e.len, h.s + w), top]);
+          cutsOf.set(h.e, list);
+        }
+      }
+    }
+  }
+
   // ---- wall faces
   for (const run of runs) {
+    if (run.hand) continue;
     const windows = run.bays > 0;
     const a: Bytes4 = windows
       ? [look.style + 16 * run.ground, look.seed, run.balconies, run.stairs]
       : [STYLE.plain + 16 * GROUND.blank, look.seed, 0, 0];
     const bb: Bytes4 = [levels, bayCode(run.bayW), look.material + 8 * (run.loggia ? FLAG_LOGGIA : 0), 0];
+    // A stone base (asked for in the corrections file) is the same wall, windows and all, in rusticated stone up to a floor line.
+    const stone: Bytes4 = [levels, bayCode(run.bayW), MAT.stone + 8 * (run.loggia ? FLAG_LOGGIA : 0), FINISH.ashlar];
+    const split = stoneBase ? Math.min(wallTop, Math.max(bottom, base + stoneBase.levels * FLOOR)) : bottom;
     for (const e of run.edges) {
-      const u0 = e.s0 / run.bayW, u1 = (e.s0 + e.len) / run.bayW;
-      out.walls.quad([e.a[0], e.a[1], bottom], [e.b[0], e.b[1], bottom], [e.b[0], e.b[1], wallTop], [e.a[0], e.a[1], wallTop], game(e.nx, e.ny), look.wall,
-        { uv: [[u0, vOf(bottom)], [u1, vOf(bottom)], [u1, vOf(wallTop)], [u0, vOf(wallTop)]], a, b: bb });
+      const face = (x0: number, x1: number, y0: number, y1: number, color: Rgb, b4: Bytes4): void => {
+        if (y1 - y0 < 0.01 || x1 - x0 < 0.01) return;
+        const u0 = (e.s0 + x0) / run.bayW, u1 = (e.s0 + x1) / run.bayW;
+        const pa: Pt = [e.a[0] + e.tx * x0, e.a[1] + e.ty * x0], pb: Pt = [e.a[0] + e.tx * x1, e.a[1] + e.ty * x1];
+        out.walls.quad([pa[0], pa[1], y0], [pb[0], pb[1], y0], [pb[0], pb[1], y1], [pa[0], pa[1], y1], game(e.nx, e.ny), color,
+          { uv: [[u0, vOf(y0)], [u1, vOf(y0)], [u1, vOf(y1)], [u0, vOf(y1)]], a, b: b4 });
+      };
+      // The wall from y0 up: stone base, then paint.
+      const column = (x0: number, x1: number, y0: number): void => {
+        if (stoneBase && split > y0) face(x0, x1, y0, split, stoneBase.color, stone);
+        face(x0, x1, Math.max(y0, split), wallTop, look.wall, bb);
+      };
+      let x = 0;
+      for (const [c0, c1, top] of (cutsOf.get(e) ?? []).sort((m, n) => m[0] - n[0])) {
+        column(x, Math.max(x, c0), bottom);
+        column(Math.max(x, c0), c1, top);
+        x = Math.max(x, c1);
+      }
+      column(x, e.len, bottom);
     }
+  }
+  // The inside of each passage: its two side walls and its ceiling, plain plaster a shade darker than the front.
+  for (const o of openings) {
+    const dx = o.q[0] - o.p[0], dy = o.q[1] - o.p[1], len = Math.hypot(dx, dy);
+    if (len < 0.5) continue;
+    const mx = -dy / len, my = dx / len;
+    const pa: Bytes4 = [STYLE.plain + 16 * GROUND.blank, look.seed, 0, 0], pb: Bytes4 = [levels, bayCode(look.bay), look.material, 0];
+    const side = shade(look.wall, 0.82);
+    for (const k of [-1, 1]) {
+      const a0: Pt = [o.p[0] + mx * k * o.half, o.p[1] + my * k * o.half], a1: Pt = [o.q[0] + mx * k * o.half, o.q[1] + my * k * o.half];
+      out.walls.quad([a0[0], a0[1], bottom], [a1[0], a1[1], bottom], [a1[0], a1[1], o.top], [a0[0], a0[1], o.top], game(-mx * k, -my * k), side,
+        { uv: [[0, vOf(bottom)], [len / look.bay, vOf(bottom)], [len / look.bay, vOf(o.top)], [0, vOf(o.top)]], a: pa, b: pb });
+    }
+    const c = (q: Pt, k: number): P3 => [q[0] + mx * k * o.half, q[1] + my * k * o.half, o.top];
+    out.walls.quad(c(o.p, -1), c(o.q, -1), c(o.q, 1), c(o.p, 1), [0, -1, 0], shade(look.wall, 0.62),
+      { uv: [[0, 0], [len / look.bay, 0], [len / look.bay, 0.5], [0, 0.5]], a: pa, b: pb });
   }
 
   // ---- roof
@@ -617,7 +744,14 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
         if (e.len < 0.6) continue;
         const fr: Frame = { o: e.a, tx: e.tx, ty: e.ty, nx: e.nx, ny: e.ny };
         const x0 = e === run.edges[0] ? 0.35 : 0, x1 = e === run.edges[run.edges.length - 1] ? e.len - 0.35 : e.len;
-        box(detail, fr, x0, x1, 0.05, 0.11, y, y + 0.06, PIPE);
+        // Round any passage, not across it.
+        let x = x0;
+        for (const [c0, c1, top] of cutsOf.get(e) ?? []) {
+          if (top < y) continue;
+          if (c0 > x) box(detail, fr, x, Math.min(c0, x1), 0.05, 0.11, y, y + 0.06, PIPE);
+          x = Math.max(x, c1);
+        }
+        if (x1 > x) box(detail, fr, x, x1, 0.05, 0.11, y, y + 0.06, PIPE);
       }
       const e = run.edges[0];
       const fr: Frame = { o: e.a, tx: e.tx, ty: e.ty, nx: e.nx, ny: e.ny };

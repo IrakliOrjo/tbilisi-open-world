@@ -25,13 +25,21 @@ export interface Tree { x: number; y: number; g: number; h: number; species: num
 export interface Lamp { x: number; y: number; g: number; heading: number; h: number }
 export interface Car { x: number; y: number; g: number; heading: number; pitch: number; type: number; color: number }
 export interface Furniture {
-  kind: 'bench' | 'bin' | 'fountain' | 'shelter' | 'stop' | 'gate';
+  kind: 'bench' | 'bin' | 'fountain' | 'shelter' | 'stop' | 'gate' | 'awning' | 'table' | 'planter' | 'umbrella';
   x: number; y: number;
   /** Radians clockwise from north: the way the thing faces. */
   heading: number;
   width?: number;
-  /** For a gate: how far the paved way in runs. */
+  /** For a gate: how far the paved way in runs. For an awning: how far it reaches out. For a planter: its thickness. */
   depth?: number;
+  /** For an awning: its top above the street. For a planter: the box's height. */
+  height?: number;
+  /** Paint, "#rrggbb": a bench's slats, an awning, a table's chairs, a planter box, an umbrella. */
+  color?: string;
+  /** A second paint: an awning's stripes, a table's top. */
+  color2?: string;
+  /** Chairs at a table: 2 or 4. */
+  seats?: number;
   name?: string;
 }
 export interface StreetLife { trees: Tree[]; lamps: Lamp[]; cars: Car[]; furniture: Furniture[] }
@@ -352,23 +360,26 @@ export function placeStreetLife(o: LifeInput): StreetLife {
   // Along the sidewalks: plane trees on the avenues, a mix on the side streets.
   for (const s of drives) {
     const avenue = AVENUES.has(s.cls);
-    if (s.bridge || (!avenue && !LOCAL.has(s.cls))) continue;
-    if (!avenue && chance(s.id, 35) > 0.75) continue;
+    // A row asked for in the corrections file is planted whatever the street, unbroken and of the one kind.
+    const asked = s.trees === 'plane' ? SPECIES.plane : s.trees === 'broadleaf' ? SPECIES.broadleaf : undefined;
+    if (s.trees === 'none' || s.bridge) continue;
+    if (asked === undefined && (!avenue && !LOCAL.has(s.cls))) continue;
+    if (asked === undefined && !avenue && chance(s.id, 35) > 0.75) continue;
     const arc = arcOf(s.pts), total = arc[arc.length - 1], js = junctions(s, arc);
-    const species = avenue || chance(s.id, 36) < 0.55 ? SPECIES.plane : SPECIES.broadleaf;
+    const species = asked ?? (avenue || chance(s.id, 36) < 0.55 ? SPECIES.plane : SPECIES.broadleaf);
     for (const side of [1, -1]) {
       const half = side > 0 ? s.halfL : s.halfR, pave = side > 0 ? s.paveL : s.paveR;
       if (pave - half < 1.7) continue;
       const out = half + Math.min(0.9, (pave - half) * 0.35);
-      const spacing = avenue ? 9.5 : 10.5;
+      const spacing = asked !== undefined ? 8.5 : avenue ? 9.5 : 10.5;
       let i = 0;
       for (let d = 5 + (side > 0 ? 0 : spacing / 2); d < total - 4; d += spacing, i++) {
         const jitter = (chance(s.id, 300 + i * 2 + side) - 0.5) * 2.4;
-        if (blocked(js, d + jitter, 3.5, 2.5) || chance(s.id, 500 + i * 2 + side) > (avenue ? 0.9 : 0.8)) continue;
+        if (blocked(js, d + jitter, 3.5, 2.5) || chance(s.id, 500 + i * 2 + side) > (asked !== undefined ? 0.97 : avenue ? 0.9 : 0.8)) continue;
         const p = lineAt(s.pts, arc, d + jitter);
         const x = p.x - p.ty * side * out, y = p.y + p.tx * side * out;
         if (!inside(x, y) || built(x, y, 0.9) || surfaces.gap(x, y, ROAD, s) < 0.5 || treeSpots.near(x, y, 5.5) || lampSpots.near(x, y, 3)) continue;
-        addTree(x, y, species, heightOf(species, chance(s.id, 700 + i * 2 + side), avenue), false, chance(s.id, 900 + i * 2 + side));
+        addTree(x, y, species, heightOf(species, chance(s.id, 700 + i * 2 + side), avenue || asked === SPECIES.plane), false, chance(s.id, 900 + i * 2 + side));
       }
     }
   }

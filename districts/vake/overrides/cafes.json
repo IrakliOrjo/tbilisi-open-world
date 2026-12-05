@@ -1,0 +1,31 @@
+{
+  "comment": "Café terraces, laid out against the nearest wall of `building` to the point lat/lon. Read from Street View (June 2025); sizes are estimates. Fields are described in pipeline/lib/cafes.ts.",
+  "cafes": [
+    {
+      "name": "blend", "building": "w224228680", "lat": 41.708302, "lon": 44.764725,
+      "width": 8, "depth": 3.0, "awning": "#2c2d2f", "awningHeight": 3.2, "sign": ["#2c2d2f", "#f1eee8"],
+      "tables": 3, "seats": 2, "chair": "#a9c4cf", "top": "#a8613f",
+      "planters": "#b7b2a8", "planterHeight": 0.5, "gap": "start"
+    },
+    {
+      "name": "სკა ჯუს ბარი", "sub": "Ska Juice Bar", "building": "w224228431", "lat": 41.708630, "lon": 44.764602,
+      "width": 5, "depth": 2.7, "awning": "#2d2e30", "awningHeight": 3.3, "sign": ["#2d2e30", "#f1eee8"],
+      "tables": 3, "seats": 2, "chair": "#b59a3a", "top": "#9c7a52",
+      "planters": "#3a3c3e", "planterHeight": 0.75, "enclose": true, "gap": "end",
+      "extras": [{ "kind": "bench", "x": 3.3, "d": 0.6, "color": "#c0392b" }],
+      "osm": [9531553117]
+    },
+    {
+      "name": "SKA", "building": "w224228431", "lat": 41.708688, "lon": 44.764616,
+      "width": 5, "depth": 2.4, "awning": "#2d2e30", "awningHeight": 3.3,
+      "tables": 3, "seats": 2, "chair": "#1f1f1f", "top": "#2a2a2a",
+      "extras": [{ "kind": "planter", "x": 3.0, "d": 2.6, "color": "#3a3c3e" }]
+    },
+    {
+      "building": "r18781556", "lat": 41.708943, "lon": 44.764839,
+      "width": 7, "depth": 2.2, "awning": "#c43c33", "stripes": "#f3efe6", "awningHeight": 3.0,
+      "tables": 2, "seats": 2, "chair": "#5a4030", "top": "#d9d4c8",
+      "extras": [{ "kind": "umbrella", "x": -4.6, "d": 1.8, "color": "#c8352c" }]
+    }
+  ]
+}
