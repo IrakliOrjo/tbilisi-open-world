@@ -9,6 +9,7 @@ Streets, buildings and terrain are generated from OpenStreetMap and SRTM elevati
 npm install
 npm run fetch:dem        # elevation tile (once)
 npm run fetch:textures   # ground and wall textures, CC0 from Poly Haven (once)
+npm run fetch:character  # the stand-in character and its animations, CC0 from Quaternius (once)
 npm run build:world      # convert the saved map snapshot into the game world
 npm run dev              # http://localhost:5173
 ```
@@ -17,6 +18,7 @@ npm run dev              # http://localhost:5173
 - 2D debug map: http://localhost:5173/tools/map.html (needs `npm run build:greybox`)
 - Grey-box viewer: http://localhost:5173/tools/greybox.html (needs `npm run build:greybox`)
 - Renderer benchmark: http://localhost:5173/tools/bench.html
+- Character check: http://localhost:5173/tools/character.html
 
 `npm run fetch:osm` downloads a fresh map snapshot into `data/raw/<district>/`.
 `npm run pipeline` runs every step in order.
@@ -27,7 +29,7 @@ for looking over the map quickly (`?speed=6` in the address sets any value). `E`
 the dot in the middle of the screen (its id for the corrections file, what it is drawn as, where it is) and
 copies that as one line of text. The top-left panel always shows your position.
 `?x=…&y=…&h=…` in the address starts at a map position (metres from the origin) and heading,
-`?t=18.5` sets the time of day.
+`?t=18.5` sets the time of day, `?character=<folder>` plays as another character from `public/characters`.
 
 ## Layout
 
@@ -40,6 +42,10 @@ copies that as one line of text. The top-left panel always shows your position.
   - `lib/streetlife.ts` – where trees, lamps, benches, bus stops and parked cars go
   - `lib/furniture.ts` – the shapes of benches, bins, drinking fountains, bus shelters and park gates
 - `src/game/` – the game: tile streaming, materials, physics, character, camera, sky
+  - `figure/` – the player's model: `load.ts` reads a character folder, `rig.ts` fits any model to the game
+    (size, facing, feet on the ground), `humanoid.ts` works out which bone is which, `retarget.ts` plays one
+    skeleton's animation on another, `clips.ts` measures clips (walking speed, footfalls, the parts of a jump),
+    `animator.ts` blends standing, walking, running, jumping and landing
   - `facade.ts` – the shader that draws windows, doors, shopfronts and wall materials on flat walls
   - `streetlife.ts` – ties together everything that stands in the streets:
     `trees.ts` (four kinds of tree, three levels of detail), `lamps.ts`, `cars.ts` (parked cars and number plates),
@@ -47,8 +53,9 @@ copies that as one line of text. The top-left panel always shows your position.
   - `light.ts` – street-lamp light at night, shared by every material
 - `src/shared/` – code used by both the game and the pipeline
   - `facadeStyles.ts` – window sizes per building type and the meaning of the bytes stored on each wall
-- `tools/` – debug map, grey-box viewer and benchmark pages
-- `public/world/`, `public/textures/` – generated; not committed
+- `tools/` – debug map, grey-box viewer, benchmark and character check pages
+- `public/world/`, `public/textures/`, `public/characters/standin/` – generated or downloaded; not committed
+- `public/characters/` – one folder per character; `characters.json` says which one the game starts with
 
 ## Correcting the map by hand
 
@@ -81,13 +88,48 @@ solid boxes into the tile file. Number plates on cars are random.
 `gates` in `districts/<id>/district.json` adds a placeholder park entrance: a stone portal at a position and
 heading. With `through`, a passage that many metres long is cut through any building standing in the way.
 
-## Swapping the character
+## Your own character
 
-The player's looks are separate from movement. `src/game/character.ts` defines `CharacterVisual`
-(an object to draw with its feet at the origin, facing −z, plus an `update` function that receives
-speed, running, grounded). `src/game/mannequin.ts` is the placeholder; a rigged model plugs in the same way.
+```
+npm run add:character -- path/to/model.glb --name me
+```
+
+copies the model to `public/characters/me/`, writes a `character.json` beside it and makes it the character the
+game starts with. Then open http://localhost:5173/tools/character.html?character=me : it shows the model on a
+moving floor with buttons for each movement, and lists what was found in the file.
+
+The model can be `.glb`, `.gltf` or `.fbx`, any size, facing any way, modelled with its arms out or down. It needs a
+skeleton (a bare mesh can be rigged for free at mixamo.com). It does not need animations: every movement it has
+no clip for is borrowed from the stand-in and fitted to its skeleton. If it has its own, they are used: clips are
+matched to movements by name ("Idle", "Walking", "Run", "Jump"…). Animations saved as separate files (as Mixamo
+gives them) go on the same command line after the model:
+
+```
+npm run add:character -- me.fbx Walking.fbx Running.fbx Jump.fbx --name me --height 1.8
+```
+
+`character.json` – only `model` is required:
+
+- `model` – the file name
+- `height` – standing height in metres; the model is scaled to it. Left out, a model between 1.2 and 2.3 units
+  tall is taken to be in metres and kept, anything else is scaled to 1.75 m
+- `capsule` – `{ "radius": 0.3, "height": 1.7 }`, the shape used for collisions; left out, it is fitted to the height
+- `animationFiles` – more files to take clips from
+- `animations` – which clip plays for which movement, when the names do not say: `idle`, `walk`, `run`, `sprint`,
+  `jump`, `fall`, `land`, `enterCar`, `exitCar`, `drive`. Each is a clip name, or `{ "clip": "Run", "speed": 4.2 }`
+  to state the ground speed in m/s the clip is drawn for (otherwise measured from the feet)
+- `borrow` – the character to borrow missing movements from (default `standin`), or `false` for none
+- `bones` – for skeletons with unusual bone names, body part → bone name: `hips`, `head`, `leftHand`, `rightHand`,
+  `leftFoot`, `rightFoot` are usually enough; the upper and lower arm and leg, shoulders and toes can be named too
+
+A jump that is one clip from crouch to landing is split into push-off, a held pose in the air and the landing.
+Walks and runs that travel forward are made to stay on the spot. If the character cannot be loaded, the game
+says why and uses a built-in figure (`src/game/mannequin.ts`).
+
+To go back to the stand-in, set `"use": "standin"` in `public/characters/characters.json`.
 
 ## Data credits
 
 Map data © OpenStreetMap contributors (ODbL). Elevation: NASA SRTM via AWS Terrain Tiles.
 Ground and wall textures: Poly Haven (CC0).
+Stand-in character and animations: Universal Animation Library by Quaternius (CC0).

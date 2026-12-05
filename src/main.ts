@@ -1,8 +1,9 @@
-// The game. Phase 1: walk the streets of the district.
+// The game: walk the streets of the district.
 import * as THREE from 'three/webgpu';
 import { Atmosphere } from './game/atmosphere.ts';
 import { Character } from './game/character.ts';
-import type { MoveInput } from './game/character.ts';
+import type { CharacterVisual, MoveInput } from './game/character.ts';
+import { Figure, defaultCharacter, loadFigure } from './game/figure/load.ts';
 import { FollowCamera } from './game/followCamera.ts';
 import { Inspector } from './game/inspect.ts';
 import { Mannequin } from './game/mannequin.ts';
@@ -12,6 +13,23 @@ import { World } from './game/world.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const msg = $('msg');
+
+/**
+ * The player's looks: the character named in the address (?character=…), else
+ * the one public/characters/characters.json says to use. If it cannot be
+ * loaded the built-in figure stands in, and `problem` says why.
+ */
+async function loadPlayer(asked: string | null): Promise<{ visual: CharacterVisual; problem: string | null }> {
+  const id = asked ?? (await defaultCharacter());
+  try {
+    const figure = await loadFigure(id);
+    for (const note of figure.report.notes) console.info(`Character "${id}": ${note}`);
+    return { visual: figure, problem: null };
+  } catch (e) {
+    console.warn(e);
+    return { visual: new Mannequin(), problem: `Character "${id}" could not be loaded, so the built-in figure is used. ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
 
 async function start(): Promise<void> {
   const params = new URLSearchParams(location.search);
@@ -30,7 +48,7 @@ async function start(): Promise<void> {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 14000);
-  const [physics, materials] = await Promise.all([Physics.create(), loadMaterials(anisotropy)]);
+  const [physics, materials, player] = await Promise.all([Physics.create(), loadMaterials(anisotropy), loadPlayer(params.get('character'))]);
   const world = await World.load(districtId, scene, physics, materials, anisotropy);
   const manifest = world.manifest;
   const atmosphere = new Atmosphere(scene, manifest.origin.lat);
@@ -38,9 +56,10 @@ async function start(): Promise<void> {
   // F steps through normal, 4× and 10× speed, for looking over the map quickly. ?speed=6 sets any value.
   const SPEEDS = [1, 4, 10];
 
-  const character = new Character(physics, new Mannequin());
+  const character = new Character(physics, player.visual, player.visual instanceof Figure ? player.visual.capsule : undefined);
   scene.add(character.visual.object);
   const follow = new FollowCamera(camera);
+  follow.eye = character.eyeHeight;
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -62,6 +81,11 @@ async function start(): Promise<void> {
     clearTimeout(pickTimer);
     pickTimer = window.setTimeout(() => (pickEl.hidden = true), 12000);
   };
+  if (player.problem) {
+    pickEl.replaceChildren(Object.assign(document.createElement('div'), { textContent: player.problem }));
+    pickEl.hidden = false;
+    pickTimer = window.setTimeout(() => (pickEl.hidden = true), 20000);
+  }
   if (params.has('speed')) character.speedScale = Math.min(20, Math.max(0.2, Number(params.get('speed')) || 1));
 
   const place = (x: number, y: number, headingDeg: number): void => {

@@ -1,0 +1,193 @@
+// Step 5.2: which animation plays, and how one turns into the next.
+//
+// On the ground the character is always some mix of standing, walking and
+// running, chosen by how fast it is actually moving, with the stride kept in
+// time with the ground so the feet do not slide. Leaving the ground switches
+// to the jump, then to a held falling pose; touching down plays a landing
+// whose depth depends on how hard the fall was. Nothing ever cuts: every
+// change is a blend over a fraction of a second.
+import * as THREE from 'three/webgpu';
+import type { CharacterState } from '../character.ts';
+
+export const STATES = ['idle', 'walk', 'run', 'sprint', 'jump', 'fall', 'land', 'enterCar', 'exitCar', 'drive'] as const;
+export type StateName = (typeof STATES)[number];
+
+export interface Motion {
+  clip: THREE.AnimationClip;
+  /** For walk, run and sprint: the ground speed the clip is drawn for, m/s. */
+  speed?: number;
+  /** For walk, run and sprint: where in the clip (0–1) the left foot passes under the body. */
+  phase?: number;
+}
+export type Motions = Partial<Record<StateName, Motion>>;
+
+interface GaitAction { name: StateName; action: THREE.AnimationAction; speed: number; cycle: number; phase: number }
+type Mode = 'ground' | 'jump' | 'fall' | 'land' | 'held';
+
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+const smooth = (v: number): number => { const t = clamp01(v); return t * t * (3 - 2 * t); };
+
+export class Animator {
+  readonly mixer: THREE.AnimationMixer;
+  /** What the character is doing, for showing on screen while checking a model. */
+  mode: Mode = 'ground';
+  private readonly actions = new Map<StateName, THREE.AnimationAction>();
+  private readonly gaits: GaitAction[] = [];
+  private readonly weight = new Map<THREE.AnimationAction, number>();
+  private readonly want = new Map<THREE.AnimationAction, number>();
+  private stride = 0;
+  private modeTime = 0;
+  private airTime = 0;
+  private fallSpeed = 0;
+  private landStrength = 0;
+  private landLength = 0;
+  private held: StateName | null = null;
+  private heldFade = 0.25;
+
+  constructor(root: THREE.Object3D, motions: Motions) {
+    this.mixer = new THREE.AnimationMixer(root);
+    for (const name of STATES) {
+      const m = motions[name];
+      if (!m) continue;
+      const action = this.mixer.clipAction(m.clip);
+      const once = name === 'jump' || name === 'land' || name === 'enterCar' || name === 'exitCar';
+      if (once) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
+      action.play();
+      action.setEffectiveWeight(0);
+      this.actions.set(name, action);
+      this.weight.set(action, 0);
+      if ((name === 'walk' || name === 'run' || name === 'sprint') && m.speed && m.speed > 0.05 && m.clip.duration > 0) {
+        // The animator sets the time of these itself, to keep the gaits in step.
+        action.timeScale = 0;
+        this.gaits.push({ name, action, speed: m.speed, cycle: m.clip.duration, phase: m.phase ?? 0 });
+      }
+    }
+    this.gaits.sort((a, b) => a.speed - b.speed);
+    const first = this.actions.get('idle') ?? this.gaits[0]?.action ?? [...this.actions.values()][0];
+    if (first) this.weight.set(first, 1);
+    this.apply();
+  }
+
+  has(name: StateName): boolean {
+    return this.actions.has(name);
+  }
+
+  /**
+   * Takes the character out of the hands of walking and jumping and plays
+   * one state (sitting down into a car, driving) until released with null.
+   */
+  hold(name: StateName | null, fade = 0.25): void {
+    if (name && !this.actions.has(name)) return;
+    this.held = name;
+    this.heldFade = Math.max(0.01, fade);
+    if (name) {
+      this.actions.get(name)!.reset().play();
+      this.enter('held');
+    } else if (this.mode === 'held') this.enter('ground');
+  }
+
+  update(dt: number, s: CharacterState): void {
+    this.modeTime += dt;
+    if (s.grounded) this.airTime = 0;
+    else { this.airTime += dt; this.fallSpeed = Math.max(0, -s.verticalSpeed); }
+    const jump = this.actions.get('jump'), fall = this.actions.get('fall'), land = this.actions.get('land');
+
+    if (this.mode === 'ground' || this.mode === 'land') {
+      if (!s.grounded) {
+        // A jump leaves the ground going up. Walking off a kerb does not count until the drop has lasted a moment.
+        if (s.verticalSpeed > 1.5 && (jump || fall)) {
+          if (jump) { jump.reset().play(); this.enter('jump'); } else this.enter('fall');
+        } else if (this.airTime > 0.18 && (fall || jump)) {
+          if (fall) this.enter('fall');
+          else { jump!.reset().play(); jump!.time = jump!.getClip().duration; this.enter('jump'); }
+        }
+      } else if (this.mode === 'land' && this.modeTime >= this.landLength) this.enter('ground');
+    } else if (this.mode === 'jump' || this.mode === 'fall') {
+      if (s.grounded && this.modeTime > 0.08) {
+        const long = this.modeTime > 0.3 || this.mode === 'fall';
+        if (land && long) {
+          this.landStrength = Math.min(1, Math.max(0.3, this.fallSpeed / 11));
+          land.reset().play();
+          land.timeScale = 1.3;
+          // Running on, the landing is brushed off quickly.
+          this.landLength = Math.min(land.getClip().duration / 1.3, s.speed > 1 ? 0.3 : 0.75);
+          this.enter('land');
+        } else this.enter('ground');
+      } else if (this.mode === 'jump' && fall && jump && (jump.time >= jump.getClip().duration - 0.05 || this.modeTime > 0.6)) this.enter('fall');
+    }
+
+    // How much of each action is wanted.
+    this.want.clear();
+    let rate = 12;
+    if (this.mode === 'held' && this.held) {
+      this.want.set(this.actions.get(this.held)!, 1);
+      rate = 3 / this.heldFade;
+    } else if (this.mode === 'jump') {
+      this.want.set(jump!, 1);
+      rate = 18;
+    } else if (this.mode === 'fall') {
+      this.want.set(fall!, 1);
+      rate = 9;
+    } else {
+      let share = 1;
+      if (this.mode === 'land') {
+        // Full at the moment of landing, then let go.
+        const k = this.landStrength * (1 - smooth((this.modeTime / this.landLength - 0.35) / 0.65));
+        this.want.set(land!, k);
+        share = 1 - k;
+        rate = 22;
+      }
+      this.ground(dt, s.speed, share);
+    }
+
+    const k = 1 - Math.exp(-rate * dt);
+    for (const [action, w] of this.weight) this.weight.set(action, w + ((this.want.get(action) ?? 0) - w) * k);
+    this.apply();
+    this.mixer.update(dt);
+  }
+
+  /** In words, what is playing: "walk 70% + run 30%". */
+  describe(): string {
+    const parts: string[] = [];
+    for (const [name, action] of this.actions) {
+      const w = this.weight.get(action)!;
+      if (w > 0.02) parts.push(`${name} ${Math.round(w * 100)}%`);
+    }
+    return parts.join(' + ');
+  }
+
+  private enter(mode: Mode): void {
+    this.mode = mode;
+    this.modeTime = 0;
+  }
+
+  /** Standing, walking and running, mixed by speed. `share` is how much of the whole they get. */
+  private ground(dt: number, speed: number, share: number): void {
+    const idle = this.actions.get('idle'), g = this.gaits;
+    if (g.length === 0) {
+      if (idle) this.want.set(idle, share);
+      return;
+    }
+    // Standing gives way to walking by half walking pace.
+    const moving = idle ? clamp01(speed / (g[0].speed * 0.5)) : 1;
+    if (idle) this.want.set(idle, share * (1 - moving));
+    // Each gait covers the speeds near its own by stepping faster or slower; between two gaits they are mixed.
+    let i = 0, mix = 0;
+    for (; i < g.length - 1; i++) {
+      let lo = g[i].speed * 1.5, hi = g[i + 1].speed * 0.8;
+      if (lo >= hi) { lo = g[i].speed; hi = g[i + 1].speed; }
+      if (speed <= lo) break;
+      if (speed < hi) { mix = smooth((speed - lo) / (hi - lo)); break; }
+    }
+    const a = g[Math.min(i, g.length - 1)], b = mix > 0 ? g[i + 1] : null;
+    const steps = (x: GaitAction): number => Math.min(1.7, Math.max(0.6, speed / x.speed)) / x.cycle;
+    this.stride = (this.stride + dt * (b ? steps(a) * (1 - mix) + steps(b) * mix : steps(a))) % 1;
+    this.want.set(a.action, (this.want.get(a.action) ?? 0) + share * moving * (1 - mix));
+    if (b) this.want.set(b.action, share * moving * mix);
+    for (const x of g) x.action.time = ((this.stride + x.phase) % 1) * x.cycle;
+  }
+
+  private apply(): void {
+    for (const [action, w] of this.weight) action.setEffectiveWeight(w < 1e-4 ? 0 : w);
+  }
+}

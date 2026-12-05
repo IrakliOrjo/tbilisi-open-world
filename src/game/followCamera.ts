@@ -10,6 +10,8 @@ export class FollowCamera {
   /** How far the camera sits above the character's eye line, radians. */
   tilt = 0.2;
   distance = 4.6;
+  /** Height above the character's feet that the camera looks at. */
+  eye = 1.55;
   private current = 4.6;
   private readonly target = new THREE.Vector3();
 
@@ -27,7 +29,7 @@ export class FollowCamera {
   }
 
   update(dt: number, feet: THREE.Vector3, physics: Physics, exclude: Collider, floorAt: (x: number, z: number) => number): void {
-    this.target.set(feet.x, feet.y + 1.55, feet.z);
+    this.target.set(feet.x, feet.y + this.eye, feet.z);
     const ch = Math.cos(this.heading), sh = Math.sin(this.heading), ct = Math.cos(this.tilt), st = Math.sin(this.tilt);
     // Direction from the target back to the camera.
     const dx = -sh * ct, dy = st, dz = ch * ct;

@@ -13,7 +13,9 @@
     "build:greybox": "node pipeline/build-greybox.ts",
     "build:world": "node pipeline/build-world.ts",
     "fetch:textures": "node pipeline/fetch-textures.ts",
-    "pipeline": "node pipeline/fetch-osm.ts && node pipeline/fetch-dem.ts && node pipeline/fetch-textures.ts && node pipeline/build-world.ts && node pipeline/build-greybox.ts"
+    "fetch:character": "node pipeline/fetch-character.ts",
+    "add:character": "node pipeline/add-character.ts",
+    "pipeline": "node pipeline/fetch-osm.ts && node pipeline/fetch-dem.ts && node pipeline/fetch-textures.ts && node pipeline/fetch-character.ts && node pipeline/build-world.ts && node pipeline/build-greybox.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

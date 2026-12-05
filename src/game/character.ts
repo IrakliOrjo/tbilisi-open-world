@@ -1,5 +1,6 @@
 // Step 1.7: the player. Movement and collision live here; what the player
-// looks like is a separate "visual" that can be swapped (see mannequin.ts).
+// looks like is a separate "visual" that can be swapped: a model loaded from
+// public/characters (figure/load.ts), or the built-in figure (mannequin.ts).
 import * as THREE from 'three/webgpu';
 import type { Physics } from './physics.ts';
 import type { World } from './world.ts';
@@ -31,9 +32,7 @@ export interface MoveInput {
   jump: boolean;
 }
 
-const RADIUS = 0.3, HALF_HEIGHT = 0.55; // capsule: 1.7 m tall
-const CENTER = RADIUS + HALF_HEIGHT; // capsule centre above the feet
-const WALK = 1.9, RUN = 5.6, ACCEL = 14, JUMP = 4.6, GRAVITY = -14;
+const WALK = 1.6, RUN = 5.6, ACCEL = 14, JUMP = 4.6, GRAVITY = -14;
 
 export class Character {
   /** Feet position. */
@@ -44,16 +43,24 @@ export class Character {
   speedScale = 1;
   readonly state: CharacterState = { speed: 0, running: false, grounded: true, verticalSpeed: 0 };
   readonly visual: CharacterVisual;
+  /** Height of the eyes above the feet, for the camera to look at. */
+  readonly eyeHeight: number;
   readonly collider;
+  /** Capsule centre above the feet. */
+  private readonly center: number;
   private readonly body;
   private readonly controller;
   private readonly velocity = new THREE.Vector3();
 
-  constructor(physics: Physics, visual: CharacterVisual) {
+  /** `body` is the upright pill shape that stands for the character in collisions, in metres. */
+  constructor(physics: Physics, visual: CharacterVisual, body: { radius: number; height: number } = { radius: 0.3, height: 1.7 }) {
     this.visual = visual;
+    const radius = Math.min(body.radius, body.height / 2 - 0.05);
+    this.center = body.height / 2;
+    this.eyeHeight = body.height * 0.91;
     const R = physics.rapier;
     this.body = physics.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
-    this.collider = physics.world.createCollider(R.ColliderDesc.capsule(HALF_HEIGHT, RADIUS), this.body);
+    this.collider = physics.world.createCollider(R.ColliderDesc.capsule(body.height / 2 - radius, radius), this.body);
     const c = physics.world.createCharacterController(0.03);
     c.setUp({ x: 0, y: 1, z: 0 });
     c.enableAutostep(0.4, 0.15, false);
@@ -67,7 +74,7 @@ export class Character {
     this.position.set(x, y, z);
     this.facing = facing;
     this.velocity.set(0, 0, 0);
-    this.body.setTranslation({ x, y: y + CENTER, z }, false);
+    this.body.setTranslation({ x, y: y + this.center, z }, false);
     this.syncVisual();
   }
 
@@ -113,7 +120,7 @@ export class Character {
       // The ground here is still loading: wait in place.
       v.set(0, 0, 0);
     }
-    this.body.setNextKinematicTranslation({ x: p.x, y: p.y + CENTER, z: p.z });
+    this.body.setNextKinematicTranslation({ x: p.x, y: p.y + this.center, z: p.z });
 
     if (moving && ground !== 'pending') {
       const want = Math.atan2(wx, -wz);
