@@ -144,6 +144,11 @@ export class Nav {
   readonly stops: number[];
   /** Traffic lights. For each junction curve the controller that holds it (-1 none) and its phase; the same for each crossing, with the phases people walk in. */
   readonly signals: SignalFile;
+  /** What runs beside each street lane, for going round something that stands in it: on the left 0 nothing, 1 a lane the same way, 2 a lane coming the other way; on the right 0 or 1. */
+  readonly laneLeft: Uint8Array;
+  readonly laneRight: Uint8Array;
+  /** The lane on the left, whichever way it runs (-1 none). */
+  readonly laneLeftId: Int32Array;
   readonly laneSignal: Int16Array;
   readonly lanePhase: Int8Array;
   readonly crossingSignal: Int16Array;
@@ -203,10 +208,51 @@ export class Nav {
       for (let k = 0; k + 1 < r.stops.length; k += 2) stops.push({ index: r.stops[k], s: r.stops[k + 1] / 10, at: start[r.stops[k]] + r.stops[k + 1] / 10 });
       return { ref: r.ref, to: r.to, mini: r.mini === 1, headway: r.headway, lanes: r.lanes, start, length: start[r.lanes.length], stops };
     });
+    this.laneLeft = new Uint8Array(L.tight.length);
+    this.laneRight = new Uint8Array(L.tight.length);
+    this.laneLeftId = new Int32Array(L.tight.length).fill(-1);
+    this.beside();
     this.bendSpeed = this.bends();
     this.index(this.lanes, this.laneCells, 14, (i) => (this.laneJunction[i] < 0 && this.lanes.length[i] > 12 ? this.laneWeight[i] : 0));
     this.index(this.paths, this.pathCells, 10, (i) => (this.pathKind[i] === PATH_CROSSING || this.pathKind[i] === PATH_LINK ? 0 : this.pathWeight[i]));
     this.index(this.paths, this.crossingCells, 8, (i) => (this.pathKind[i] === PATH_CROSSING ? 1 : 0));
+  }
+
+  /** Finds, for every street lane, the lane beside it on either hand. */
+  private beside(): void {
+    const L = this.lanes, CELL_ = 10, cells = new Map<string, number[]>(), spot: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+    const marks: number[] = [];
+    for (let i = 0; i < L.count; i++) {
+      if (this.laneJunction[i] >= 0) continue;
+      for (let s = 0; s <= L.length[i]; s += 4) {
+        const p = L.at(i, s, spot), key = `${Math.floor(p.x / CELL_)},${Math.floor(p.y / CELL_)}`;
+        let list = cells.get(key);
+        if (!list) cells.set(key, (list = []));
+        list.push(marks.length / 5);
+        marks.push(i, p.x, p.y, p.dx, p.dy);
+      }
+    }
+    for (let i = 0; i < L.count; i++) {
+      if (this.laneJunction[i] >= 0 || L.length[i] < 14) continue;
+      let left = 0, leftWay = 0, right = 0, looked = 0, leftId = -1;
+      for (const f of [0.25, 0.5, 0.75]) {
+        const p = { ...L.at(i, L.length[i] * f, spot) }, cx = Math.floor(p.x / CELL_), cy = Math.floor(p.y / CELL_);
+        let onLeft = 0, onRight = false;
+        for (let a = cx - 1; a <= cx + 1; a++) for (let b = cy - 1; b <= cy + 1; b++) for (const m of cells.get(`${a},${b}`) ?? []) {
+          const j = marks[m * 5];
+          if (j === i) continue;
+          const ox = marks[m * 5 + 1] - p.x, oy = marks[m * 5 + 2] - p.y, along = ox * p.dx + oy * p.dy, across = -ox * p.dy + oy * p.dx;
+          const same = marks[m * 5 + 3] * p.dx + marks[m * 5 + 4] * p.dy;
+          if (Math.abs(along) > 2.5 || Math.abs(same) < 0.9 || Math.abs(across) < 2.2 || Math.abs(across) > 4.6) continue;
+          if (across > 0) { onLeft = Math.max(onLeft, same > 0 ? 2 : 1); if (f === 0.5 || leftId < 0) leftId = j; } else if (same > 0) onRight = true;
+        }
+        looked++;
+        if (onLeft) { left++; leftWay += onLeft === 2 ? 1 : 0; }
+        if (onRight) right++;
+      }
+      if (left === looked) { this.laneLeft[i] = leftWay === looked ? 1 : 2; this.laneLeftId[i] = leftId; }
+      if (right === looked) this.laneRight[i] = 1;
+    }
   }
 
   /** What a light shows at time `t` (seconds on the traffic's clock): LIGHT_RED, LIGHT_AMBER or LIGHT_GREEN. */

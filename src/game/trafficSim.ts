@@ -37,6 +37,10 @@ const LET_IN = 20;
 const CARS_WAIT = 9, CARS_TURN = 7;
 /** How many points of the road ahead each car keeps, and how far apart. */
 const AHEAD = 16, AHEAD_STEP = 1.5;
+/** Going round something that stands in the lane: how fast, over how many metres the car comes back into its lane, how often it looks whether the way round is clear. */
+const PASS_SPEED = 5.5, PASS_BACK = 12, PASS_LOOK = 0.4;
+/** Cars stop this much further back from a bus at its stop or a car left in the road than from a car in a queue: room to pull out. Seconds to swing the nose out when there is none. */
+const PASS_ROOM = 4, PASS_SWING = 1.2;
 
 export class Car {
   id = 0;
@@ -77,6 +81,24 @@ export class Car {
   by = 0;
   /** For the checks: why it was kept out of a junction: 1 no room beyond, 2 a crossing way is taken, 3 another has the right, 4 a red light. */
   refused = 0;
+  /**
+   * Going round something that stands in the lane (step 7.6): the lane the
+   * car is on while it does (-1 when it is not), and measured from the start
+   * of that lane where the car starts to move over, where it is fully over,
+   * where it starts back and where it is back in line (this may be past the
+   * lane's end, on the way through the junction); how far over, metres, left
+   * positive; the bus being passed, if it is one.
+   */
+  passLane = -1;
+  passFrom = 0;
+  passFull = 0;
+  passBack = 0;
+  passTo = 0;
+  passSide = 0;
+  passWhat: Car | null = null;
+  passCheck = 0;
+  /** Pulling out from right behind the thing: 1 when it starts, 0 once the nose has swung out. The car stands meanwhile. */
+  passSwing = 0;
   /** Waiting at a junction for room in the street beyond it: for how long, and which lane it wants room in. */
   roomWait = 0;
   roomExit = -1;
@@ -137,8 +159,12 @@ export class TrafficSim {
   private roomFor = new Map<number, Car>();
   private roomForNext = new Map<number, Car>();
   private readonly byId = new Map<number, Car>();
+  private readonly spare: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
   /** Seconds since the traffic began: the clock the lights run on. */
   time = 0;
+  /** For the checks: how many times a car has gone round a standing bus, and round something left in the road. */
+  roundBus = 0;
+  roundOther = 0;
   /** For the checks: why the last car asked was kept out (see Car.refused). */
   private refusedWhy = 0;
 
@@ -313,6 +339,7 @@ export class TrafficSim {
   private along(car: Car, offset: number, out: Spot): Spot {
     const L = this.nav.lanes;
     let lane = car.lane, t = car.s + offset;
+    const from = t;
     if (t < 0) {
       if (car.prev >= 0) { lane = car.prev; t += L.length[lane]; }
     } else {
@@ -325,7 +352,153 @@ export class TrafficSim {
     // Past either end of the known road the line is carried straight on.
     const over = t < 0 ? t : Math.max(0, t - L.length[lane]);
     if (over !== 0) { out.x += out.dx * over; out.y += out.dy * over; }
+    if (car.passLane >= 0) {
+      const side = this.aside(car, from);
+      out.x -= out.dy * side;
+      out.y += out.dx * side;
+    }
     return out;
+  }
+
+  /** How far to the side of its lane a car going round something is, at `t` metres along that lane: out in a smooth curve, along, and back in. */
+  private aside(car: Car, t: number): number {
+    let f: number;
+    if (t <= car.passFrom || t >= car.passTo) return 0;
+    if (t < car.passFull) f = (t - car.passFrom) / (car.passFull - car.passFrom);
+    else if (t > car.passBack) f = (car.passTo - t) / (car.passTo - car.passBack);
+    else f = 1;
+    return car.passSide * f * f * (3 - 2 * f) * (1 - car.passSwing);
+  }
+
+  /** How far ahead of car `a`'s nose the line begins that car `b`, out of its lane going round something, has yet to drive; Infinity when `a` is not heading for it. */
+  private roomToFinish(ia: number, a: Car, b: Car): number {
+    const n = this.pathCount[ia], path = this.path, at = ia * AHEAD * 2, reach2 = (a.halfWidth + b.halfWidth + 0.4) ** 2, p = this.spare;
+    let first = Infinity;
+    for (let d = 0; d <= b.passTo - b.s + 2 && d < 40; d += 2) {
+      this.along(b, d, p);
+      for (let k = 0; k < n && k * AHEAD_STEP < first; k++) {
+        const dx = path[at + k * 2] - p.x, dy = path[at + k * 2 + 1] - p.y;
+        if (dx * dx + dy * dy < reach2) { first = k * AHEAD_STEP; break; }
+      }
+    }
+    return first - 1.5;
+  }
+
+  /**
+   * Is the way round clear? The line the car would drive, `side` metres
+   * beside its lane from `from` to `to` along it, must be free of cars and of
+   * anything left there (from before the car to where it is back in line). In a lane the same way nobody may be coming up fast
+   * from behind; in the oncoming lane (`oncoming`, with the seconds the car
+   * will be out there) nobody may arrive before the car is back.
+   */
+  private wayRound(car: Car, from: number, to: number, side: number, oncoming: boolean, time: number): boolean {
+    const L = this.nav.lanes, p = this.probe, lane = car.lane, line: number[] = [];
+    const end = Math.min(to, L.length[lane]);
+    for (let t = Math.max(0, from); t <= end; t += 2) {
+      L.at(lane, t, p);
+      line.push(p.x - p.dy * side, p.y + p.dx * side);
+    }
+    // Where the car is, and where the lane (or the pass) ends: cars are placed ahead of one, behind the other.
+    const a = { ...L.at(lane, car.s, p) }, e = { ...L.at(lane, end, p) };
+    for (const c of this.cars) {
+      // Those behind in the car's own lane stay behind it.
+      if (c === car || c === car.passWhat || Math.abs(c.z - car.z) > 2.5 || (c.lane === lane && c.s < car.s && c.passLane < 0)) continue;
+      const dx = c.x - a.x, dy = c.y - a.y;
+      if (dx * dx + dy * dy > 220 * 220) continue;
+      // Standing or driving on the line itself: the other car as discs along its length.
+      const sin = Math.sin(c.heading), cos = Math.cos(c.heading), half = c.halfLength - c.halfWidth, m = Math.max(1, Math.round(half / 1.6));
+      const reach = (c.halfWidth + car.halfWidth + 0.5) ** 2;
+      for (let j = -m; j <= m; j++) {
+        const x = c.x + (sin * half * j) / m, y = c.y + (cos * half * j) / m;
+        for (let k = 0; k < line.length; k += 2) if ((line[k] - x) ** 2 + (line[k + 1] - y) ** 2 < reach) return false;
+      }
+      if (!oncoming) {
+        // Coming up from behind in the lane beside.
+        const along = dx * a.dx + dy * a.dy, across = -dx * a.dy + dy * a.dx;
+        // The longer the wait, the smaller the gap that will do, and a slow queue is pushed into: the one behind
+        // sees this car and lets it in.
+        const gap = Math.max(1, 2.5 - car.stuck * 0.075);
+        if (along < 0 && Math.abs(across - side) < 2 && sin * a.dx + cos * a.dy > 0.5 && -along < 5 + c.v * gap && !(car.stuck > 12 && c.v < 3 && -along > 6.5)) return false;
+      }
+    }
+    for (const o of this.obstacles) for (let k = 0; k < line.length; k += 2) if (Math.hypot(o.x - line[k], o.y - line[k + 1]) < o.r + car.halfWidth + 0.3) return false;
+    if (oncoming) {
+      // Nobody may be coming along the oncoming lane, or about to turn into it, who would get to where this car
+      // is out of its lane before it is back: first, how far along that lane the far end of the way round is.
+      const other = this.nav.laneLeftId[lane];
+      if (other < 0) return false;
+      let far = 0, near = 0, best = Infinity, bestNear = Infinity;
+      for (let t = 0; t <= L.length[other]; t += 1.5) {
+        const q = L.at(other, t, p), d = (q.x - e.x) ** 2 + (q.y - e.y) ** 2, dn = (q.x - a.x) ** 2 + (q.y - a.y) ** 2;
+        if (d < best) { best = d; far = t; }
+        if (dn < bestNear) { bestNear = dn; near = t; }
+      }
+      const soon = (c: Car, d: number): boolean => d < 14 || d / Math.max(c.v, 5) < time + 2.5;
+      // On that lane: anyone beside the way round, and anyone still to reach it who would be there too soon.
+      for (const c of this.on[other]) if (c !== car && c.s - c.halfLength < near + 3 && (c.s >= far || soon(c, far - c.s))) return false;
+      for (const from of this.nav.lanePrev[other]) {
+        for (const c of this.on[from]) if (soon(c, far + L.length[from] - c.s)) return false;
+        for (const before of this.nav.lanePrev[from]) for (const c of this.on[before]) if (c.route[0] === from && soon(c, far + L.length[from] + L.length[before] - c.s)) return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Something stands in the lane ahead and is not about to move: a bus at its
+   * stop, a car the player has left, the player. The car goes round it, by
+   * the lane beside its own, or by the lane for oncoming traffic when nothing
+   * is coming. `rear` and `front` are where the thing begins and ends along
+   * the lane, `left` and `right` how far it reaches to either side of the
+   * lane's middle (left positive).
+   */
+  private goRound(car: Car, rear: number, front: number, left: number, right: number, what: Car | null): boolean {
+    const nav = this.nav, lane = car.lane, len = nav.lanes.length[lane];
+    // Nothing left to go round.
+    if (car.s > front) return false;
+    // The car moves over from where its front wheels are, and is fully over as its nose comes level with the
+    // thing. Too close for that (it stopped right behind, or the thing is beside it), it swings its nose out
+    // where it stands.
+    const axle = WHEELBASE[car.body] / 2, level = rear - car.halfLength - 0.8, close = level < car.s + axle + 3;
+    const from = close ? car.s : car.s + axle, full = close ? car.s + 3 : level, back = Math.max(full + 1, front + car.halfLength + 1.5);
+    // Back in line before the lane ends where that can be done, if in fewer metres; otherwise on the way through the junction.
+    let to = back + PASS_BACK;
+    if (to > len - 1) {
+      if (len - 1 - back >= 5) to = len - 1;
+      else {
+        let road = len - car.s;
+        for (const r of car.route) road += nav.lanes.length[r];
+        if (car.s + road < to + 2) return false;
+      }
+    }
+    // Not unless there is room to come back in beyond it.
+    for (const c of this.on[lane]) if (c !== car && c !== what && c.s > rear && c.s - c.halfLength < to + 3 && c.v < 3) return false;
+    const over = car.halfWidth + 0.8, goLeft = Math.max(0.3, left + over), goRight = Math.min(-0.3, right - over);
+    car.passWhat = what;
+    const time = (to - car.s) / (PASS_SPEED * 0.8);
+    // A little to one side is no more than keeping clear of a car parked badly; further over takes a lane:
+    // one going the same way, or the oncoming one when nothing is coming for as long as it takes.
+    const tries: [number, boolean][] = [];
+    if (nav.laneLeft[lane] === 1 || goLeft < 1.3) tries.push([goLeft, false]);
+    if (nav.laneRight[lane] === 1 || goRight > -1.3) tries.push([goRight, false]);
+    if (nav.laneLeft[lane] === 2 && goLeft >= 1.3) tries.push([goLeft, true]);
+    tries.sort((a, b) => Math.abs(a[0]) + (a[1] ? 2 : 0) - Math.abs(b[0]) - (b[1] ? 2 : 0));
+    for (const [side, oncoming] of tries) {
+      if (Math.abs(side) > 4.4) continue;
+      // Into a lane going the same way the car only needs room to move over: after that it follows what is ahead there.
+      if (!this.wayRound(car, car.s - 3, oncoming ? to + 4 : full + car.halfLength + 2, side, oncoming, time)) continue;
+      car.passLane = lane;
+      car.passFrom = from;
+      car.passFull = full;
+      car.passSwing = close ? 1 : 0;
+      car.passBack = back;
+      car.passTo = to;
+      car.passSide = side;
+      if (what) this.roundBus++; else this.roundOther++;
+      return true;
+    }
+    car.passWhat = null;
+    return false;
   }
 
   private pose(car: Car): void {
@@ -373,6 +546,16 @@ export class TrafficSim {
     if (exit !== undefined && nav.laneJunction[exit] < 0) {
       const need = L.length[curve] < 1 ? 0 : car.halfLength * 2 + 1.5;
       for (const c of this.on[exit]) if (c.s - c.halfLength < need && c.v < 1.5) { car.blocked = true; car.roomExit = exit; this.refusedBy = c.id; this.refusedWhy = 1; return false; }
+      // A queue standing a little further on: those still rolling up to it will fill the space first.
+      if (need > 0) {
+        let tail = 30, by = 0;
+        for (const c of this.on[exit]) if (c.v < 0.5 && c.s - c.halfLength < tail) { tail = c.s - c.halfLength; by = c.id; }
+        if (tail < 30) {
+          let room = tail;
+          for (const c of this.on[exit]) if (c.v >= 0.5 && c.s < tail) room -= c.halfLength * 2 + STANDING_GAP;
+          if (room < need) { car.blocked = true; car.roomExit = exit; this.refusedBy = by; this.refusedWhy = 1; return false; }
+        }
+      }
       // Room there is, but another has waited longer for it: first come, first in.
       const first = this.roomFor.get(exit);
       if (first && first !== car && first.alive && first.roomWait > car.roomWait + 4) { car.blocked = true; car.roomExit = exit; this.refusedBy = first.id; this.refusedWhy = 1; return false; }
@@ -432,7 +615,8 @@ export class TrafficSim {
    * metres, a car stopped half across another's curve.
    */
   private inWay(ia: number, a: Car, b: Car): number {
-    const n = this.pathCount[ia], path = this.path, at = ia * AHEAD * 2, reach = a.halfWidth + b.halfWidth - 0.15, reach2 = reach * reach;
+    // A car out of its lane, going round something, is given more room and takes more: it is still coming over, at an angle.
+    const n = this.pathCount[ia], path = this.path, at = ia * AHEAD * 2, out = (a.passLane >= 0 && Math.abs(a.passSide) > 1.3) || (b.passLane >= 0 && Math.abs(b.passSide) > 1.3), reach = a.halfWidth + b.halfWidth + (out ? 0.45 : -0.15), reach2 = reach * reach;
     // The other car as discs along its length: three for a car, more for a bus.
     const sin = Math.sin(b.heading), cos = Math.cos(b.heading), half = b.halfLength - b.halfWidth, m = Math.max(1, Math.round(half / 1.6)), far = (b.halfLength + 2) ** 2;
     for (let k = 0; k < n; k++) {
@@ -495,7 +679,16 @@ export class TrafficSim {
       let gap = Infinity, lead = 0;
       let why = 0, by = 0;
       const see = (g: number, v: number, what: number, who = 0): void => { if (g < gap) { gap = g; lead = v; why = what; by = who; } };
-      for (const c of this.on[car.lane]) if (c !== car && (c.s > car.s || (c.s === car.s && c.id < car.id))) see(c.s - car.s - c.halfLength - nose, c.v, 1, c.id);
+      const passing = car.passLane === car.lane;
+      if (car.passLane >= 0 && (!passing || car.s >= car.passTo)) { car.passLane = -1; car.passWhat = null; }
+      if (passing) {
+        want = Math.min(want, car.s < car.passFull && car.passFull - car.passFrom < 5 ? 2.5 : PASS_SPEED);
+        if (car.passSwing > 0) { car.passSwing = Math.max(0, car.passSwing - dt / PASS_SWING); want = 0; }
+        // The bus has set off after all: it is a vehicle ahead again, to wait for or to follow.
+        if (car.passWhat && car.passWhat.dwell === 0 && car.passWhat.v > 0.5) car.passWhat = null;
+      }
+      // Behind a bus standing at its stop a car leaves itself room to pull out.
+      for (const c of this.on[car.lane]) if (c !== car && c !== car.passWhat && (c.s > car.s || (c.s === car.s && c.id < car.id))) see(c.s - car.s - c.halfLength - nose - (c.dwell > 0 && !car.line ? PASS_ROOM : 0), c.v, 1, c.id);
       const look = 14 + car.v * 3.6;
       let people = -1, redAt = Infinity;
       const crossings = (lane: number, from: number): void => {
@@ -549,7 +742,7 @@ export class TrafficSim {
           if (d - nose > decide) break;
           // Not before the car in front has its own way through: first come, first through.
           let queued = false;
-          for (const c of this.on[before]) if (c !== car && (before !== car.lane || c.s > car.s) && c.route.length > 0 && this.boxed(c.route[0]) && !c.holds.includes(c.route[0])) queued = true;
+          for (const c of this.on[before]) if (c !== car && c !== car.passWhat && (before !== car.lane || c.s > car.s) && c.route.length > 0 && this.boxed(c.route[0]) && !c.holds.includes(c.route[0])) queued = true;
           if (queued) break;
           this.refusedBy = 0;
           if (!this.mayEnter(car, k, d - nose)) {
@@ -586,16 +779,20 @@ export class TrafficSim {
       // Any other car standing on the road ahead, whatever lane it belongs to.
       for (let j = 0; j < cars.length; j++) {
         const c = cars[j];
-        if (c === car || c.lane === car.lane) continue;
+        if (c === car || c === car.passWhat || c.lane === car.lane) continue;
         const ox = c.x - car.x, oy = c.y - car.y;
         if (ox * ox + oy * oy > 900 || Math.abs(c.z - car.z) > 2.5) continue;
         // Cars on this one's own route are measured exactly above; one coming up behind measures this one.
         if (car.route.includes(c.lane) || c.route.includes(car.lane)) continue;
-        const t = this.inWay(i, car, c);
+        const round = passing || c.passLane >= 0;
+        let t = this.inWay(i, car, c);
+        // One coming the other way, out in this car's lane to get round something: the whole way it still has to go is its own.
+        if (c.passLane >= 0 && Math.cos(c.heading - car.heading) < -0.3) t = Math.min(t, this.roomToFinish(i, car, c));
         if (t === Infinity) continue;
-        // Nose to nose, the one with less room stops and the other clears the way.
+        // Nose to nose, the one with less room stops and the other clears the way. Not with a car that is out of
+        // its lane going round something: both stop for that.
         const back = this.inWay(j, c, car);
-        if (back < t || (back === t && c.id < car.id)) continue;
+        if (!round && (back < t || (back === t && c.id < car.id))) continue;
         see(t - 0.3, Math.max(0, c.v * Math.cos(c.heading - car.heading)), 4, c.id);
       }
       // The player, and the cars the player has driven.
@@ -606,8 +803,33 @@ export class TrafficSim {
         for (let t = 0; t <= look; t += 1.2) {
           const p = this.along(car, nose + t, this.probe);
           if (Math.hypot(p.x - o.x, p.y - o.y) > reach) continue;
-          see(t - o.r * 0.6, Math.max(0, o.vx * p.dx + o.vy * p.dy), 6);
+          // Something standing there (a car left in the road): further back, with room to pull out and go round.
+          see(t - o.r * 0.6 - (passing || Math.hypot(o.vx, o.vy) > 0.5 ? 0 : PASS_ROOM), Math.max(0, o.vx * p.dx + o.vy * p.dy), 6);
           break;
+        }
+      }
+
+      // ---- going round what stands in the lane and will not move soon: a bus at its stop, a car left in the road, the player
+      if (car.passLane < 0 && !car.line && gap < 24 && nav.laneJunction[car.lane] < 0 && (car.passCheck -= dt) <= 0) {
+        car.passCheck = PASS_LOOK;
+        const bus = why === 1 ? this.byId.get(by) : undefined;
+        if (bus && bus.dwell > 2.5 && bus.lane === car.lane && bus.passLane < 0) {
+          this.goRound(car, bus.s - bus.halfLength, bus.s + bus.halfLength, bus.halfWidth, -bus.halfWidth, bus);
+        } else if (why === 6 && car.stuck > 2.5) {
+          let rear = Infinity, front = -Infinity, left = -Infinity, right = Infinity;
+          for (const o of this.obstacles) {
+            if (Math.hypot(o.vx, o.vy) > 0.5 || Math.hypot(o.x - car.x, o.y - car.y) > 34) continue;
+            // Where it stands along the lane, and to which side of the lane's middle.
+            let best = Infinity, at = 0, lat = 0;
+            for (let t = car.s; t <= Math.min(len, car.s + 32); t += 1) {
+              const p = L.at(car.lane, t, this.probe), dx = o.x - p.x, dy = o.y - p.y, d = dx * dx + dy * dy;
+              if (d < best) { best = d; at = t; lat = -dx * p.dy + dy * p.dx; }
+            }
+            if (at <= car.s || Math.abs(lat) > car.halfWidth + o.r + 1.3) continue;
+            rear = Math.min(rear, at - o.r); front = Math.max(front, at + o.r);
+            left = Math.max(left, lat + o.r); right = Math.min(right, lat - o.r);
+          }
+          if (rear < Infinity) this.goRound(car, rear, front, left, right, null);
         }
       }
 
@@ -655,8 +877,11 @@ export class TrafficSim {
         const list = this.on[car.lane];
         list.splice(list.indexOf(car), 1);
         car.s -= L.length[car.lane];
+        // Still going round something: its measures are from the start of the lane the car is on.
+        if (car.passLane >= 0) { car.passFrom -= L.length[car.lane]; car.passFull -= L.length[car.lane]; car.passBack -= L.length[car.lane]; car.passTo -= L.length[car.lane]; }
         car.prev = car.lane;
         car.lane = car.route.shift()!;
+        if (car.passLane >= 0) car.passLane = car.lane;
         if (car.line && ++car.linePos >= car.line.lanes.length) { car.line = null; car.dwell = 0; }
         this.on[car.lane].push(car);
         if (nav.laneJunction[car.lane] >= 0) { car.waited = 0; car.roomWait = 0; car.roomExit = -1; }

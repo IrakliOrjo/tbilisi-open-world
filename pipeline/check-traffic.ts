@@ -1,8 +1,9 @@
 // Runs the traffic and the pedestrians with nobody watching, for ten simulated
 // minutes at each named place of a district, and reports what would look wrong
 // in the game: cars standing for a long time, cars overlapping, a moving car
-// touching a walker. Use it after changing pipeline/lib/nav.ts or the two
-// simulations.   node pipeline/check-traffic.ts [minutes] [cars] [people]
+// touching a walker. Then it leaves a car in the road at each place and
+// watches the others go round it. Use it after changing pipeline/lib/nav.ts or
+// the two simulations.   node pipeline/check-traffic.ts [minutes] [cars] [people]
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,7 +84,74 @@ for (const [name, px, py] of places) {
   for (const [k, v] of [...whys].sort((x, y) => y[1] - x[1]).slice(0, 8)) console.log(`    ${v} × ${k}`);
   const top = [...worst].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([lane, k]) => `${lane}${nav.laneJunction[lane] >= 0 ? 'j' : ''}×${k}`).join(' ');
   console.log(`${name.padEnd(24)} cars ${traffic.cars.length}/${maxCars} mean ${(speedSum / n * 3.6).toFixed(1)} km/h · stuck>20s ${(100 * stuckFrames / n).toFixed(2)}% (max ${maxStuck.toFixed(0)} s, ${removedStuck} removed) · overlaps ${overlaps} · walkers ${people.walkers.length}, waiting ${(100 * waitSum / wn).toFixed(1)}%, crossing ${(100 * crossed / wn).toFixed(1)}% · hits ${hits} · NaN ${nan} · ${(ms / frames).toFixed(3)} ms/frame ${top ? '· worst lanes ' + top : ''}`);
+  console.log(`${''.padEnd(24)} going round: ${traffic.roundBus} times round a bus at its stop, ${traffic.roundOther} round something else`);
   console.log(`${''.padEnd(24)} lights: cars stood at red ${(100 * redFrames / n).toFixed(1)}% of the time, the longest wait ${maxRed.toFixed(0)} s`);
   for (const t of traces) console.log(`${''.padEnd(24)} stood long: ${t}`);
   console.log(`${''.padEnd(24)} buses: ${seen.size} on ${lines.size} lines, ${(busFrames / (frames / 15)).toFixed(1)} there at a time, mean ${busFrames ? (busSpeed / busFrames * 3.6).toFixed(1) : '–'} km/h, ${halts} halts at stops, stuck>20s ${busFrames ? (100 * busStuck / busFrames).toFixed(2) : '0'}%, ${people.boarded} people got on, ${people.alighted} off`);
+}
+
+// ---- a car left in the road (step 7.6): at each place, on the busiest lane that has another beside it, for three
+// simulated minutes. The others should go round it without touching it or each other.
+type Box = [number, number][];
+const boxOf = (c: { x: number; y: number; heading: number; halfLength: number; halfWidth: number }): Box => {
+  const s = Math.sin(c.heading), k = Math.cos(c.heading);
+  return [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, b]): [number, number] => [c.x + s * c.halfLength * a + k * c.halfWidth * b, c.y + k * c.halfLength * a - s * c.halfWidth * b]);
+};
+/** Do two boxes overlap? (Each is tried against the edges of both.) */
+const overlap = (A: Box, B: Box): boolean => {
+  for (const P of [A, B]) for (let i = 0; i < 4; i++) {
+    const nx = -(P[(i + 1) % 4][1] - P[i][1]), ny = P[(i + 1) % 4][0] - P[i][0];
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const p of A) { const d = p[0] * nx + p[1] * ny; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+    for (const p of B) { const d = p[0] * nx + p[1] * ny; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+    if (a1 < b0 + 0.02 || b1 < a0 + 0.02) return false;
+  }
+  return true;
+};
+const spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+for (const [name, cx, cy] of places) {
+  let lane = -1, score = 0;
+  for (let i = 0; i < nav.lanes.count; i++) {
+    if (nav.laneJunction[i] >= 0 || nav.laneBus[i] || nav.lanes.length[i] < 70 || (nav.laneLeft[i] === 0 && nav.laneRight[i] === 0)) continue;
+    const p = nav.lanes.at(i, nav.lanes.length[i] / 2, spot), d = Math.hypot(p.x - cx, p.y - cy);
+    if (d < 150 && nav.laneWeight[i] / (30 + d) > score) { score = nav.laneWeight[i] / (30 + d); lane = i; }
+  }
+  if (lane < 0) continue;
+  seed = 11;
+  const at = nav.lanes.length[lane] / 2, o = { ...nav.lanes.at(lane, at, spot) }, px = o.x, py = o.y;
+  const traffic = new TrafficSim(nav, random), people = new PeopleSim(nav, traffic, random), buses = new BusService(nav, traffic, random);
+  // The game gives a car as three discs along its length.
+  traffic.obstacles = [-1, 0, 1].map((k) => ({ x: o.x + o.dx * 1.6 * k, y: o.y + o.dy * 1.6 * k, r: 1, vx: 0, vy: 0 }));
+  const left = boxOf({ x: o.x, y: o.y, heading: Math.atan2(o.dx, o.dy), halfLength: 2.25, halfWidth: 0.9 });
+  traffic.populate(px, py, CARS, () => true, 4000);
+  people.populate(px, py, 60, 1, () => true, 4000);
+  const dt = 1 / 30, was = new Map<number, number>();
+  let past = 0, longest = 0, touched = 0, scraped = 0;
+  for (let f = 0; f < 3 * 60 * 30; f++) {
+    buses.update(dt, px, py, 12, (x, y) => Math.hypot(x - px, y - py) > 60);
+    traffic.populate(px, py, CARS, (x, y) => Math.hypot(x - px, y - py) > 60);
+    people.populate(px, py, 60, 1, (x, y) => Math.hypot(x - px, y - py) > 40);
+    traffic.update(dt);
+    people.update(dt);
+    for (const c of traffic.cars) {
+      if (c.lane !== lane) continue;
+      const before = was.get(c.id);
+      if (before !== undefined && before < at && c.s >= at) past++;
+      was.set(c.id, c.s);
+      if (c.s < at) longest = Math.max(longest, c.stuck);
+    }
+    if (f % 3) continue;
+    const boxes = traffic.cars.map(boxOf);
+    for (let i = 0; i < traffic.cars.length; i++) {
+      const a = traffic.cars[i];
+      if (Math.hypot(a.x - px, a.y - py) < 12 && overlap(boxes[i], left)) touched++;
+      for (let j = i + 1; j < traffic.cars.length; j++) {
+        const b = traffic.cars[j];
+        if ((a.passLane < 0 && b.passLane < 0) || Math.abs(a.z - b.z) > 2 || Math.hypot(a.x - b.x, a.y - b.y) > a.halfLength + b.halfLength + 1) continue;
+        if (overlap(boxes[i], boxes[j])) scraped++;
+      }
+    }
+  }
+  console.log(`${name.padEnd(24)} a car left in the road (lane ${lane}, ${nav.laneLeft[lane] === 2 ? 'oncoming traffic beside it' : 'a lane the same way beside it'}): ${past} cars got past, ` +
+    `the longest wait behind it ${longest.toFixed(0)} s, touched it ${touched} times, touched each other going round ${scraped} times`);
 }

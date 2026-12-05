@@ -166,9 +166,21 @@ up to the lights at Vake Park, two coming back), the arrows that keep a lane for
 kerb there. The line beside a bus lane is unbroken and the lane has BUS painted on it. People who get off a bus
 at an island in the middle of the avenue walk along it to the nearest crossing and wait there for their green.
 
+**Going round.** A car that comes up behind a bus standing at its stop, or behind a car you have left in the
+road, stops a little further back than in a queue and then drives round it: into the lane beside it when that
+runs the same way, otherwise over the middle of the street when nobody is coming the other way, nor about to
+turn in from the next junction. It waits for a gap in the lane beside it like any driver, taking a smaller one
+the longer it has stood, and comes back into its own lane beyond. On a street with one lane and nothing beside
+it (most one-way side streets) there is no way round and the cars wait, as they would. Nobody drives round a
+queue, a red light or a car that is only waiting to turn. A car is let into a junction only when there is room
+beyond it after those still rolling up to the queue there have stopped, so the queue behind a left car does not
+stand across the junction before it.
+
 `npm run check:traffic` runs both simulations for ten simulated minutes at each named place and prints the
 average speed, how long cars stood (time at a red light is counted apart), any overlaps, what the buses did, and
-for the first vehicles that stand two minutes what each was waiting for. `WHY=<lane number> npm run check:traffic`
+for the first vehicles that stand two minutes what each was waiting for. Then it leaves a car in a busy lane at
+each place for three minutes and counts how many got past it, how long the longest wait behind it was, and
+whether anybody touched it or each other on the way round (both must be 0). `WHY=<lane number> npm run check:traffic`
 adds what the cars standing on that lane were waiting for. The numbers at the top of `src/game/population.ts` set how
 many cars and people there are; those at the top of `src/game/trafficSim.ts` set how the cars drive.
 
