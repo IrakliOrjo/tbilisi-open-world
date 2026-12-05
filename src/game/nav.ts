@@ -8,11 +8,30 @@
 export interface NavFile {
   lanePoints: number;
   walkPoints: number;
-  lanes: { first: number[]; speed: number[]; rank: number[]; weight: number[]; junction: number[]; turn: number[]; tight: number[]; next: number[][]; conflicts: number[][]; conflictEnd: number[][] };
+  lanes: { first: number[]; speed: number[]; rank: number[]; weight: number[]; junction: number[]; turn: number[]; tight: number[]; bus?: number[]; exit?: number[]; next: number[][]; conflicts: number[][]; conflictEnd: number[][] };
   crossings: { marked: number[]; lanes: number[][] };
   paths: { first: number[]; a: number[]; b: number[]; kind: number[]; room: number[]; weight: number[]; crossing: number[] };
   walkNodes: number;
+  routes?: RouteFile[];
   stops: number[];
+}
+
+/** One direction of a bus line as the map file gives it (see NavRoute in pipeline/lib/nav.ts). */
+export interface RouteFile { ref: string; to: string; mini: number; headway: number; lanes: number[]; stops: number[] }
+
+/** A bus line through the area: the lanes it drives and where it stops along them. */
+export interface Route {
+  ref: string;
+  to: string;
+  mini: boolean;
+  /** Seconds between one bus and the next at the busiest hour. */
+  headway: number;
+  lanes: number[];
+  /** Distance from the start of the route to the start of each of its lanes, with the whole length last. */
+  start: Float32Array;
+  length: number;
+  /** Where it stops: which lane (its place in `lanes`), how far along it, and how far that is from the start of the route. */
+  stops: { index: number; s: number; at: number }[];
 }
 
 /** A point on a line and the way the line runs there. `y` is map north; `z` is height. */
@@ -85,6 +104,11 @@ export class Nav {
   readonly laneJunction: Int32Array;
   readonly laneTurn: Uint8Array;
   readonly laneTight: Uint8Array;
+  /** 1 for a lane only buses use. */
+  readonly laneBus: Uint8Array;
+  /** 1 for a lane that runs off the edge of the map: what drives off the end of it is gone. */
+  readonly laneExit: Uint8Array;
+  readonly routes: Route[];
   readonly laneNext: number[][];
   readonly lanePrev: number[][];
   readonly laneConflicts: number[][];
@@ -126,6 +150,9 @@ export class Nav {
     this.laneJunction = Int32Array.from(L.junction);
     this.laneTurn = Uint8Array.from(L.turn);
     this.laneTight = Uint8Array.from(L.tight);
+    this.laneBus = Uint8Array.from(L.bus ?? L.tight.map(() => 0));
+    this.laneExit = new Uint8Array(L.tight.length);
+    for (const i of L.exit ?? []) this.laneExit[i] = 1;
     this.laneNext = L.next;
     this.laneConflicts = L.conflicts;
     this.conflictEnd = L.conflicts.map((list, a) => list.map((_, k) => (L.conflictEnd[a]?.[k] ?? 1e4) / 10));
@@ -151,6 +178,13 @@ export class Nav {
     });
     for (const list of this.laneCrossings) list.sort((a, b) => a.s - b.s);
     this.stops = file.stops;
+    this.routes = (file.routes ?? []).map((r) => {
+      const start = new Float32Array(r.lanes.length + 1);
+      r.lanes.forEach((l, i) => { start[i + 1] = start[i] + this.lanes.length[l]; });
+      const stops: Route['stops'] = [];
+      for (let k = 0; k + 1 < r.stops.length; k += 2) stops.push({ index: r.stops[k], s: r.stops[k + 1] / 10, at: start[r.stops[k]] + r.stops[k + 1] / 10 });
+      return { ref: r.ref, to: r.to, mini: r.mini === 1, headway: r.headway, lanes: r.lanes, start, length: start[r.lanes.length], stops };
+    });
     this.bendSpeed = this.bends();
     this.index(this.lanes, this.laneCells, 14, (i) => (this.laneJunction[i] < 0 && this.lanes.length[i] > 12 ? this.laneWeight[i] : 0));
     this.index(this.paths, this.pathCells, 10, (i) => (this.pathKind[i] === PATH_CROSSING || this.pathKind[i] === PATH_LINK ? 0 : this.pathWeight[i]));
@@ -227,6 +261,26 @@ export class Nav {
         list.push({ line: i, s, weight: (w * len) / n });
       }
     }
+  }
+
+  /** The walkway nearest a point, within `reach` metres (no more than a few tens): which one and how far along; null when none is that near. `out` gets the spot. */
+  nearestPath(x: number, y: number, reach: number, out: Spot): { line: number; s: number; d: number } | null {
+    let best: { line: number; s: number; d: number } | null = null;
+    const span = Math.ceil((reach + 8) / CELL), cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+    for (let i = cx - span; i <= cx + span; i++) {
+      for (let j = cy - span; j <= cy + span; j++) {
+        for (const c of this.pathCells.get(`${i},${j}`) ?? []) {
+          // The marks on the grid are some metres apart: look a little either side of each.
+          for (let k = -5; k <= 5; k++) {
+            const s = Math.max(0, Math.min(this.paths.length[c.line], c.s + k));
+            const p = this.paths.at(c.line, s, out), d = Math.hypot(p.x - x, p.y - y);
+            if (d <= reach && (!best || d < best.d)) best = { line: c.line, s, d };
+          }
+        }
+      }
+    }
+    if (best) this.paths.at(best.line, best.s, out);
+    return best;
   }
 
   /**

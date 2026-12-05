@@ -14,6 +14,8 @@ import { chance } from './archetypes.ts';
 import type { FootprintIndex } from './archetypes.ts';
 import { COVER, coverAt } from './ground.ts';
 import type { Raster } from './ground.ts';
+import { islandAt } from './islands.ts';
+import type { Island } from './islands.ts';
 import type { Osm } from './osm.ts';
 import type { Projection } from './projection.ts';
 import { offsetLine } from './streets.ts';
@@ -25,7 +27,8 @@ export interface Tree { x: number; y: number; g: number; h: number; species: num
 export interface Lamp { x: number; y: number; g: number; heading: number; h: number }
 export interface Car { x: number; y: number; g: number; heading: number; pitch: number; type: number; color: number }
 export interface Furniture {
-  kind: 'bench' | 'bin' | 'fountain' | 'shelter' | 'stop' | 'gate' | 'awning' | 'table' | 'planter' | 'umbrella';
+  /** `island` is the shelter of a bus stop in the middle of an avenue: open to both sides. */
+  kind: 'bench' | 'bin' | 'fountain' | 'shelter' | 'island' | 'stop' | 'gate' | 'awning' | 'table' | 'planter' | 'umbrella';
   x: number; y: number;
   /** Radians clockwise from north: the way the thing faces. */
   heading: number;
@@ -50,6 +53,8 @@ export interface LifeInput {
   streets: Street[];
   areas: GbArea[];
   footIndex: FootprintIndex;
+  /** Bus-stop platforms in the middle of a carriageway. */
+  islands: Island[];
   H(x: number, y: number): number;
   cover: Raster;
   /** West, south, east, north of the built area, map metres. */
@@ -273,6 +278,15 @@ export function placeStreetLife(o: LifeInput): StreetLife {
     if (n.tags?.highway !== 'bus_stop') continue;
     const [x, y] = proj.toLocal(n.lon, n.lat);
     if (!inside(x, y)) continue;
+    // A stop on an island in the middle of the avenue: its shelter stands on the island, open to the buses on both sides.
+    const mid = islandAt(o.islands, x, y);
+    if (mid) {
+      if (stopSpots.near(mid.x, mid.y, 12)) continue;
+      stopSpots.add(mid.x, mid.y);
+      const { a, b } = mid.island;
+      furniture.push({ kind: 'island', x: mid.x, y: mid.y, heading: headingOf(b[1] - a[1], -(b[0] - a[0])), name: n.tags.name });
+      continue;
+    }
     const road = surfaces.nearest(x, y, ROAD);
     if (!road || stopSpots.near(x, y, 12)) continue;
     let ax = x - road.px, ay = y - road.py;

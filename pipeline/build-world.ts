@@ -29,6 +29,7 @@ import { buildBuilding, lookOf } from './lib/buildings.ts';
 import type { Paint, ShopName, SignSpot, Surroundings } from './lib/buildings.ts';
 import { Spacing, arcOf, lineAt, placeStreetLife } from './lib/streetlife.ts';
 import { bakeFurniture } from './lib/furniture.ts';
+import { findIslands } from './lib/islands.ts';
 import { loadLandmarks } from './lib/landmarks.ts';
 import { loadCafes } from './lib/cafes.ts';
 import { buildNav } from './lib/nav.ts';
@@ -156,6 +157,8 @@ for (const s of streets) {
   else if (s.kind === 'steps') addItem({ kind: 'steps', line: stepsOutline(s), half: 0, street: s });
   else addItem({ kind: s.dirt ? 'dirt' : 'path', line: s.pts, half: s.halfL, street: s });
 }
+// Bus-stop platforms in the middle of an avenue: raised like the sidewalks (their outlines join the ground below, once the lanes are known).
+const islands = findIslands(osm, proj, streets);
 // Mapped areas that are paved or water.
 for (const a of areas) {
   if (a.kind !== 'parking' && a.kind !== 'plaza' && a.kind !== 'water') continue;
@@ -399,7 +402,7 @@ console.log(`buildings: ${solid.length} in ${chunks.size} blocks, ${shopCount} m
 console.log('building types:', ARCHETYPES.map((a) => `${a.id} ${archCount[a.id] ?? 0}`).join(', '));
 
 // ---------------------------------------------------------------- street life (Phase 3)
-const life = placeStreetLife({ osm, proj, streets, areas, footIndex, H, cover, extent: [X0, Y0, X1, Y1], zebraNodes, gates });
+const life = placeStreetLife({ osm, proj, streets, areas, footIndex, islands, H, cover, extent: [X0, Y0, X1, Y1], zebraNodes, gates });
 // Café terraces written by hand: their awnings, tables and planters join the street furniture, their names the shop signs.
 const cafes = loadCafes(resolve(ROOT, 'districts', district.id, 'overrides/cafes.json'), footprints, proj, osmKey);
 life.furniture.push(...cafes.furniture);
@@ -539,11 +542,27 @@ console.log(`street life: ${life.trees.length} trees (plane ${bySpecies[0]}, bro
 // ---------------------------------------------------------------- lanes and walkways (Phase 7)
 const nav = buildNav({
   osm, streets, H, extent: [X0, Y0, X1, Y1], zebraNodes, curb: CURB,
-  stops: life.furniture.filter((f) => f.kind === 'shelter' || f.kind === 'stop').map((f) => ({ x: f.x, y: f.y, heading: f.heading })),
+  // An island's shelter has people waiting on both sides of it, each lot facing its own buses.
+  stops: life.furniture.flatMap((f) => f.kind === 'shelter' || f.kind === 'stop' ? [{ x: f.x, y: f.y, heading: f.heading }]
+    : f.kind === 'island' ? [0, Math.PI].map((turn) => ({ x: f.x + Math.sin(f.heading + turn) * 0.25, y: f.y + Math.cos(f.heading + turn) * 0.25, heading: f.heading + turn })) : []),
 });
 for (const line of nav.report) console.log(line);
 writeFileSync(resolve(ROOT, 'public/world', district.id, 'nav.json'), JSON.stringify(nav.file));
 writeFileSync(resolve(ROOT, 'public/world', district.id, 'nav.bin'), Buffer.from(nav.points.buffer));
+// The islands, trimmed so a bus in the lane beside one clears its kerb.
+const BUS_CLEAR = 1.55;
+for (const island of islands) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of island.ring) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  let region = ringRegion(island.ring);
+  for (const lane of nav.lanes) {
+    if (!lane.some(([x, y]) => x > x0 - 4 && x < x1 + 4 && y > y0 - 4 && y < y1 + 4)) continue;
+    region = difference(region, bufferLine(lane, BUS_CLEAR));
+  }
+  region = clean(region);
+  for (let ix = tileOf(x0 - SEARCH); ix <= tileOf(x1 + SEARCH); ix++) for (let iy = tileOf(y0 - SEARCH); iy <= tileOf(y1 + SEARCH); iy++) put(polyIndex, key(ix, iy), { kind: 'island', region });
+}
+console.log(`bus-stop islands: ${islands.length} (${islands.map((i) => `${Math.hypot(i.b[0] - i.a[0], i.b[1] - i.a[1]).toFixed(0)} m by ${(i.half * 2).toFixed(1)} m`).join(', ')})`);
 console.log(`nav: ${nav.file.lanePoints} lane points, ${nav.file.walkPoints} walkway points (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 
 // ---------------------------------------------------------------- build the tiles
@@ -596,9 +615,11 @@ for (const [ix, iy] of nearTiles) {
 
   // Carriageway, with rounded kerb corners where streets meet.
   const roadRaw = union(buffers('road'), mapped('parking'));
-  const C = clean(grow(grow(roadRaw, CORNER_RADIUS), -CORNER_RADIUS));
+  // (The islands where buses stop in the middle of an avenue are cut out of it, and stand raised like the sidewalks.)
+  const islandsHere = mapped('island');
+  const C = difference(clean(grow(grow(roadRaw, CORNER_RADIUS), -CORNER_RADIUS)), islandsHere);
   const Cg = grow(C, CURB_WIDTH);
-  const P = clean(union(buffers('pave'), buffers('sidewalk')));
+  const P = clean(union(buffers('pave'), buffers('sidewalk'), islandsHere));
   const T = union(...items.filter((it) => it.kind === 'steps').map((it) => rawRegion(it.line)));
   const W = mapped('water');
   const pathRaw = clean(union(buffers('path'), mapped('plaza')));

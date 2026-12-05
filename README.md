@@ -15,7 +15,7 @@ npm run dev              # http://localhost:5173
 ```
 
 - Game: http://localhost:5173
-- 2D debug map: http://localhost:5173/tools/map.html (needs `npm run build:greybox`)
+- 2D debug map: http://localhost:5173/tools/map.html (needs `npm run build:greybox`). Its "lanes", "walkways" and "bus routes" layers show what the cars, people and buses follow; `?layers=lanes,bus routes&x=…&y=…&zoom=…` opens it on a place.
 - Grey-box viewer: http://localhost:5173/tools/greybox.html (needs `npm run build:greybox`)
 - Renderer benchmark: http://localhost:5173/tools/bench.html
 - Character check: http://localhost:5173/tools/character.html
@@ -43,7 +43,8 @@ copies that as one line of text. The top-left panel always shows your position.
   - `lib/archetypes.ts` – decides which kind of Tbilisi building each footprint is
   - `lib/buildings.ts` – walls, roofs, balconies and wall clutter for one building; the colour palette
   - `lib/streetlife.ts` – where trees, lamps, benches, bus stops and parked cars go
-  - `lib/nav.ts` – the lanes cars follow and the walkways people follow, written to `nav.json` and `nav.bin`
+  - `lib/nav.ts` – the lanes cars follow, the bus lanes and bus routes, and the walkways people follow, written to `nav.json` and `nav.bin`
+  - `lib/islands.ts` – the bus-stop platforms in the middle of an avenue
   - `check-traffic.ts` – runs the traffic and pedestrians with nobody watching and reports jams and collisions
   - `lib/furniture.ts` – the shapes of benches, bins, drinking fountains, bus shelters and park gates
 - `src/game/` – the game: tile streaming, materials, physics, character, camera, sky
@@ -59,7 +60,7 @@ copies that as one line of text. The top-left panel always shows your position.
     `signs.ts` (shop signs and street name plates), `instancing.ts` (drawing one model thousands of times)
   - `light.ts` – street-lamp light at night, shared by every material
   - `population.ts` – ties the moving cars and the pedestrians to the player, the camera and the physics;
-    `nav.ts` reads the lanes and walkways, `trafficSim.ts` moves the cars, `peopleSim.ts` moves the walkers,
+    `nav.ts` reads the lanes and walkways, `trafficSim.ts` moves the cars and buses, `buses.ts` is the bus timetable, `peopleSim.ts` moves the walkers,
     `crowd.ts` draws all the walkers in two draw calls
 - `src/shared/` – code used by both the game and the pipeline
   - `facadeStyles.ts` – window sizes per building type and the meaning of the bytes stored on each wall
@@ -135,10 +136,25 @@ cars stop for people waiting, in turns, so a busy crossing does not hold the str
 people wait for a gap. Walkers keep to the right, step round the player and jump clear of the car the player drives.
 People wait at the bus stops. The nearest ten cars are solid; walkers are not.
 
-There are no traffic lights yet: junctions that have them in the real city work by give-way rules here.
+**Buses** run on their real lines. The build reads the bus lanes the map marks (on Chavchavadze Avenue the two
+middle lanes, with the stops on islands between them) and the route of every line through the area, and gives
+each route the lanes it drives and the places it stops. In the game every line has buses on it all along its
+route, most of them only counted; one becomes a real bus when it comes within about 250 m, out of sight. A bus
+shows its line number and where it is going, pulls up at each stop for some seconds while the people waiting
+there get on and one or two get off, and drives on. There are two models, the 12 m city bus (blue or green) and
+the blue minibus, both built in code like the cars. Cars keep out of the bus lanes. `src/game/buses.ts` is the
+timetable; the numbers at its top set how near a bus becomes real and how many there can be.
+
+Where junctions stand a few metres apart (the two sides of an avenue, the triangle at Vake Park) the short lanes
+between them count as part of the crossing: a car takes the whole way through in one go or waits outside it. A
+car that has stood at its line for twenty seconds is let in by the others.
+
+There are no traffic lights yet: junctions that have them in the real city work by give-way rules here. The
+junction at Vake Park is the one place where that still jams; it is waiting for its lights (step 7.5).
 
 `npm run check:traffic` runs both simulations for ten simulated minutes at each named place and prints the
-average speed, how long cars stood, and any overlaps. The numbers at the top of `src/game/population.ts` set how
+average speed, how long cars stood, any overlaps, what the buses did, and for the first vehicles that stand two
+minutes what each was waiting for. The numbers at the top of `src/game/population.ts` set how
 many cars and people there are; those at the top of `src/game/trafficSim.ts` set how the cars drive.
 
 ## Your own character

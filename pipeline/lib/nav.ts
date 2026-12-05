@@ -51,6 +51,10 @@ export interface NavFile {
     turn: number[];
     /** 1 where two cars only just pass each other. */
     tight: number[];
+    /** 1 for a lane kept for buses: a bus lane, or a turn made only by them. */
+    bus: number[];
+    /** The lanes that run off the edge of the map. */
+    exit: number[];
     next: number[][];
     /** For a curve inside a junction: the other curves there that cross or join it. */
     conflicts: number[][];
@@ -78,11 +82,29 @@ export interface NavFile {
     crossing: number[];
   };
   walkNodes: number;
+  routes: NavRoute[];
   /** Four numbers per bus stop: x, map y, height, heading. */
   stops: number[];
 }
 
-export interface Nav { file: NavFile; points: Float32Array; report: string[] }
+/** One direction of a bus line, as far as it runs through the built area. */
+export interface NavRoute {
+  /** The number on the front of the bus. */
+  ref: string;
+  /** Where it is going. */
+  to: string;
+  /** 0 a full-size bus, 1 a minibus. */
+  mini: number;
+  /** Seconds between one bus and the next. */
+  headway: number;
+  /** The lanes it drives, in order, curves through junctions included. */
+  lanes: number[];
+  /** Pairs: which of those lanes (its place in the list), and how far along it in tenths of a metre. */
+  stops: number[];
+}
+
+/** `lanes` are the lines cars and buses drive along, for whoever shapes the ground around them. */
+export interface Nav { file: NavFile; points: Float32Array; report: string[]; lanes: Pt[][] }
 
 // ---------------------------------------------------------------- small geometry
 const dist = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -196,23 +218,27 @@ class SegmentGrid<T> {
 // ---------------------------------------------------------------- lanes
 const RANK: Record<string, number> = {
   motorway: 6, trunk: 6, primary: 5, secondary: 4, tertiary: 3, unclassified: 2, residential: 2, living_street: 1,
-  motorway_link: 5.5, trunk_link: 5.5, primary_link: 4.5, secondary_link: 3.5, tertiary_link: 2.5,
+  motorway_link: 5.5, trunk_link: 5.5, primary_link: 4.5, secondary_link: 3.5, tertiary_link: 2.5, service: 1.5,
 };
 /** Speed limit in km/h where the map gives none. */
 const LIMIT: Record<string, number> = {
   motorway: 60, trunk: 60, primary: 50, secondary: 45, tertiary: 40, unclassified: 30, residential: 30, living_street: 15,
-  motorway_link: 40, trunk_link: 40, primary_link: 35, secondary_link: 35, tertiary_link: 30,
+  motorway_link: 40, trunk_link: 40, primary_link: 35, secondary_link: 35, tertiary_link: 30, service: 20,
 };
 /** How much traffic a street draws, against a main avenue. */
 const BUSY: Record<string, number> = {
   motorway: 1, trunk: 1, primary: 1, secondary: 0.8, tertiary: 0.55, unclassified: 0.2, residential: 0.2, living_street: 0.06,
-  motorway_link: 0.5, trunk_link: 0.5, primary_link: 0.5, secondary_link: 0.4, tertiary_link: 0.3,
+  motorway_link: 0.5, trunk_link: 0.5, primary_link: 0.5, secondary_link: 0.4, tertiary_link: 0.3, service: 0,
 };
 /** Width a row of parked cars takes from the carriageway, and the narrowest lane a car is given. */
 const PARKED = 2.1, MIN_LANE = 2.7;
 /** Lane points are at most this far apart, so a car's height follows the road. */
 const LANE_STEP = 4;
+/** A lane shorter than this between two junctions is part of the crossing, not a place to queue. */
+const SHORT_LANE = 30;
 const STRAIGHT = 0, LEFT = 1, RIGHT = 2;
+/** NAV_DEBUG=1 lists every place a bus route could not be followed. */
+const DEBUG = process.env.NAV_DEBUG === '1';
 
 interface Lane {
   pts: Pt[];
@@ -223,6 +249,8 @@ interface Lane {
   junction: number;
   turn: number;
   tight: boolean;
+  /** Buses only. */
+  bus: boolean;
   next: number[];
   conflicts: number[];
   conflictEnd: number[];
@@ -231,42 +259,92 @@ interface Lane {
   alive: boolean;
 }
 
+const tagNumber = (v: string | undefined): number | undefined => {
+  const n = Number(v);
+  return v !== undefined && v !== '' && Number.isFinite(n) ? n : undefined;
+};
+
+/**
+ * The bus lanes the map gives a street. `contra` is a lane on the left of a
+ * one-way street that buses drive against the traffic (the middle of
+ * Chavchavadze Avenue); `kerb` and `inner` are the outermost lanes going the
+ * street's own way, `backKerb` the kerb lane coming back on a two-way street;
+ * `all` is a street kept for buses altogether.
+ */
+function busLanes(s: Street): { all: boolean; contra: boolean; kerb: boolean; inner: boolean; backKerb: boolean } {
+  const t = s.tags;
+  const all = t.psv === 'designated' || t.bus === 'designated';
+  // "yes|yes|designated" lists the lanes from left to right, looking the way they run.
+  const ends = (v: string | undefined): [inner: boolean, kerb: boolean] | null => {
+    const p = v?.split('|');
+    return p && p.length > 1 ? [p[0] === 'designated', p[p.length - 1] === 'designated'] : null;
+  };
+  const backward = (tagNumber(t['lanes:psv:backward']) ?? 0) > 0 || t['bus:lanes:backward'] !== undefined || t['psv:lanes:backward'] !== undefined;
+  if (s.oneway) {
+    const contra = t['busway:left'] === 'opposite_lane' || ((t['oneway:psv'] === 'no' || t['oneway:bus'] === 'no') && backward);
+    const marked = ends(t['bus:lanes:forward'] ?? t['psv:lanes:forward'] ?? t['bus:lanes'] ?? t['psv:lanes']);
+    if (marked) return { all, contra, inner: marked[0], kerb: marked[1], backKerb: false };
+    const forward = tagNumber(t['lanes:psv:forward']) ?? (contra ? 0 : tagNumber(t['lanes:psv']) ?? 0);
+    const inner = t['busway:left'] === 'lane';
+    return { all, contra, inner, kerb: t['busway:right'] === 'lane' || t.busway === 'lane' || (forward > 0 && !inner), backKerb: false };
+  }
+  const fwd = ends(t['bus:lanes:forward'] ?? t['psv:lanes:forward']), back = ends(t['bus:lanes:backward'] ?? t['psv:lanes:backward']);
+  return {
+    all, contra: false, inner: false,
+    kerb: fwd ? fwd[1] : (tagNumber(t['lanes:psv:forward']) ?? 0) > 0 || t['busway:right'] === 'lane' || t.busway === 'lane',
+    backKerb: back ? back[1] : (tagNumber(t['lanes:psv:backward']) ?? 0) > 0 || t['busway:left'] === 'lane' || t.busway === 'lane',
+  };
+}
+
 /**
  * Where the lanes of a street run, as distances left of the line it is drawn
  * along: those going the way it is drawn, then those coming back. Each list
  * starts with the lane nearest the kerb on its own right-hand side.
  */
-function layout(s: Street): { fwd: number[]; back: number[]; tight: boolean } | null {
-  const parked = kerbParking(s);
+function layout(s: Street): { fwd: number[]; back: number[]; fwdBus: boolean[]; backBus: boolean[]; tight: boolean } | null {
+  const parked = kerbParking(s), bus = busLanes(s);
+  /** Which of `n` lanes going one way are bus lanes: never all of them, unless the street is for buses alone. */
+  const flags = (n: number, kerb: boolean, inner: boolean): boolean[] => {
+    const out = Array.from({ length: n }, () => bus.all);
+    if (n >= 2 && kerb) out[0] = true;
+    if (n >= 2 && inner && !(kerb && n === 2)) out[n - 1] = true;
+    return out;
+  };
   const a = -(s.halfR - (parked.includes(-1) ? PARKED : 0)), b = s.halfL - (parked.includes(1) ? PARKED : 0);
   const free = b - a;
   const even = (from: number, to: number, n: number): number[] => Array.from({ length: n }, (_, k) => from + ((k + 0.5) * (to - from)) / n);
   const fits = (list: number[]): boolean => list.every((d) => d - 1.3 >= a && d + 1.3 <= b);
   if (s.oneway) {
     if (free < 2.4) return null;
-    const n = Math.max(1, Math.min(s.lanes, Math.floor(free / MIN_LANE)));
+    // A bus lane against the traffic is one of the street's lanes, the leftmost.
+    const want = bus.contra ? Math.max(1, tagNumber(s.tags['lanes:forward']) ?? s.lanes - 1) + 1 : s.lanes;
+    const n = Math.max(1, Math.min(want, Math.floor(free / MIN_LANE)));
+    const contra = bus.contra && n >= 2 ? 1 : 0;
     // Between the painted lines where there is room for that; otherwise the free width is shared out evenly.
-    const painted = Array.from({ length: s.lanes }, (_, k) => (k + 0.5 - s.lanes / 2) * LANE_WIDTH);
-    return { fwd: n === s.lanes && fits(painted) ? painted : even(a, b, n), back: [], tight: false };
+    const painted = Array.from({ length: want }, (_, k) => (k + 0.5 - want / 2) * LANE_WIDTH);
+    const across = n === want && fits(painted) ? painted : even(a, b, n);
+    return { fwd: across.slice(0, n - contra), back: across.slice(n - contra), fwdBus: flags(n - contra, bus.kerb, bus.inner), backBus: contra ? [true] : [], tight: false };
   }
   // Too narrow for two cars to pass: left to people on foot.
   if (free < 3.7) return null;
   const each = Math.max(1, Math.min(Math.floor(Math.max(2, s.lanes) / 2), Math.floor(free / 2 / MIN_LANE)));
   const painted = Array.from({ length: each }, (_, k) => -(each - k - 0.5) * LANE_WIDTH);
-  if (each * 2 === s.lanes && fits(painted) && fits(painted.map((d) => -d))) return { fwd: painted, back: painted.map((d) => -d), tight: false };
+  const fwdBus = flags(each, bus.kerb, false), backBus = flags(each, bus.backKerb, false);
+  if (each * 2 === s.lanes && fits(painted) && fits(painted.map((d) => -d))) return { fwd: painted, back: painted.map((d) => -d), fwdBus, backBus, tight: false };
   const mid = (a + b) / 2;
-  return { fwd: even(a, mid, each), back: even(mid, b, each).reverse(), tight: free / (2 * each) < MIN_LANE };
+  return { fwd: even(a, mid, each), back: even(mid, b, each).reverse(), fwdBus, backBus, tight: free / (2 * each) < MIN_LANE };
 }
 
-interface Section { id: number; s: Street; pts: Pt[]; n0: number; n1: number; len: number }
+interface Section { id: number; s: Street; pts: Pt[]; n0: number; n1: number; /** Where along the street's points it starts and ends. */ i0: number; i1: number; len: number }
 interface End { sec: Section; atStart: boolean; away: Pt; trim: number }
 /** One direction of travel along a section. */
-interface Approach { sec: Section; forward: boolean; raw: Pt[][]; lanes: number[]; tight: boolean }
+interface Approach { sec: Section; forward: boolean; raw: Pt[][]; lanes: number[]; bus: boolean[]; tight: boolean }
 
-function buildLanes(o: NavInput, report: string[]): Lane[] {
+function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: NavRoute[] } {
   const { osm, H } = o;
   const [X0, Y0, X1, Y1] = o.extent;
-  const traffic = o.streets.filter((s) => s.kind === 'drive' && RANK[s.cls] !== undefined);
+  // Yard lanes carry no traffic, but the short links kept for buses do.
+  const traffic = o.streets.filter((s) => s.kind === 'drive' && RANK[s.cls] !== undefined && (s.cls !== 'service' || busLanes(s).all));
   const layouts = new Map<Street, NonNullable<ReturnType<typeof layout>>>();
   for (const s of traffic) {
     const l = layout(s);
@@ -283,7 +361,7 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
       if (i < s.pts.length - 1 && used.get(s.nodeIds[i])! < 2) continue;
       const pts = s.pts.slice(from, i + 1);
       const arc = arcOf(pts);
-      if (arc[arc.length - 1] > 0.5) sections.push({ id: sections.length, s, pts, n0: s.nodeIds[from], n1: s.nodeIds[i], len: arc[arc.length - 1] });
+      if (arc[arc.length - 1] > 0.5) sections.push({ id: sections.length, s, pts, n0: s.nodeIds[from], n1: s.nodeIds[i], i0: from, i1: i, len: arc[arc.length - 1] });
       from = i;
     }
   }
@@ -303,8 +381,8 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
   const approaches = new Map<string, Approach>();
   for (const sec of sections) {
     const l = layouts.get(sec.s)!;
-    if (l.fwd.length) approaches.set(`${sec.id}f`, { sec, forward: true, raw: l.fwd.map((d) => shifted(sec.pts, d)), lanes: [], tight: l.tight });
-    if (l.back.length) approaches.set(`${sec.id}b`, { sec, forward: false, raw: l.back.map((d) => shifted(sec.pts, d).reverse()), lanes: [], tight: l.tight });
+    if (l.fwd.length) approaches.set(`${sec.id}f`, { sec, forward: true, raw: l.fwd.map((d) => shifted(sec.pts, d)), lanes: [], bus: l.fwdBus, tight: l.tight });
+    if (l.back.length) approaches.set(`${sec.id}b`, { sec, forward: false, raw: l.back.map((d) => shifted(sec.pts, d).reverse()), lanes: [], bus: l.backBus, tight: l.tight });
   }
   /** The traffic that reaches a node along a section, and the traffic that leaves it. */
   const arriving = (e: End): Approach | undefined => approaches.get(`${e.sec.id}${e.atStart ? 'b' : 'f'}`);
@@ -315,14 +393,16 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
   for (const [node, list] of ends) {
     if (list.length === 2 && list[0].away[0] * list[1].away[0] + list[0].away[1] * list[1].away[1] < -0.9) {
       // One street carrying on. If its lanes line up, they are joined end to end.
-      let fits = true;
+      let fits = true, merge = false;
       for (const [a, b] of [[list[0], list[1]], [list[1], list[0]]]) {
         const A = arriving(a), B = leaving(b);
         if (!A || !B) continue;
         if (A.raw.length !== B.raw.length || A.raw.some((line, k) => dist(line[line.length - 1], B.raw[k][0]) > 0.4)) fits = false;
+        // Where a bus lane begins or ends, the cars beside it need room to move over.
+        else if (A.bus.some((v, k) => v !== B.bus[k])) { fits = false; merge = true; }
       }
       if (fits) { through.add(node); continue; }
-      for (const e of list) e.trim = 3;
+      for (const e of list) e.trim = merge ? 12 : 3;
       continue;
     }
     for (const e of list) {
@@ -358,7 +438,8 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
   for (const ap of approaches.values()) {
     const { sec } = ap, s = sec.s;
     const e0 = endOf.get(`${sec.id}${ap.forward ? 'a' : 'b'}`)!, e1 = endOf.get(`${sec.id}${ap.forward ? 'b' : 'a'}`)!;
-    for (const raw of ap.raw) {
+    const general = ap.bus.filter((v) => !v).length;
+    ap.raw.forEach((raw, k) => {
       const arc = arcOf(raw), total = arc[arc.length - 1];
       let t0 = e0.trim, t1 = e1.trim;
       // A lane always keeps a metre of its own.
@@ -367,10 +448,10 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
       ap.lanes.push(lanes.length);
       lanes.push({
         // Three lanes do not carry three times the cars of one.
-        pts, z: pts.map((p) => heightOn(s, p)), speed: limit(s) * (ap.tight ? 0.75 : 1), rank: RANK[s.cls] * 2 + 1, weight: BUSY[s.cls] / Math.sqrt(ap.raw.length), junction: -1,
-        turn: STRAIGHT, tight: ap.tight, next: [], conflicts: [], conflictEnd: [], from: -1, alive: true,
+        pts, z: pts.map((p) => heightOn(s, p)), speed: limit(s) * (ap.tight ? 0.75 : 1), rank: RANK[s.cls] * 2 + 1, weight: ap.bus[k] ? 0 : BUSY[s.cls] / Math.sqrt(general), junction: -1,
+        turn: STRAIGHT, tight: ap.tight, bus: ap.bus[k], next: [], conflicts: [], conflictEnd: [], from: -1, alive: true,
       });
-    }
+    });
   }
 
   // Turns the map forbids: "from this street, through this point, not into that one" (or only into that one).
@@ -391,10 +472,11 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
   // Joining the lanes across each node.
   const junctionOf = new Map<number, number>();
   let joined = 0;
-  const connect = (from: number, to: number, node: number, turn: number, rank: number): void => {
+  /** Joins two lanes across a node with a curve, and gives the curve's number (-1 when they meet end to end and need none). */
+  const connect = (from: number, to: number, node: number, turn: number, rank: number, busOnly = false): number => {
     const A = lanes[from], B = lanes[to];
     const p0 = A.pts[A.pts.length - 1], p3 = B.pts[0], span = dist(p0, p3);
-    if (span < 0.3) { A.next.push(to); return; }
+    if (span < 0.3) { A.next.push(to); return -1; }
     const d0 = endDirection(A.pts, false, 3), d1 = endDirection(B.pts, true, 3), k = span * 0.4;
     const n = Math.max(2, Math.ceil(span / 1.5)), pts: Pt[] = [];
     for (let i = 0; i <= n; i++) {
@@ -409,9 +491,11 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
     A.next.push(lanes.length);
     lanes.push({
       pts, z: pts.map((p, i) => (onDeck ? z0 + ((z3 - z0) * i) / n : H(p[0], p[1]))), speed: Math.min(A.speed, B.speed), rank, weight: 0, junction: j,
-      turn, tight: A.tight || B.tight, next: [to], conflicts: [], conflictEnd: [], from, alive: true,
+      // A curve into a bus lane is for buses, whichever lane it leaves.
+      turn, tight: A.tight || B.tight, bus: busOnly || B.bus, next: [to], conflicts: [], conflictEnd: [], from, alive: true,
     });
     joined++;
+    return lanes.length - 1;
   };
   for (const [node, list] of ends) {
     for (const a of list) {
@@ -432,18 +516,35 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
       }
       if (!moves.length) continue;
       const n = A.lanes.length, rank = RANK[a.sec.s.cls] * 2;
-      const linked = new Set<number>();
-      const link = (i: number, m: { B: Approach; turn: number }, j: number): void => {
+      const linked = new Set<number>(), made = new Set<string>();
+      const link = (i: number, m: { B: Approach; turn: number }, want: number): void => {
+        // A car lane leads into a car lane and a bus lane into a bus lane, wherever the street ahead has one of that kind.
+        let j = want;
+        if (!through.has(node) && m.B.bus[j] !== A.bus[i]) {
+          let best = -1;
+          m.B.bus.forEach((v, k) => { if (v === A.bus[i] && (best < 0 || Math.abs(k - want) < Math.abs(best - want))) best = k; });
+          if (best >= 0) j = best;
+        }
+        const key = `${i}>${m.B.lanes[j]}`;
+        if (made.has(key)) return;
+        made.add(key);
         linked.add(i);
         if (through.has(node)) lanes[A.lanes[i]].next.push(m.B.lanes[j]);
         else connect(A.lanes[i], m.B.lanes[j], node, m.turn, rank + (m.turn === LEFT ? 0 : 1));
       };
+      // The outermost lanes that cars may use: they turn from these when the very outermost is a bus lane.
+      const kerbCar = A.bus.indexOf(false), innerCar = A.bus.lastIndexOf(false);
       for (const m of moves) {
         const out = m.B.lanes.length;
         // Straight on from every lane; right from the kerb lane, left from the lane by the middle.
         if (m.turn === STRAIGHT) for (let i = 0; i < n; i++) link(i, m, Math.min(i, out - 1));
-        else if (m.turn === RIGHT) link(0, m, 0);
-        else link(n - 1, m, out - 1);
+        else if (m.turn === RIGHT) {
+          link(0, m, 0);
+          if (kerbCar > 0) link(kerbCar, m, 0);
+        } else {
+          link(n - 1, m, out - 1);
+          if (innerCar >= 0 && innerCar < n - 1) link(innerCar, m, out - 1);
+        }
       }
       // A lane left with nowhere to go (the middle lane where the street ends in a T) takes whichever turn is nearer.
       for (let i = 0; i < n; i++) {
@@ -455,16 +556,201 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
     }
   }
 
-  // A lane that leads nowhere would strand its cars: such lanes are taken out, and then the ones that led only to them.
+  // ---- bus routes: for each one, the lanes it drives through the built area and the places it stops
+  const routes: NavRoute[] = [];
+  const onRoute = new Set<number>();
+  let busCurves = 0, routeKm = 0, routesSeen = 0, stopsPlaced = 0;
+  {
+    const streetOf = new Map<number, Street>();
+    for (const s of layouts.keys()) streetOf.set(s.id, s);
+    const sectionsOf = new Map<Street, Section[]>();
+    for (const sec of sections) {
+      const list = sectionsOf.get(sec.s);
+      if (list) list.push(sec); else sectionsOf.set(sec.s, [sec]);
+    }
+    const lengths = new Map<number, number>();
+    const lengthOf = (i: number): number => {
+      let v = lengths.get(i);
+      if (v === undefined) lengths.set(i, (v = arcOf(lanes[i].pts).at(-1)!));
+      return v;
+    };
+    const startNode = (ap: Approach): number => (ap.forward ? ap.sec.n0 : ap.sec.n1), endNode = (ap: Approach): number => (ap.forward ? ap.sec.n1 : ap.sec.n0);
+    /** The curve that already joins two lanes, -1 when they meet end to end, undefined when nothing joins them. */
+    const joint = (x: number, y: number): number | undefined => {
+      if (lanes[x].next.includes(y)) return -1;
+      return lanes[x].next.find((c) => lanes[c].junction >= 0 && lanes[c].next[0] === y);
+    };
+
+    for (const r of osm.relations) {
+      const t = r.tags;
+      if (t?.type !== 'route' || t.route !== 'bus' || !t.ref) continue;
+      routesSeen++;
+      // The streets of the route in order, each driven from one of its points to another: stretches of lanes that follow on from each other.
+      const members = r.members.filter((m) => m.type === 'way' && !/platform|stop/.test(m.role));
+      const ways = members.map((m) => streetOf.get(m.ref));
+      const runs: Approach[][] = [];
+      let run: Approach[] = [], at: number | null = null;
+      const cut = (why?: string): void => {
+        if (run.length) { runs.push(run); if (why && DEBUG) console.log(`  route ${t.ref}: broken, ${why}`); }
+        run = [];
+      };
+      for (let k = 0; k < ways.length; k++) {
+        const s = ways[k], next = ways[k + 1];
+        if (!s) {
+          const w = osm.ways.get(members[k].ref);
+          cut(w ? `way ${w.id} (${w.tags?.highway}${w.tags?.tunnel ? ', tunnel' : ''}, ${w.tags?.['name:en'] ?? w.tags?.name ?? 'no name'}) carries no traffic here` : undefined);
+          at = null;
+          continue;
+        }
+        const ids = s.nodeIds, last = ids.length - 1, closed = ids[0] === ids[last];
+        const shared: number[] = [];
+        if (next) ids.forEach((id, i) => { if (next.nodeIds.includes(id)) shared.push(i); });
+        let ie = at === null ? -1 : ids.indexOf(at);
+        if (at !== null && ie < 0) cut(`way ${s.id} does not start where the one before ended`);
+        let ix: number;
+        if (ie < 0) {
+          // The first street of a stretch: it is driven towards the next one, from its far end.
+          if (!shared.length) { at = null; continue; }
+          ix = shared[shared.length - 1] === last ? last : shared[0];
+          ie = ix === 0 ? last : 0;
+        } else if (shared.length) {
+          const ahead = shared.filter((i) => i !== ie);
+          // Round a roundabout: out at the first exit that comes up. Otherwise the shared point farthest along.
+          if (closed) ix = (ahead.find((i) => i > ie) ?? ahead[0] ?? ie);
+          else ix = ahead.length ? ahead.reduce((b, i) => (Math.abs(i - ie) > Math.abs(b - ie) ? i : b)) : ie;
+        } else ix = ie === last ? 0 : last;
+        const parts: [number, number][] = closed && ix <= ie ? [[ie, last], [0, ix]] : [[ie, ix]];
+        for (const [i, j] of parts) {
+          if (i === j) continue;
+          const forward = j > i, lo = Math.min(i, j), hi = Math.max(i, j);
+          const secs = (sectionsOf.get(s) ?? []).filter((sec) => sec.i0 >= lo && sec.i1 <= hi).sort((p, q) => (forward ? p.i0 - q.i0 : q.i0 - p.i0));
+          for (const sec of secs) {
+            const ap = approaches.get(`${sec.id}${forward ? 'f' : 'b'}`);
+            if (!ap) { cut(`way ${s.id} (${s.nameEn ?? s.cls}) has no lane going ${forward ? 'forward' : 'backward'}`); continue; }
+            if (run.length && endNode(run[run.length - 1]) !== startNode(ap)) cut(`way ${s.id} is not joined to the stretch before`);
+            run.push(ap);
+          }
+        }
+        at = ids[ix];
+        if (next && !shared.length) { cut(`way ${s.id} and way ${next.id} do not meet`); at = null; }
+      }
+      cut();
+
+      // Where the route stops: the stop signs and platforms listed with it.
+      const halts: Pt[] = [];
+      for (const m of r.members) {
+        if (m.type === 'node') {
+          const n = osm.nodes.get(m.ref), p = osm.pos(m.ref);
+          if (n && p && (/stop|platform/.test(m.role) || n.tags?.highway === 'bus_stop')) halts.push(p);
+        } else if (m.type === 'way' && /platform/.test(m.role)) {
+          const w = osm.ways.get(m.ref), line = w ? osm.line(w) : [];
+          if (line.length) halts.push(line[Math.floor(line.length / 2)]);
+        }
+      }
+
+      for (const aps of runs) {
+        if (aps.reduce((d, ap) => d + ap.sec.len, 0) < 300) continue;
+        // Which lane of each stretch: a bus lane where there is one, else the kerb lane, changing lane only where the
+        // junctions already allow it. Where they do not, the bus gets a curve of its own, and those are kept few.
+        const laneCost = (ap: Approach, i: number): number => (ap.bus[i] ? 0 : 0.25 + 0.1 * i);
+        let cost = aps[0].lanes.map((_, i) => laneCost(aps[0], i));
+        const back: number[][] = [];
+        for (let k = 1; k < aps.length; k++) {
+          const A = aps[k - 1], B = aps[k], joined = through.has(endNode(A));
+          const nextCost: number[] = [], from: number[] = [];
+          B.lanes.forEach((y, j) => {
+            let best = Infinity, arg = 0;
+            A.lanes.forEach((x, i) => {
+              const step = joint(x, y) !== undefined ? 0 : joined ? Infinity : 1 + 0.05 * Math.abs(i - j);
+              if (cost[i] + step < best) { best = cost[i] + step; arg = i; }
+            });
+            nextCost.push(best + laneCost(B, j));
+            from.push(arg);
+          });
+          cost = nextCost;
+          back.push(from);
+        }
+        let j = cost.indexOf(Math.min(...cost));
+        if (!Number.isFinite(cost[j])) continue;
+        const chosen: number[] = [];
+        for (let k = aps.length - 1; k >= 0; k--) {
+          chosen.unshift(aps[k].lanes[j]);
+          if (k > 0) j = back[k - 1][j];
+        }
+        const list: number[] = [chosen[0]];
+        for (let k = 1; k < chosen.length; k++) {
+          const x = chosen[k - 1], y = chosen[k];
+          let c = joint(x, y);
+          if (c === undefined) {
+            const d0 = endDirection(lanes[x].pts, false, 3), d1 = endDirection(lanes[y].pts, true, 3);
+            const angle = Math.atan2(d0[0] * d1[1] - d0[1] * d1[0], d0[0] * d1[0] + d0[1] * d1[1]);
+            const turn = Math.abs(angle) < 0.7 ? STRAIGHT : angle > 0 ? LEFT : RIGHT;
+            c = connect(x, y, endNode(aps[k - 1]), turn, lanes[x].rank - 1 + (turn === LEFT ? 0 : 1), true);
+            if (c >= 0) busCurves++;
+          }
+          if (c >= 0) list.push(c);
+          list.push(y);
+        }
+
+        // Each stop is put on the route at the point nearest to it, taking the stops in the order the route lists them.
+        const cum: number[] = [0];
+        for (const i of list) cum.push(cum[cum.length - 1] + lengthOf(i));
+        const stops: number[] = [];
+        let cursor = 0, lastAt = -100;
+        for (const h of halts) {
+          let best: { q: number; s: number; d: number } | null = null;
+          for (let q = cursor; q < list.length; q++) {
+            if (best && cum[q] - cum[best.q] > 120) break;
+            const l = lanes[list[q]];
+            if (l.junction >= 0) continue;
+            let run = 0;
+            for (let i = 1; i < l.pts.length; i++) {
+              const a = l.pts[i - 1], b = l.pts[i], ex = b[0] - a[0], ey = b[1] - a[1], len = Math.hypot(ex, ey) || 1;
+              const u = Math.max(0, Math.min(1, ((h[0] - a[0]) * ex + (h[1] - a[1]) * ey) / (len * len)));
+              const d = Math.hypot(h[0] - a[0] - ex * u, h[1] - a[1] - ey * u);
+              if (d < 30 && (!best || d < best.d)) best = { q, s: run + u * len, d };
+              run += len;
+            }
+          }
+          if (!best) continue;
+          const len = lengthOf(list[best.q]), edge = Math.min(7, len / 2);
+          const sAt = Math.max(edge, Math.min(len - edge, best.s)), along = cum[best.q] + sAt;
+          cursor = best.q;
+          // The sign and the platform of one stop are both listed: one halt serves them.
+          if (along - lastAt < 40) continue;
+          lastAt = along;
+          stops.push(best.q, Math.round(sAt * 10));
+        }
+
+        const name = t['name:en'] ?? t.name ?? '', timed = /^(\d+):(\d+)/.exec(t.interval ?? t.headway ?? '');
+        const mini = /^minibus/i.test(name) || t.colour === 'blue';
+        routes.push({
+          ref: t.ref, to: t['to:en'] ?? t.to ?? name.replace(/^.*→\s*/, ''), mini: mini ? 1 : 0,
+          headway: timed ? Number(timed[1]) * 3600 + Number(timed[2]) * 60 : mini ? 720 : 600, lanes: list, stops,
+        });
+        for (const i of list) onRoute.add(i);
+        routeKm += cum[cum.length - 1] / 1000;
+        stopsPlaced += stops.length / 2;
+      }
+    }
+  }
+
+  // A lane that leads nowhere would strand its cars: such lanes are taken out, and then the ones that led only to
+  // them. So are lanes that lead only into bus lanes. A lane like that which a bus route uses stays, for buses alone.
   const atEdge = (p: Pt): boolean => p[0] < X0 + 30 || p[0] > X1 - 30 || p[1] < Y0 + 30 || p[1] > Y1 - 30;
   let removed = 0;
   for (let changed = true; changed;) {
     changed = false;
-    for (const l of lanes) {
-      if (!l.alive) continue;
+    lanes.forEach((l, i) => {
+      if (!l.alive) return;
       l.next = l.next.filter((n) => lanes[n].alive);
-      if (l.next.length === 0 && !atEdge(l.pts[l.pts.length - 1])) { l.alive = false; changed = true; removed++; }
-    }
+      if (atEdge(l.pts[l.pts.length - 1])) return;
+      const stranded = l.next.length === 0 || (!l.bus && l.next.every((n) => lanes[n].bus));
+      if (!stranded) return;
+      if (onRoute.has(i)) {
+        if (!l.bus) { l.bus = true; l.weight = 0; changed = true; }
+      } else if (l.next.length === 0 || !l.bus) { l.alive = false; changed = true; removed++; }
+    });
   }
 
   // Curves in the same junction that come within a car's width of each other cannot be driven at the same time.
@@ -481,26 +767,50 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
     if (!p) fine.set(i, (p = densify(lanes[i].pts, 0.8)));
     return p;
   };
-  let conflicts = 0;
+  let conflicts = 0, crossed = 0;
+  /** Notes that two lanes cannot be driven at the same time, if they come within a car's width of each other. */
+  const meet = (x: number, y: number): boolean => {
+    const a = lanes[x], b = lanes[y], pa = sampled(x), pb = sampled(y);
+    // The last point on each that is within a car's width of the other.
+    let lastA = -1, lastB = -1;
+    for (let i = 0; i < pa.length; i++) for (let j = 0; j < pb.length; j++) if (dist(pa[i], pb[j]) < 1.7) { lastA = Math.max(lastA, i); lastB = Math.max(lastB, j); }
+    if (lastA < 0) return false;
+    const along = (p: Pt[], i: number): number => { let d = 0; for (let k = 1; k <= i; k++) d += dist(p[k], p[k - 1]); return d; };
+    a.conflicts.push(y); a.conflictEnd.push(along(pa, lastA));
+    b.conflicts.push(x); b.conflictEnd.push(along(pb, lastB));
+    return true;
+  };
   for (const list of byJunction.values()) {
     for (let x = 0; x < list.length; x++) {
       for (let y = x + 1; y < list.length; y++) {
-        const a = lanes[list[x]], b = lanes[list[y]];
         // Two curves out of one lane part company; the cars on them were already in line.
-        if (a.from === b.from) continue;
-        const pa = sampled(list[x]), pb = sampled(list[y]);
-        // The last point on each curve that is within a car's width of the other.
-        let lastA = -1, lastB = -1;
-        for (let i = 0; i < pa.length; i++) for (let j = 0; j < pb.length; j++) if (dist(pa[i], pb[j]) < 1.7) { lastA = Math.max(lastA, i); lastB = Math.max(lastB, j); }
-        if (lastA < 0) continue;
-        const along = (p: Pt[], i: number): number => { let d = 0; for (let k = 1; k <= i; k++) d += dist(p[k], p[k - 1]); return d; };
-        a.conflicts.push(list[y]); a.conflictEnd.push(along(pa, lastA));
-        b.conflicts.push(list[x]); b.conflictEnd.push(along(pb, lastB));
-        conflicts++;
+        if (lanes[list[x]].from === lanes[list[y]].from) continue;
+        if (meet(list[x], list[y])) conflicts++;
       }
     }
   }
-
+  // Junctions that stand a few metres apart (the corners of a triangle of slip roads, the two sides of an avenue)
+  // work as one big junction: the short lanes between them cross each other and the curves of the next junction
+  // along. Those crossings are noted too, so a car takes the whole way through in one go or waits outside.
+  const near: { i: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+  lanes.forEach((l, i) => {
+    if (!l.alive || (l.junction < 0 && arcOf(l.pts).at(-1)! >= SHORT_LANE)) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of l.pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+    near.push({ i, x0: x0 - 1.7, y0: y0 - 1.7, x1, y1 });
+  });
+  near.sort((a, b) => a.x0 - b.x0);
+  for (let x = 0; x < near.length; x++) {
+    const A = near[x], a = lanes[A.i];
+    for (let y = x + 1; y < near.length && near[y].x0 <= A.x1; y++) {
+      const B = near[y], b = lanes[B.i];
+      if (B.y0 > A.y1 || A.y0 > B.y1) continue;
+      // Curves of one junction were looked at above; lanes that follow one another are one way, not two.
+      if (a.junction >= 0 && a.junction === b.junction) continue;
+      if (a.next.includes(B.i) || b.next.includes(A.i)) continue;
+      if (meet(A.i, B.i)) crossed++;
+    }
+  }
   // Renumber without the lanes taken out.
   const renumber = new Map<number, number>();
   const kept: Lane[] = [];
@@ -511,17 +821,21 @@ function buildLanes(o: NavInput, report: string[]): Lane[] {
     l.conflicts = l.conflicts.filter((n) => renumber.has(n)).map((n) => renumber.get(n)!);
     l.from = renumber.get(l.from) ?? -1;
   }
-  let length = 0, tight = 0;
+  for (const r of routes) r.lanes = r.lanes.map((n) => renumber.get(n)!);
+  let length = 0, tight = 0, busLength = 0;
   for (const l of kept) {
     if (l.junction >= 0) continue;
     const len = arcOf(l.pts).at(-1)!;
     length += len;
     if (l.tight) tight += len;
+    if (l.bus) busLength += len;
   }
   report.push(`lanes: ${kept.filter((l) => l.junction < 0).length} along ${sections.length} stretches of street (${(length / 1000).toFixed(1)} km, ${(tight / 1000).toFixed(1)} km of it narrow), ` +
-    `${joined} curves through ${byJunction.size} junctions, ${conflicts} pairs of curves that cross, ${removed} dead-end lanes left out, ` +
+    `${joined} curves through ${byJunction.size} junctions, ${conflicts} pairs of curves that cross (and ${crossed} more pairs between junctions close together), ${removed} dead-end lanes left out, ` +
     `${traffic.length - layouts.size} streets too narrow for traffic`);
-  return kept;
+  report.push(`buses: ${(busLength / 1000).toFixed(1)} km of bus lanes, ${routes.length} stretches of ${new Set(routes.map((r) => r.ref)).size} lines out of ${routesSeen} route directions on the map ` +
+    `(${routeKm.toFixed(0)} km, ${stopsPlaced} halts), ${busCurves} turns added for buses alone`);
+  return { lanes: kept, routes };
 }
 
 // ---------------------------------------------------------------- walkways
@@ -1020,9 +1334,11 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
 // ---------------------------------------------------------------- the file
 export function buildNav(o: NavInput): Nav {
   const report: string[] = [];
-  const lanes = buildLanes(o, report);
+  const { lanes, routes } = buildLanes(o, report);
   const walk = buildWalkways(o, lanes, report);
   const r = (v: number, k: number): number => Math.round(v * k);
+  const [X0, Y0, X1, Y1] = o.extent;
+  const edge = (p: Pt): boolean => p[0] < X0 + 30 || p[0] > X1 - 30 || p[1] < Y0 + 30 || p[1] > Y1 - 30;
 
   const points: number[] = [];
   const first = (lines: { pts: Pt[]; z: number[] }[]): number[] => {
@@ -1042,7 +1358,8 @@ export function buildNav(o: NavInput): Nav {
     lanePoints, walkPoints,
     lanes: {
       first: laneFirst, speed: lanes.map((l) => r(l.speed, 10)), rank: lanes.map((l) => l.rank), weight: lanes.map((l) => r(l.weight, 100)),
-      junction: lanes.map((l) => l.junction), turn: lanes.map((l) => l.turn), tight: lanes.map((l) => (l.tight ? 1 : 0)),
+      junction: lanes.map((l) => l.junction), turn: lanes.map((l) => l.turn), tight: lanes.map((l) => (l.tight ? 1 : 0)), bus: lanes.map((l) => (l.bus ? 1 : 0)),
+      exit: lanes.flatMap((l, i) => (l.next.length === 0 && edge(l.pts[l.pts.length - 1]) ? [i] : [])),
       next: lanes.map((l) => l.next), conflicts: lanes.map((l) => l.conflicts), conflictEnd: lanes.map((l) => l.conflictEnd.map((v) => r(v, 10))),
     },
     crossings: { marked: walk.crossings.map((c) => c.marked), lanes: walk.crossings.map((c) => c.lanes) },
@@ -1051,7 +1368,8 @@ export function buildNav(o: NavInput): Nav {
       room: walk.chains.map((c) => r(c.room, 10)), weight: walk.chains.map((c) => r(c.weight, 100)), crossing: walk.chains.map((c) => c.crossing),
     },
     walkNodes: walk.nodes,
+    routes,
     stops: o.stops.flatMap((s) => [r(s.x, 100) / 100, r(s.y, 100) / 100, r(o.H(s.x, s.y) + o.curb, 100) / 100, r(s.heading, 1000) / 1000]),
   };
-  return { file, points: Float32Array.from(points), report };
+  return { file, points: Float32Array.from(points), report, lanes: lanes.map((l) => l.pts) };
 }

@@ -6,12 +6,18 @@
 // each other. Before a crossing over traffic they stop and look: at a zebra
 // the cars give way to them; anywhere else they wait for a gap.
 //
+//
+// At a bus stop people stand and wait. When a bus pulls up they walk to its
+// doors and are gone; one or two get off and walk away (step 7.4).
+//
 // Nothing here draws: crowd.ts does that from the positions worked out here.
 import type { Nav, Spot } from './nav.ts';
 import { PATH_CROSSING, PATH_LINK, PATH_STEPS } from './nav.ts';
-import type { TrafficSim } from './trafficSim.ts';
+import type { Car, TrafficSim } from './trafficSim.ts';
 
-export const WALK = 0, WAIT = 1, STAND = 2;
+export const WALK = 0, WAIT = 1, STAND = 2, BOARD = 3;
+/** Where the doors of a bus and of a minibus are, in metres ahead of its middle. */
+const DOORS = [[4.7, 0.35, -4.1], [0.8]];
 
 /** A car that people must get out of the way of (the one the player drives). Map metres; `heading` clockwise from north. */
 export interface Hazard { x: number; y: number; heading: number; speed: number; halfLength: number; halfWidth: number }
@@ -53,6 +59,9 @@ export class Walker {
   look = 0;
   /** For people standing at a bus stop: which one. */
   stop = -1;
+  /** For people getting on a bus: the door they are walking to. */
+  toX = 0;
+  toY = 0;
   /** The game's correction to the height from the map file, once the real ground is known. */
   lift = 0;
   alive = true;
@@ -76,6 +85,11 @@ export class PeopleSim {
   private readonly peek: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
   /** Bus stops that have their people. */
   private readonly served = new Map<number, Walker[]>();
+  /** When the people of a stop last got on a bus. */
+  private readonly emptied = new Map<number, number>();
+  /** How many people have got on and off buses, for the checks. */
+  boarded = 0;
+  alighted = 0;
   private time = 0;
 
   constructor(nav: Nav, traffic: TrafficSim | null, random: () => number) {
@@ -127,7 +141,7 @@ export class PeopleSim {
       this.spawn(at.line, at.s);
       walking++;
     }
-    this.stops(x, y, 150, busy);
+    this.stops(x, y, 150, busy, hidden);
   }
 
   remove(w: Walker): void {
@@ -146,7 +160,7 @@ export class PeopleSim {
   }
 
   /** People waiting at the bus stops near a point; those at stops left far behind go. `share` 0–1 is how busy the hour is. */
-  private stops(x: number, y: number, range: number, share: number): void {
+  private stops(x: number, y: number, range: number, share: number, hidden: (x: number, y: number) => boolean): void {
     const stops = this.nav.stops;
     for (let i = 0; i * 4 < stops.length; i++) {
       const sx = stops[i * 4], sy = stops[i * 4 + 1], near = Math.hypot(sx - x, sy - y) < range;
@@ -154,7 +168,9 @@ export class PeopleSim {
       if (have && !near) {
         for (const w of have) this.remove(w);
         this.served.delete(i);
-      } else if (!have && near && Math.hypot(sx - x, sy - y) < range - 15) {
+        this.emptied.delete(i);
+      } else if (near && (have ? have.length === 0 && this.time - (this.emptied.get(i) ?? 0) > 50 && hidden(sx, sy) : Math.hypot(sx - x, sy - y) < range - 15)) {
+        // (After a bus has taken a stop's people, new ones turn up while nobody is looking.)
         const list: Walker[] = [], heading = stops[i * 4 + 3];
         // The same stop always has the same crowd: none to three, fewer at quiet hours.
         const n = Math.floor((((i * 7919) % 13) / 13) * 4 * share + 0.35);
@@ -174,6 +190,49 @@ export class PeopleSim {
         }
         this.served.set(i, list);
       }
+    }
+  }
+
+  /** A bus has pulled up: the people at the stop beside its doors get on, and one or two get off and walk away. */
+  private busArrived(bus: Car): void {
+    const nav = this.nav, stops = nav.stops, sin = Math.sin(bus.heading), cos = Math.cos(bus.heading);
+    const doors = DOORS[bus.halfLength > 4 ? 0 : 1], out = bus.halfWidth + 0.35;
+    const door = (k: number): [number, number] => [bus.x + sin * doors[k] + cos * out, bus.y + cos * doors[k] - sin * out];
+    let at = -1, near = bus.halfLength + 14;
+    for (const i of this.served.keys()) {
+      const dx = stops[i * 4] - bus.x, dy = stops[i * 4 + 1] - bus.y, d = Math.hypot(dx, dy);
+      // The stop on the side the doors open to: the one across the street is for buses going the other way.
+      if (d < near && dx * cos - dy * sin > 0) { at = i; near = d; }
+    }
+    if (at < 0) return;
+    for (const w of this.served.get(at)!) {
+      let best = 0, bd = Infinity;
+      for (let k = 0; k < doors.length; k++) {
+        const [x, y] = door(k), d = Math.hypot(x - w.x, y - w.y);
+        if (d < bd) { bd = d; best = k; }
+      }
+      [w.toX, w.toY] = door(best);
+      w.state = BOARD;
+      w.stop = -1;
+      // Whoever cannot reach the door before the bus goes gives up waiting and is let on anyway.
+      w.timer = Math.max(4, bus.dwell - 1);
+    }
+    this.served.set(at, []);
+    this.emptied.set(at, this.time);
+    // Getting off: only where there is a sidewalk to step onto.
+    const n = Math.floor(this.random() * 2.6);
+    for (let k = 0; k < n; k++) {
+      const [x, y] = door(Math.floor(this.random() * doors.length));
+      const path = nav.nearestPath(x, y, 7, this.peek);
+      if (!path || nav.pathKind[path.line] === PATH_CROSSING) continue;
+      const w = this.spawn(path.line, path.s);
+      // Starts at the door, off its walkway, and drifts onto it as it walks away.
+      w.pushX = x - w.x;
+      w.pushY = y - w.y;
+      w.x = x;
+      w.y = y;
+      w.speed = 0.4;
+      this.alighted++;
     }
   }
 
@@ -261,7 +320,21 @@ export class PeopleSim {
   update(dt: number): void {
     const nav = this.nav, P = nav.paths, t = this.traffic, player = this.player;
     this.time += dt;
+    if (t) for (const car of t.cars) if (car.arrived) this.busArrived(car);
+    let gone: Walker[] | null = null;
     for (const w of this.walkers) {
+      if (w.state === BOARD) {
+        // Straight to the door, and in.
+        const dx = w.toX - w.x, dy = w.toY - w.y, d = Math.hypot(dx, dy), step = w.pace * 1.15 * dt;
+        if (d <= Math.max(step, 0.3) || (w.timer -= dt) <= 0) { (gone ??= []).push(w); continue; }
+        w.x += (dx / d) * step;
+        w.y += (dy / d) * step;
+        w.heading = turnTo(w.heading, Math.atan2(dx, dy), 6 * dt);
+        w.speed = w.pace * 1.15;
+        w.walked += step;
+        w.moving += (1 - w.moving) * Math.min(1, 6 * dt);
+        continue;
+      }
       // ---- getting out of the way
       let slow = 1, shoved = false;
       for (const h of this.hazards) {
@@ -291,7 +364,7 @@ export class PeopleSim {
       }
       if (!shoved && (w.pushX !== 0 || w.pushY !== 0)) {
         // Back to the walkway at a stroll.
-        const d = Math.hypot(w.pushX, w.pushY), back = Math.min(d, 0.7 * dt);
+        const d = Math.hypot(w.pushX, w.pushY), back = Math.min(d, (d > 1.5 ? 1.2 : 0.7) * dt);
         w.pushX -= (w.pushX / d) * back;
         w.pushY -= (w.pushY / d) * back;
       }
@@ -315,12 +388,12 @@ export class PeopleSim {
         w.timer += dt;
         const c = nav.pathCrossing[w.next], need = P.length[w.next] / w.pace + 0.5;
         // Cars are asked to stop only during the crossing's turn.
-        const ask = t !== null && c >= 0 && this.walkTime(c, need);
+        const ask = t !== null && c >= 0 && this.walkTime(c, need) && !t.carsTurn(c);
         if (t && ask !== (w.waitingAt >= 0)) {
           t.crossingWaiting[c] += ask ? 1 : -1;
           w.waitingAt = ask ? c : -1;
         }
-        if (c < 0 || !t || !t.unsafe(c, need)) {
+        if (c < 0 || !t || !(t.unsafe(c, need) || t.carsTurn(c))) {
           if (t && w.waitingAt >= 0) t.crossingWaiting[c]--;
           w.waitingAt = -1;
           w.state = WALK;
@@ -351,7 +424,7 @@ export class PeopleSim {
         // Looking before stepping off the kerb. Someone already in the middle of the road (a corner where only crossings meet) keeps going.
         const inRoad = nav.pathKind[w.path] === PATH_CROSSING && nav.nodePaths[this.ahead(w)].every((o) => nav.pathKind[o] === PATH_CROSSING);
         const c = w.next === w.path || inRoad ? -1 : nav.pathCrossing[w.next];
-        if (t && c >= 0 && t.unsafe(c, P.length[w.next] / w.pace + 0.5)) {
+        if (t && c >= 0 && (t.carsTurn(c) || t.unsafe(c, P.length[w.next] / w.pace + 0.5))) {
           w.s = w.dir > 0 ? len : 0;
           w.state = WAIT;
           w.timer = 0;
@@ -370,5 +443,6 @@ export class PeopleSim {
       const p = this.spot;
       w.heading = turnTo(w.heading, Math.atan2(p.dx * w.dir, p.dy * w.dir), 4.5 * dt);
     }
+    if (gone) for (const w of gone) { this.remove(w); this.boarded++; }
   }
 }

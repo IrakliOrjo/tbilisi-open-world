@@ -63,6 +63,24 @@ export function bakeFurniture(item: Furniture, ground: (x: number, y: number) =>
     hit(0, -0.72, g, g + 2.4, 2.05, 0.06);
     hit(-0.3, -0.45, g, g + 0.5, 1.2, 0.2);
     hit(2.53, 0.53, g, g + 2.7, 0.06, 0.06);
+  } else if (item.kind === 'island') {
+    // The shelter of a stop in the middle of the avenue, on its raised island: a roof on four posts, a glass
+    // screen down the middle, a bench on each side. `d` runs across the island, `x` along it.
+    const y = g + 0.15;
+    for (const x of [-2.05, 1.97]) for (const d of [-0.62, 0.54]) solid(detail, f, x, x + 0.08, d, d + 0.08, y - 0.1, y + 2.4, STEEL);
+    solid(detail, f, -2.3, 2.3, -0.85, 0.85, y + 2.4, y + 2.5, shade(STEEL, 0.85));
+    railQuad(rail, f, 1.7, 0, -1.7, 0, y + 0.3, y + 2.25, GLASS, 4);
+    for (const side of [-1, 1]) {
+      solid(detail, f, -1.4, 1.4, side * 0.12, side * 0.42, y + 0.42, y + 0.48, GREY);
+      for (const x of [-1.3, 1.24]) solid(detail, f, x, x + 0.06, Math.min(side * 0.14, side * 0.4), Math.max(side * 0.14, side * 0.4), y, y + 0.42, STEEL);
+    }
+    // The timetable at one end, the stop sign on its pole at the other.
+    solid(detail, f, -2.02, -1.96, -0.35, 0.35, y + 0.7, y + 2.0, WHITE);
+    solid(detail, f, 2.6, 2.66, -0.03, 0.03, y - 0.1, y + 2.7, STEEL);
+    solid(detail, f, 2.38, 2.88, -0.015, 0.015, y + 2.15, y + 2.65, BLUE);
+    hit(0, 0, y, y + 2.3, 1.7, 0.05);
+    hit(0, 0, y, y + 0.5, 1.4, 0.42);
+    hit(2.63, 0, y, y + 2.7, 0.06, 0.06);
   } else if (item.kind === 'awning') {
     // A café awning against the wall behind it (d = 0): a sloping sheet with a front flap, on folding arms.
     const w = (item.width ?? 4) / 2, reach = item.depth ?? 1.5, y = g + (item.height ?? 3.1);

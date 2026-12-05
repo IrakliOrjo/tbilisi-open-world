@@ -15,7 +15,8 @@ import { lit } from './light.ts';
 type Node = any;
 
 const RANGE = 280;
-const PAINTS = ['#e9e9e6', '#b9bcc0', '#6d7074', '#17181a', '#1e2f4d', '#8e1b1b', '#23402f', '#b5a88a', '#7fa3c7'];
+// Nine car colours, then the liveries of the city's buses: blue, green, and the blue of the minibuses (BUS_PAINTS in buses.ts).
+const PAINTS = ['#e9e9e6', '#b9bcc0', '#6d7074', '#17181a', '#1e2f4d', '#8e1b1b', '#23402f', '#b5a88a', '#7fa3c7', '#2a78bd', '#5c9f34', '#2e88ad'];
 const PLATE_COLUMNS = 2, PLATE_ROWS = 8;
 
 interface Body {
@@ -26,8 +27,8 @@ interface Body {
   wheel: number;
   axles: [number, number];
 }
-/** Half-length, half-width and height of each body, for the thing you bump into. */
-export const CAR_SIZE: [number, number, number][] = [[2.25, 0.9, 1.42], [2.0, 0.88, 1.47], [2.3, 0.94, 1.7]];
+/** Half-length, half-width and height of each body, for the thing you bump into: the three cars, then the bus and the minibus. */
+export const CAR_SIZE: [number, number, number][] = [[2.25, 0.9, 1.42], [2.0, 0.88, 1.47], [2.3, 0.94, 1.7], [6, 1.27, 3.05], [3.45, 1.02, 2.62]];
 const BODIES: Body[] = [
   { // saloon
     sections: [[-2.25, 0.78, 0.27, 0.68], [-2.1, 0.87, 0.22, 0.79], [-1.0, 0.89, 0.2, 0.93], [0.9, 0.89, 0.2, 0.97], [1.9, 0.87, 0.22, 0.96], [2.25, 0.8, 0.28, 0.86]],
@@ -169,6 +170,203 @@ function carModel(body: Body, wheels = true): THREE.BufferGeometry {
   return s.build();
 }
 
+// ---------------------------------------------------------------- buses (step 7.4)
+
+/** A bus or minibus, described from the side. Lengths in metres, nose towards -z, doors on the right (+x). */
+interface Coach {
+  half: number;
+  nose: number;
+  tail: number;
+  /** Heights: underside, foot of the windows, top of the windows, roof. */
+  floor: number;
+  waist: number;
+  head: number;
+  roof: number;
+  /** A bonnet in front of the windscreen: how long and how high. Without one the front is flat. */
+  bonnet?: [length: number, height: number];
+  /** How far the windscreen leans back, and how far its foot sits above the waist. */
+  screen: [lean: number, lift: number];
+  wheel: number;
+  axles: [number, number];
+  /** Doors on the right-hand side, each from z to z. */
+  doors: [number, number][];
+  /** The first and last window along each side. */
+  glass: [number, number];
+  /** Width of the sign over the windscreen, and where the small number signs go: on the right side (from z, to z) and at the back (from x, to x). */
+  sign: number;
+  sideSign?: [number, number];
+  backSign: [number, number];
+  /** A box on the roof for the air conditioning: from z to z. */
+  pod?: [number, number];
+}
+const COACHES: Coach[] = [
+  { // a 12 m low-floor city bus
+    half: 1.27, nose: -6, tail: 6, floor: 0.3, waist: 1.02, head: 2.3, roof: 2.86, screen: [0.14, -0.1], wheel: 0.48, axles: [-3.3, 2.6],
+    doors: [[-5.35, -4.1], [-1.05, 0.35], [3.45, 4.7]], glass: [-5.6, 5.5], sign: 1.9, sideSign: [-3.95, -3.3], backSign: [-1.05, -0.45], pod: [-1.2, 3.4],
+  },
+  { // a minibus: a long van with a high roof
+    half: 1.02, nose: -3.45, tail: 3.45, floor: 0.4, waist: 1.28, head: 2.06, roof: 2.62, bonnet: [0.8, 1.02], screen: [0.85, -0.08], wheel: 0.36, axles: [-2.3, 1.45],
+    doors: [[-2.42, -1.66], [-1.45, -0.2]], glass: [-2.45, 3.2], sign: 1.3, backSign: [-0.3, 0.3],
+  },
+];
+/** The share of a sign's width that holds the line number; the rest is where the bus is going. */
+const SIGN_NUMBER = 0.3;
+const SIGN_COLUMNS = 4, SIGN_ROWS = 40;
+const WHITE = rgb('#e6e6e2'), FRAME = rgb('#101113');
+
+function coachModel(c: Coach): THREE.BufferGeometry {
+  const s = new Shape();
+  /** A four-cornered face that looks the way `out` points, whichever way round its corners were given. */
+  const panel = (p: [V3, V3, V3, V3], out: V3, color: Rgba, uv?: [number, number][]): void => {
+    const [a, b, , d] = p, ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+    const facing = (uy * vz - uz * vy) * out[0] + (uz * vx - ux * vz) * out[1] + (ux * vy - uy * vx) * out[2];
+    if (facing >= 0) s.face(p[0], p[1], p[2], p[3], color, uv);
+    else s.face(p[0], p[3], p[2], p[1], color, uv && [uv[0], uv[3], uv[2], uv[1]]);
+  };
+  const UV: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]], NUMBER: [number, number][] = [[0, 0], [SIGN_NUMBER, 0], [SIGN_NUMBER, 1], [0, 1]];
+  const w = c.half, e = 0.012;
+  // The front, from the bumper up: [z, y] points. Bonnet (if any), windscreen, the band that carries the sign, the roof.
+  const z0 = c.nose, bonnet = c.bonnet, foot: [number, number] = bonnet ? [z0 + bonnet[0], c.waist + c.screen[1]] : [z0, c.waist + c.screen[1]];
+  const top: [number, number] = [foot[0] + c.screen[0], c.head + 0.06], brow: [number, number] = [top[0] + 0.05, c.roof];
+  const front: [number, number][] = bonnet ? [[z0, c.floor], [z0, bonnet[1]], foot, top, brow] : [[z0, c.floor], foot, top, brow];
+
+  // Sides: one painted sheet in the outline of the bus, with the windows, doors and wheels laid on it.
+  const outline: [number, number][] = [...front, [c.tail, c.roof], [c.tail, c.floor]];
+  for (const side of [-1, 1]) {
+    const x = side * w, out: V3 = [side, 0, 0];
+    for (let i = 1; i + 1 < outline.length; i++) {
+      const [a, b, d] = [outline[0], outline[i], outline[i + 1]];
+      const A: V3 = [x, a[1], a[0]], B: V3 = [x, b[1], b[0]], D: V3 = [x, d[1], d[0]];
+      const flip = ((B[1] - A[1]) * (D[2] - A[2]) - (B[2] - A[2]) * (D[1] - A[1])) * side < 0;
+      if (flip) s.flat(A, D, B, PAINT); else s.flat(A, B, D, PAINT);
+    }
+    const lay = (za: number, zb: number, ya: number, yb: number, lift: number, color: Rgba, uv?: [number, number][]): void => {
+      const xx = side * (w + lift);
+      // Corners as seen from outside: on the right-hand side the nose is to the viewer's right.
+      const [l, r] = side > 0 ? [zb, za] : [za, zb];
+      panel([[xx, ya, l], [xx, ya, r], [xx, yb, r], [xx, yb, l]], out, color, uv);
+    };
+    lay(c.nose + 0.02, c.tail - 0.02, c.floor, c.floor + 0.13, e, TRIM);
+    // Windows in a row, with a pillar between each two; none where a door is.
+    const doors = side > 0 ? c.doors : [];
+    const [g0, g1] = c.glass, count = Math.max(1, Math.round((g1 - g0) / 1.45)), step = (g1 - g0) / count;
+    for (let k = 0; k < count; k++) {
+      const a = g0 + k * step + 0.05, b = g0 + (k + 1) * step - 0.05;
+      const clear = doors.every(([da, db]) => b < da - 0.02 || a > db + 0.02);
+      if (clear) lay(a, b, c.waist, c.head, e, GLASS);
+      else {
+        // Beside a door only the part of the window that the door leaves.
+        let from = a;
+        for (const [da, db] of doors) {
+          if (db < from || da > b) continue;
+          if (da - 0.08 > from + 0.2) lay(from, da - 0.08, c.waist, c.head, e, GLASS);
+          from = Math.max(from, db + 0.08);
+        }
+        if (b > from + 0.2) lay(from, b, c.waist, c.head, e, GLASS);
+      }
+    }
+    for (const [da, db] of doors) {
+      lay(da - 0.05, db + 0.05, c.floor + 0.05, c.head + 0.07, e, FRAME);
+      const mid = (da + db) / 2, split = db - da > 1 ? 0.03 : 0;
+      // Glass nearly to the floor, in two leaves where the door is a double one.
+      lay(da + 0.04, mid - split, c.floor + 0.3, c.head, 2 * e, GLASS);
+      if (split) lay(mid + split, db - 0.04, c.floor + 0.3, c.head, 2 * e, GLASS);
+    }
+    if (side > 0 && c.sideSign) lay(c.sideSign[0], c.sideSign[1], c.head + 0.1, c.head + 0.1 + (c.sideSign[1] - c.sideSign[0]) / 1.8, e, [1, 1, 1, 0], NUMBER);
+    // Wheels: the dark arch, the tyre, the hub.
+    const SIDES = 14, r = c.wheel;
+    for (const z of c.axles) {
+      const x1 = side * (w + 0.014), x0 = side * (w - 0.3);
+      const ring = (xx: number, rad: number, k: number): V3 => {
+        const ang = (k / SIDES) * Math.PI * 2;
+        return [xx, r + Math.cos(ang) * rad, z + Math.sin(ang) * rad];
+      };
+      for (let k = 0; k < SIDES; k++) {
+        const n = k + 1, arch = side * (w + 0.007), hub = side * (w + 0.02);
+        if (side > 0) {
+          s.flat([arch, r, z], ring(arch, r * 1.2, k), ring(arch, r * 1.2, n), TRIM);
+          s.face(ring(x0, r, k), ring(x0, r, n), ring(x1, r, n), ring(x1, r, k), TYRE);
+          s.flat([x1, r, z], ring(x1, r, k), ring(x1, r, n), TYRE);
+          s.flat([hub, r, z], ring(hub, r * 0.5, k), ring(hub, r * 0.5, n), HUB);
+        } else {
+          s.flat([arch, r, z], ring(arch, r * 1.2, n), ring(arch, r * 1.2, k), TRIM);
+          s.face(ring(x0, r, n), ring(x0, r, k), ring(x1, r, k), ring(x1, r, n), TYRE);
+          s.flat([x1, r, z], ring(x1, r, n), ring(x1, r, k), TYRE);
+          s.flat([hub, r, z], ring(hub, r * 0.5, n), ring(hub, r * 0.5, k), HUB);
+        }
+      }
+    }
+  }
+
+  // The front, strip by strip up its outline.
+  const across = (a: [number, number], b: [number, number], color: Rgba, inset = 0): void =>
+    panel([[w - inset, a[1], a[0]], [-(w - inset), a[1], a[0]], [-(w - inset), b[1], b[0]], [w - inset, b[1], b[0]]], [0, 0.35, -1], color);
+  front.forEach((p, i) => {
+    if (i === 0) return;
+    const a = front[i - 1], glass = p === top;
+    across(a, p, PAINT);
+    // The windscreen sits in the painted frame, a hair proud of it.
+    if (glass) panel([[w - 0.09, a[1] + 0.05, a[0] - e], [-(w - 0.09), a[1] + 0.05, a[0] - e], [-(w - 0.09), p[1] - 0.03, p[0] - e], [w - 0.09, p[1] - 0.03, p[0] - e]], [0, 0.35, -1], GLASS);
+  });
+  // The sign over the windscreen: the line number and where the bus is going.
+  const sw = c.sign / 2, sh = c.sign / 6, sy = (top[1] + brow[1]) / 2, sz = (top[0] + brow[0]) / 2 - 2 * e;
+  panel([[sw, sy - sh / 2, sz], [-sw, sy - sh / 2, sz], [-sw, sy + sh / 2, sz], [sw, sy + sh / 2, sz]], [0, 0, -1], [1, 1, 1, 0], UV);
+  // Bumper, lamps and a pale plate.
+  const lampY = c.floor + 0.42;
+  panel([[w, c.floor, z0 - e], [-w, c.floor, z0 - e], [-w, c.floor + 0.2, z0 - e], [w, c.floor + 0.2, z0 - e]], [0, 0, -1], TRIM);
+  for (const side of [-1, 1]) {
+    const a = side * (w - 0.5), b = side * (w - 0.12), lo = Math.min(a, b), hi = Math.max(a, b);
+    panel([[hi, lampY - 0.08, z0 - e], [lo, lampY - 0.08, z0 - e], [lo, lampY + 0.08, z0 - e], [hi, lampY + 0.08, z0 - e]], [0, 0, -1], LIGHT);
+    // Tail lamps: upright, at the corners.
+    panel([[lo, c.floor + 0.6, c.tail + e], [hi, c.floor + 0.6, c.tail + e], [hi, c.floor + 1.05, c.tail + e], [lo, c.floor + 1.05, c.tail + e]], [0, 0, 1], RED);
+  }
+  panel([[0.26, c.floor + 0.24, z0 - 2 * e], [-0.26, c.floor + 0.24, z0 - 2 * e], [-0.26, c.floor + 0.35, z0 - 2 * e], [0.26, c.floor + 0.35, z0 - 2 * e]], [0, 0, -1], WHITE);
+
+  // The back: painted, with a window high up, the line number beside it, and a dark bumper.
+  const zt = c.tail;
+  panel([[-w, c.floor, zt], [w, c.floor, zt], [w, c.roof, zt], [-w, c.roof, zt]], [0, 0, 1], PAINT);
+  panel([[-w, c.floor, zt + e], [w, c.floor, zt + e], [w, c.floor + 0.2, zt + e], [-w, c.floor + 0.2, zt + e]], [0, 0, 1], TRIM);
+  panel([[-(w - 0.12), c.waist + 0.35, zt + e], [w - 0.12, c.waist + 0.35, zt + e], [w - 0.12, c.head, zt + e], [-(w - 0.12), c.head, zt + e]], [0, 0, 1], GLASS);
+  const [bx0, bx1] = c.backSign, bh = (bx1 - bx0) / 1.8, by = c.head + 0.1;
+  panel([[bx0, by, zt + 2 * e], [bx1, by, zt + 2 * e], [bx1, by + bh, zt + 2 * e], [bx0, by + bh, zt + 2 * e]], [0, 0, 1], [1, 1, 1, 0], NUMBER);
+  panel([[-0.26, c.floor + 0.3, zt + 2 * e], [0.26, c.floor + 0.3, zt + 2 * e], [0.26, c.floor + 0.41, zt + 2 * e], [-0.26, c.floor + 0.41, zt + 2 * e]], [0, 0, 1], WHITE);
+
+  // Roof, pale against the sun, and the box on it.
+  panel([[-w, c.roof, brow[0]], [w, c.roof, brow[0]], [w, c.roof, zt], [-w, c.roof, zt]], [0, 1, 0], WHITE);
+  if (c.pod) s.box(-(w - 0.32), w - 0.32, c.roof, c.roof + 0.24, c.pod[0], c.pod[1], WHITE);
+  return s.build();
+}
+
+/**
+ * The signs the buses carry, one per line and destination: the line number in
+ * the left part of each, where it is going in the rest, amber on black like
+ * the lit signs on the real buses. Sign 0 is at the bottom left of the sheet.
+ */
+function signPicture(signs: readonly { ref: string; to: string }[]): THREE.CanvasTexture {
+  const W = 384, H = 64, c = document.createElement('canvas');
+  c.width = W * SIGN_COLUMNS; c.height = H * SIGN_ROWS;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#050505';
+  g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#ffab1f';
+  g.textBaseline = 'middle';
+  signs.slice(0, SIGN_COLUMNS * SIGN_ROWS).forEach((sign, n) => {
+    const x = (n % SIGN_COLUMNS) * W, y = (SIGN_ROWS - 1 - Math.floor(n / SIGN_COLUMNS)) * H, split = W * SIGN_NUMBER;
+    g.textAlign = 'center';
+    g.font = 'bold 52px "DIN Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
+    g.fillText(sign.ref, x + split / 2, y + H / 2 + 3, split - 10);
+    g.textAlign = 'left';
+    g.font = '600 30px "Helvetica Neue", "Noto Sans Georgian", system-ui, sans-serif';
+    // Only as much of the name as fits: the first part of it says enough.
+    const to = sign.to.replace(/\s*\(.*$/, '').replace(/,.*$/, '');
+    g.fillText(to, x + split + 6, y + H / 2 + 2, W - split - 14);
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 /** A sheet of Georgian number plates: two letters, three digits, two letters, with the flag and GE at the left. */
 function platePicture(): THREE.CanvasTexture {
   const W = 256, H = 56, c = document.createElement('canvas');
@@ -211,7 +409,7 @@ function platePicture(): THREE.CanvasTexture {
  * Per car: ia = x, y, z, turn; ib = nose-up tilt, paint number, plate number, lamps (1 lights on, plus 2 braking).
  * A driven car (`live`) is placed like any other object instead, and reads only its paint, plate and lamps.
  */
-function carMaterial(plates: THREE.Texture, live = false): THREE.MeshStandardNodeMaterial {
+function carMaterial(plates: THREE.Texture, live = false, columns = PLATE_COLUMNS, rows = PLATE_ROWS, lit_ = false): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   if (!live) {
     const shown: Node = step(farness(), RANGE);
@@ -222,17 +420,21 @@ function carMaterial(plates: THREE.Texture, live = false): THREE.MeshStandardNod
   const paints = uniformArray(PAINTS.map((p) => new THREE.Color(p)));
   const coat: Node = (paints as Node).element(ib.y.add(0.5).toInt());
   const n: Node = ib.z.add(0.5).floor();
-  const plateUv: Node = vec2(uv().x.add(mod(n, PLATE_COLUMNS)).div(PLATE_COLUMNS), uv().y.add(floor(n.div(PLATE_COLUMNS))).div(PLATE_ROWS));
+  const plateUv: Node = vec2(uv().x.add(mod(n, columns)).div(columns), uv().y.add(floor(n.div(columns))).div(rows));
   let color: Node = mix(paint.rgb, coat, isPaint);
   // Windows show a little of the sky.
   color = mix(color, mix(paint.rgb, facadeLight.sky, 0.16), isGlass);
-  color = mix(color, texture(plates, plateUv).rgb, isPlate);
+  const sheet: Node = texture(plates, plateUv).rgb;
+  color = mix(color, sheet, isPlate);
   m.colorNode = color;
   m.roughnessNode = mix(mix(0.75, 0.32, isPaint), 0.08, isGlass);
   // Lamps: white at the nose when the lights are on; red at the tail, brighter under braking.
   const isHead: Node = step(0.05, paint.a).mul(step(paint.a, 0.15)), isTail: Node = step(0.15, paint.a).mul(step(paint.a, 0.25));
   const braking: Node = step(1.5, ib.w), lightsOn: Node = step(0.5, ib.w.sub(braking.mul(2)));
-  m.emissiveNode = vec3(1, 0.93, 0.78).mul(isHead.mul(lightsOn).mul(2.6)).add(vec3(1, 0.04, 0.02).mul(isTail.mul(lightsOn.mul(0.55).add(braking.mul(2.4)))));
+  let glow: Node = vec3(1, 0.93, 0.78).mul(isHead.mul(lightsOn).mul(2.6)).add(vec3(1, 0.04, 0.02).mul(isTail.mul(lightsOn.mul(0.55).add(braking.mul(2.4)))));
+  // A bus's signs are lit from inside, day and night.
+  if (lit_) glow = glow.add(sheet.mul(isPlate).mul(1.5));
+  m.emissiveNode = glow;
   return lit(m, color);
 }
 
@@ -336,6 +538,17 @@ export class Cars {
       return w;
     });
     return { body: mesh, wheels };
+  }
+
+  /** Makes the buses ready to draw: `signs` lists what each sign number says (see BusService.signs). */
+  addBuses(scene: THREE.Scene, signs: readonly { ref: string; to: string }[]): void {
+    if (this.moving.length > BODIES.length) return;
+    const material = carMaterial(signPicture(signs), false, SIGN_COLUMNS, SIGN_ROWS, true);
+    for (const coach of COACHES) {
+      const pool = new Pool(coachModel(coach), material, 24, true);
+      this.moving.push(pool);
+      scene.add(pool.mesh);
+    }
   }
 
   /** Draws the cars in traffic where they are this frame. `lift` is added to each car's height; `lights` turns their lamps on. */

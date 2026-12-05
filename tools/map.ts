@@ -5,14 +5,18 @@ import { loadGreybox, toLonLat } from '../src/world/loadGreybox.ts';
 import { AREA_COLORS, GROUND_COLOR, SOURCE_COLORS, SOURCE_LABELS, roadStyle } from '../src/world/palette.ts';
 import type { GbBuilding, GbData, GbRoad, HeightSource } from '../src/shared/greybox.ts';
 import type { Heightfield } from '../src/shared/heightfield.ts';
+import { Nav, PATH_CROSSING, PATH_STEPS } from '../src/game/nav.ts';
+import type { Spot } from '../src/game/nav.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('map');
 const ctx = canvas.getContext('2d')!;
 
-const LAYERS = ['relief', 'contours', 'land cover', 'roads', 'footpaths', 'buildings', 'trees', 'bus stops', 'labels', 'outlines'] as const;
+const LAYERS = ['relief', 'contours', 'land cover', 'roads', 'footpaths', 'buildings', 'trees', 'bus stops', 'labels', 'outlines', 'lanes', 'walkways', 'bus routes'] as const;
 type Layer = (typeof LAYERS)[number];
-const on: Record<Layer, boolean> = Object.fromEntries(LAYERS.map((l) => [l, true])) as Record<Layer, boolean>;
+/** What the game's cars, buses and walkers follow (step 7.9). Off until asked for: they hide the streets under them. */
+const NAV_LAYERS: Layer[] = ['lanes', 'walkways', 'bus routes'];
+const on: Record<Layer, boolean> = Object.fromEntries(LAYERS.map((l) => [l, !NAV_LAYERS.includes(l)])) as Record<Layer, boolean>;
 
 const HEIGHT_BANDS: [number, string][] = [[7, '#d7dde6'], [13, '#b4c1d3'], [20, '#8fa3bf'], [32, '#6c84a8'], [50, '#4d6690'], [80, '#34497a'], [Infinity, '#1f2d5c']];
 const FOOT = new Set(['footway', 'sidewalk', 'path', 'pedestrian', 'cycleway', 'steps', 'crossing', 'track']);
@@ -37,6 +41,62 @@ let partsPath: Path2D, treeRowPath: Path2D, waterwayPath: Path2D, aerialPath: Pa
 let boundaryPath: Path2D, corePath: Path2D;
 const buildingGrid = new Map<string, GbBuilding[]>();
 const GRID = 80;
+// The lanes and walkways of the game, when the world has been built.
+let nav: Nav | null = null;
+let lanePath: Path2D, curvePath: Path2D, busLanePath: Path2D, laneArrows: Path2D, busArrows: Path2D, walkPath: Path2D, crossPath: Path2D, stairPath: Path2D, routePath: Path2D;
+const halts: { x: number; y: number; refs: Set<string> }[] = [];
+const routeLabels: { x: number; y: number; text: string }[] = [];
+
+function prepareNav(n: Nav): void {
+  lanePath = new Path2D(); curvePath = new Path2D(); busLanePath = new Path2D(); laneArrows = new Path2D(); busArrows = new Path2D();
+  walkPath = new Path2D(); crossPath = new Path2D(); stairPath = new Path2D(); routePath = new Path2D();
+  const line = (path: Path2D, lines: Nav['lanes'], i: number): void => {
+    const a = lines.first[i], b = lines.first[i + 1];
+    path.moveTo(lines.pts[a * 3], lines.pts[a * 3 + 1]);
+    for (let k = a + 1; k < b; k++) path.lineTo(lines.pts[k * 3], lines.pts[k * 3 + 1]);
+  };
+  const spot: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+  for (let i = 0; i < n.lanes.count; i++) {
+    const bus = n.laneBus[i] === 1, curve = n.laneJunction[i] >= 0;
+    line(bus ? busLanePath : curve ? curvePath : lanePath, n.lanes, i);
+    if (curve) continue;
+    // An arrowhead at the far end of every lane shows which way it runs.
+    const len = n.lanes.length[i], p = n.lanes.at(i, Math.max(0, len - 0.4), spot), arrows = bus ? busArrows : laneArrows;
+    arrows.moveTo(p.x, p.y);
+    arrows.lineTo(p.x - p.dx * 2.2 - p.dy * 0.9, p.y - p.dy * 2.2 + p.dx * 0.9);
+    arrows.lineTo(p.x - p.dx * 2.2 + p.dy * 0.9, p.y - p.dy * 2.2 - p.dx * 0.9);
+    arrows.closePath();
+  }
+  for (let i = 0; i < n.paths.count; i++) line(n.pathKind[i] === PATH_CROSSING ? crossPath : n.pathKind[i] === PATH_STEPS ? stairPath : walkPath, n.paths, i);
+  const drawn = new Set<number>(), stopAt = new Map<string, { x: number; y: number; refs: Set<string> }>();
+  const labelled = new Map<string, Set<string>>();
+  for (const r of n.routes) {
+    for (const l of r.lanes) {
+      if (drawn.has(l)) continue;
+      drawn.add(l);
+      line(routePath, n.lanes, l);
+    }
+    for (const stop of r.stops) {
+      const p = n.lanes.at(r.lanes[stop.index], stop.s, spot), key = `${Math.round(p.x / 12)},${Math.round(p.y / 12)}`;
+      let h = stopAt.get(key);
+      if (!h) stopAt.set(key, (h = { x: p.x, y: p.y, refs: new Set() }));
+      h.refs.add(r.ref);
+    }
+    // The line numbers that use a street, written beside it every few hundred metres.
+    let run = 0;
+    for (const l of r.lanes) {
+      run += n.lanes.length[l];
+      if (run < 300 || n.laneJunction[l] >= 0) continue;
+      run = 0;
+      const p = n.lanes.at(l, n.lanes.length[l] / 2, spot), key = `${Math.round(p.x / 60)},${Math.round(p.y / 60)}`;
+      let set = labelled.get(key);
+      if (!set) { labelled.set(key, (set = new Set())); routeLabels.push({ x: p.x, y: p.y, text: '' }); (set as Set<string> & { at?: number }).at = routeLabels.length - 1; }
+      set.add(r.ref);
+      routeLabels[(set as Set<string> & { at?: number }).at!].text = [...set].sort().join(' ');
+    }
+  }
+  halts.push(...stopAt.values());
+}
 
 function ring(path: Path2D, f: number[], close = true): void {
   path.moveTo(f[0], f[1]);
@@ -275,6 +335,39 @@ function draw(): void {
     ctx.setLineDash([]);
   }
 
+  if (nav) {
+    if (on.walkways) {
+      ctx.lineWidth = Math.max(0.5, 1 * px);
+      ctx.strokeStyle = 'rgba(20, 130, 90, 0.8)';
+      ctx.stroke(walkPath);
+      ctx.strokeStyle = 'rgba(150, 90, 20, 0.9)';
+      ctx.stroke(stairPath);
+      ctx.strokeStyle = 'rgba(200, 30, 160, 0.9)';
+      ctx.lineWidth = Math.max(0.9, 1.5 * px);
+      ctx.stroke(crossPath);
+    }
+    if (on['bus routes']) {
+      ctx.strokeStyle = 'rgba(255, 150, 0, 0.45)';
+      ctx.lineWidth = Math.max(3.4, 4 * px);
+      ctx.stroke(routePath);
+    }
+    if (on.lanes) {
+      ctx.lineWidth = Math.max(0.35, 1 * px);
+      ctx.strokeStyle = 'rgba(40, 70, 160, 0.4)';
+      ctx.stroke(curvePath);
+      ctx.strokeStyle = 'rgba(25, 50, 150, 0.95)';
+      ctx.stroke(lanePath);
+      ctx.strokeStyle = 'rgba(215, 60, 20, 0.95)';
+      ctx.stroke(busLanePath);
+      if (scale > 0.8) {
+        ctx.fillStyle = 'rgba(25, 50, 150, 0.95)';
+        ctx.fill(laneArrows);
+        ctx.fillStyle = 'rgba(215, 60, 20, 0.95)';
+        ctx.fill(busArrows);
+      }
+    }
+  }
+
   if (selected) {
     const p = new Path2D();
     if (selected.kind === 'building') ring(p, selected.b.outer);
@@ -294,6 +387,33 @@ function draw(): void {
       ctx.beginPath();
       ctx.arc(sx(b.x), sy(b.y), 3.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+  if (nav && on['bus routes'] && scale > 0.5) {
+    ctx.font = '600 10.5px "Helvetica Neue", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const b of halts) {
+      const x = sx(b.x), y = sy(b.y);
+      if (x < -50 || x > w + 50 || y < -20 || y > h + 20) continue;
+      ctx.fillStyle = '#c85a00';
+      ctx.beginPath();
+      ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    if (scale > 1.2) {
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.fillStyle = '#8a3c00';
+      for (const l of routeLabels) {
+        const x = sx(l.x), y = sy(l.y);
+        if (x < -100 || x > w + 100 || y < -20 || y > h + 20) continue;
+        ctx.strokeText(l.text, x, y, 220);
+        ctx.fillText(l.text, x, y, 220);
+      }
     }
   }
   if (on.labels) {
@@ -414,7 +534,8 @@ function setupUi(): void {
     const label = document.createElement('label');
     const box = document.createElement('input');
     box.type = 'checkbox';
-    box.checked = true;
+    box.checked = on[l];
+    if (NAV_LAYERS.includes(l) && !nav) box.disabled = true;
     box.addEventListener('change', () => { on[l] = box.checked; redraw(); });
     label.append(box, ' ' + l);
     toggles.append(label);
@@ -491,9 +612,23 @@ function setupUi(): void {
 }
 
 async function start(): Promise<void> {
-  const districtId = new URLSearchParams(location.search).get('district') ?? 'vake';
+  const query = new URLSearchParams(location.search);
+  const districtId = query.get('district') ?? 'vake';
   ({ data, hf } = await loadGreybox(districtId));
   prepare();
+  // The lanes come from the built world (npm run build:world); without it the map still works.
+  try {
+    const base = `/world/${districtId}`;
+    const manifest = (await (await fetch(`${base}/manifest.json`)).json()) as { nav?: { file: string; points: string } };
+    if (manifest.nav) {
+      nav = await Nav.load(base, manifest.nav);
+      prepareNav(nav);
+    }
+  } catch (e) {
+    console.warn('No lanes to show: the world has not been built.', e);
+  }
+  // ?layers=lanes,bus routes turns layers on from the address.
+  for (const l of (query.get('layers') ?? '').split(',')) if ((LAYERS as readonly string[]).includes(l)) on[l as Layer] = true;
   // Start with the whole district boundary in view.
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < data.boundary.length; i += 2) {
@@ -503,6 +638,8 @@ async function start(): Promise<void> {
   cx = (x0 + x1) / 2;
   cy = (y0 + y1) / 2;
   scale = Math.min(window.innerWidth / (x1 - x0), window.innerHeight / (y1 - y0)) * 0.9;
+  // ?x=…&y=…&zoom=… (map metres, pixels per metre) opens the map on one spot.
+  if (query.has('x') && query.has('y')) { cx = Number(query.get('x')); cy = Number(query.get('y')); scale = Number(query.get('zoom') ?? 2); }
   setupUi();
   redraw();
 }

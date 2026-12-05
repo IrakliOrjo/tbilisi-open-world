@@ -9,6 +9,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
 import type { Atmosphere } from './atmosphere.ts';
+import { BusService } from './buses.ts';
 import { CAR_SIZE } from './cars.ts';
 import type { Character } from './character.ts';
 import { Crowd } from './crowd.ts';
@@ -50,6 +51,8 @@ interface Solid { body: RAPIER.RigidBody; collider: RAPIER.Collider | null; type
 export class Population {
   readonly traffic: TrafficSim | null;
   readonly people: PeopleSim | null;
+  /** The bus timetable (step 7.4); null when there is no traffic or the map has no bus lines. */
+  readonly buses: BusService | null;
   crowd: Crowd | null = null;
   private readonly world: World;
   private readonly physics: Physics;
@@ -76,6 +79,8 @@ export class Population {
     const random = randomStream(Math.floor(Math.random() * 1e9));
     this.traffic = options.traffic > 0 ? new TrafficSim(nav, random) : null;
     this.people = options.people > 0 ? new PeopleSim(nav, this.traffic, random) : null;
+    this.buses = this.traffic && nav.routes.length ? new BusService(nav, this.traffic, random) : null;
+    if (this.buses) world.life.cars.addBuses(scene, this.buses.signs);
     if (this.traffic) {
       for (let i = 0; i < SOLID; i++) {
         const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -1000, 0));
@@ -123,6 +128,7 @@ export class Population {
     if (traffic) {
       traffic.obstacles = obstacles;
       const hidden = unseen(150);
+      this.buses?.update(dt, px, py, this.atmosphere.hours, (x, y) => hidden(x, y) && ready(x, y));
       traffic.populate(px, py, Math.round(CARS * carShare * this.options.traffic), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 10);
       traffic.update(dt);
       this.ground(traffic.cars, px, py);
@@ -219,7 +225,8 @@ export class Population {
   }
 
   /** For the line of figures on screen. */
-  get counts(): { cars: number; walkers: number } {
-    return { cars: this.traffic?.cars.length ?? 0, walkers: this.people?.walkers.length ?? 0 };
+  get counts(): { cars: number; walkers: number; buses: number } {
+    const buses = this.traffic?.cars.reduce((n, c) => n + (c.line ? 1 : 0), 0) ?? 0;
+    return { cars: (this.traffic?.cars.length ?? 0) - buses, walkers: this.people?.walkers.length ?? 0, buses };
   }
 }
