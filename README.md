@@ -171,11 +171,16 @@ at an island in the middle of the avenue walk along it to the nearest crossing a
 middle of the nearest lane, further back where it meets the street at a slant; one that runs close beside a lane is
 narrowed; a few metres of sidewalk that lead only into the mouth of a side street are left out; the short links
 kept for buses are not walked down the middle. A crossing counts as over a lane from the place where a car
-would first meet somebody on it, also when it goes over at a slant or only comes right up to the lane. In the
+would first meet somebody on it to the place where it would last (a few metres apart when it goes over at a
+slant), also when it only comes right up to the lane. In the
 game, people draw in to the line of the walkway as they come up to a crossing, look over the whole way across
 before stepping off the kerb (not only the first half, where the map joins two halves in the middle of the
 road), and no new car appears just before a crossing somebody is on. `npm run check:traffic` prints the times a
 moving car came within 1.1 m of a walker as "hits": it should be 0 at every place.
+
+**Coming and going.** New cars appear out of sight or more than 150 m off, and a car more than 260 m from you
+is taken away; buses come on top of the number of cars asked for. A car that leaves the map (the lanes end a few
+hundred metres beyond the built streets) drives straight on past the end of its lane until nobody can see it.
 
 **Going round.** A car that comes up behind a bus standing at its stop, or behind a car you have left in the
 road, stops a little further back than in a queue and then drives round it: into the lane beside it when that
@@ -192,7 +197,7 @@ average speed, how long cars stood (time at a red light is counted apart), any o
 for the first vehicles that stand two minutes what each was waiting for. Then it leaves a car in a busy lane at
 each place for three minutes and counts how many got past it, how long the longest wait behind it was, and
 whether anybody touched it or each other on the way round (both must be 0). `WHY=<lane number> npm run check:traffic`
-adds what the cars standing on that lane were waiting for. The numbers at the top of `src/game/population.ts` set how
+adds what the cars standing on that lane were waiting for, and `SHOW=1` which two vehicles overlapped. The numbers at the top of `src/game/population.ts` set how
 many cars and people there are; those at the top of `src/game/trafficSim.ts` set how the cars drive.
 
 ## Your own character

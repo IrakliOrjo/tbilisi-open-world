@@ -71,7 +71,10 @@ for (const [name, px, py] of places) {
     }
     for (let i = 0; i < traffic.cars.length; i++) for (let j = i + 1; j < traffic.cars.length; j++) {
       const a = traffic.cars[i], b = traffic.cars[j];
-      if (Math.hypot(a.x - b.x, a.y - b.y) < 1.7 && Math.abs(a.z - b.z) < 2) overlaps++;
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 1.7 && Math.abs(a.z - b.z) < 2) {
+        overlaps++;
+        if (process.env.SHOW) for (const q of [a, b]) console.log(`    overlap f ${f} #${q.id}${q.line ? ' bus' : ''} lane ${q.lane}${nav.laneJunction[q.lane] >= 0 ? 'j' : ''} s ${q.s.toFixed(1)}/${nav.lanes.length[q.lane].toFixed(0)} v ${q.v.toFixed(1)} why ${q.why} by ${q.by} going round ${q.passLane >= 0} route ${q.route.slice(0, 2).join('>')}`);
+      }
     }
     for (const w of people.walkers) {
       if (!Number.isFinite(w.x + w.y + w.z + w.heading)) nan++;

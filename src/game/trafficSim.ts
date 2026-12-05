@@ -39,6 +39,8 @@ const CARS_WAIT = 9, CARS_TURN = 7;
 const AHEAD = 16, AHEAD_STEP = 1.5;
 /** Going round something that stands in the lane: how fast, over how many metres the car comes back into its lane, how often it looks whether the way round is clear. */
 const PASS_SPEED = 5.5, PASS_BACK = 12, PASS_LOOK = 0.4;
+/** A car that leaves the map drives on this far past the end of its lane, at most, m. */
+const RUN_OUT = 250;
 /** Cars stop this much further back from a bus at its stop or a car left in the road than from a car in a queue: room to pull out. Seconds to swing the nose out when there is none. */
 const PASS_ROOM = 4, PASS_SWING = 1.2;
 
@@ -253,15 +255,18 @@ export class TrafficSim {
    * Call every frame; `tries` is how hard to look for places this time.
    */
   populate(x: number, y: number, target: number, hidden: (x: number, y: number) => boolean, tries = 10): void {
+    // Buses are not part of the count: they come on top of the cars asked for.
     let buses = 0;
+    for (const car of this.cars) if (car.line) buses++;
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const car = this.cars[i], d = Math.hypot(car.x - x, car.y - y);
       // A bus on its line comes and goes by the timetable (buses.ts); only one that is stuck is taken away here.
       if (car.line) {
-        buses++;
         if (car.stuck > 60 && d > 40 && hidden(car.x, car.y)) this.remove(car);
         continue;
       }
+      // Off the end of the map, and nobody looking.
+      if (car.route.length === 0 && car.s > this.nav.lanes.length[car.lane] + car.halfLength && hidden(car.x, car.y)) { this.remove(car); continue; }
       // A car that has stood for most of a minute has probably met something this file did not foresee.
       if (d > 260 || ((car.stuck > 45 || car.redFor > 180) && d > 40 && hidden(car.x, car.y)) || (this.cars.length - buses > target + 4 && d > 120 && hidden(car.x, car.y))) this.remove(car);
     }
@@ -899,10 +904,11 @@ export class TrafficSim {
       if (car.holds.length) this.release(car, false);
       this.pose(car);
     }
-    // Cars that have driven off the end of the map are gone.
+    // Cars that have driven off the end of the map carry straight on until nobody can see them go (`populate`
+    // takes them away then), and no further than this.
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const car = this.cars[i];
-      if (car.route.length === 0 && car.s > L.length[car.lane] + car.halfLength) this.remove(car);
+      if (car.route.length === 0 && car.s > L.length[car.lane] + RUN_OUT) this.remove(car);
     }
   }
 
@@ -912,26 +918,26 @@ export class TrafficSim {
    * not count.
    */
   unsafe(crossing: number, need: number): boolean {
-    const list = this.nav.crossingLanes[crossing];
-    for (let i = 0; i + 1 < list.length; i += 2) if (this.coming(list[i], list[i + 1], need, 0)) return true;
+    const list = this.nav.crossingLanes[crossing], reach = this.nav.crossingReach[crossing];
+    for (let i = 0; i + 1 < list.length; i += 2) if (this.coming(list[i], list[i + 1], need, 0, -1, reach[i / 2])) return true;
     return false;
   }
 
   /** Is a car on this lane, or on the lanes feeding it, due at the point `s` along it within `need` seconds? */
-  private coming(lane: number, s: number, need: number, depth: number, via = -1): boolean {
+  private coming(lane: number, s: number, need: number, depth: number, via = -1, reach = 0): boolean {
     const nav = this.nav;
     for (const c of this.on[lane]) {
       if (via >= 0 && c.route[0] !== via) continue;
       const g = s - c.s - c.halfLength;
       // Gone past.
-      if (g < -(c.halfLength * 2 + 0.5)) continue;
+      if (g < -(c.halfLength * 2 + 0.5 + reach)) continue;
       // Standing on it or rolling over it.
       if (g < 0.8) return true;
       if (c.v < 1) { if (g < 2 && c.v > 0.3) return true; continue; }
       if (g / c.v < need + 1.5) return true;
     }
     if (depth >= 3 || s > 70) return false;
-    for (const p of nav.lanePrev[lane]) if (this.coming(p, s + nav.lanes.length[p], need, depth + 1, lane)) return true;
+    for (const p of nav.lanePrev[lane]) if (this.coming(p, s + nav.lanes.length[p], need, depth + 1, lane, reach)) return true;
     return false;
   }
 }

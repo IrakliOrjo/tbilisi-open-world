@@ -9,7 +9,7 @@ export interface NavFile {
   lanePoints: number;
   walkPoints: number;
   lanes: { first: number[]; speed: number[]; rank: number[]; weight: number[]; junction: number[]; turn: number[]; tight: number[]; bus?: number[]; exit?: number[]; next: number[][]; conflicts: number[][]; conflictEnd: number[][] };
-  crossings: { marked: number[]; lanes: number[][] };
+  crossings: { marked: number[]; lanes: number[][]; reach?: number[][] };
   paths: { first: number[]; a: number[]; b: number[]; kind: number[]; room: number[]; weight: number[]; crossing: number[] };
   walkNodes: number;
   routes?: RouteFile[];
@@ -140,6 +140,8 @@ export class Nav {
   readonly crossingMarked: Uint8Array;
   /** Per crossing: pairs of lane and distance along it. */
   readonly crossingLanes: number[][];
+  /** For each of those lanes: how many metres along it the crossing is in a car's way (0 straight over; more at a slant). */
+  readonly crossingReach: number[][];
   /** Four numbers per bus stop: x, map y, height, heading. */
   readonly stops: number[];
   /** Traffic lights. For each junction curve the controller that holds it (-1 none) and its phase; the same for each crossing, with the phases people walk in. */
@@ -189,6 +191,7 @@ export class Nav {
     }
     this.crossingMarked = Uint8Array.from(file.crossings.marked);
     this.crossingLanes = file.crossings.lanes.map((list) => list.map((v, i) => (i % 2 ? v / 10 : v)));
+    this.crossingReach = file.crossings.lanes.map((list, k) => Array.from({ length: list.length / 2 }, (_, i) => (file.crossings.reach?.[k]?.[i] ?? 0) / 10));
     this.laneCrossings = L.next.map(() => []);
     this.crossingLanes.forEach((list, crossing) => {
       for (let i = 0; i + 1 < list.length; i += 2) this.laneCrossings[list[i]].push({ s: list[i + 1], crossing });

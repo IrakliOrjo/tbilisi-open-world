@@ -68,6 +68,8 @@ export interface NavFile {
     marked: number[];
     /** Pairs: lane, distance along it in tenths of a metre. */
     lanes: number[][];
+    /** For each of those pairs: how much further along the lane the crossing is still in a car's way, tenths of a metre (0 straight over). */
+    reach: number[][];
   };
   paths: {
     first: number[];
@@ -933,7 +935,7 @@ interface WalkLine {
 interface Edge { a: number; b: number; line: number; kind: number; room: number; weight: number; cross: number; gen: boolean; stairs?: Street; dead?: boolean }
 interface Chain { pts: Pt[]; z: number[]; a: number; b: number; kind: number; room: number; weight: number; cross: number; crossing: number; stairs?: Street }
 
-function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: Chain[]; nodes: number; crossings: { marked: number; lanes: number[] }[] } {
+function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: Chain[]; nodes: number; crossings: { marked: number; lanes: number[]; reach: number[] }[] } {
   const { osm, streets, H } = o;
   const [X0, Y0, X1, Y1] = o.extent;
   const inside = (p: Pt): boolean => p[0] > X0 && p[0] < X1 && p[1] > Y0 && p[1] < Y1;
@@ -1040,8 +1042,10 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
   }
 
   const laneGrid = new SegmentGrid<{ lane: number; at: number }>();
+  const laneLength: number[] = [];
   lanes.forEach((l, i) => {
     const arc = arcOf(l.pts);
+    laneLength.push(arc[arc.length - 1]);
     for (let k = 1; k < l.pts.length; k++) laneGrid.add(l.pts[k - 1], l.pts[k], { lane: i, at: arc[k - 1] });
   });
   /** How far a point is from the middle of the nearest traffic lane (9 when none is near). */
@@ -1389,7 +1393,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
     return z + 0.08;
   };
   const dense = new Map<number, number>();
-  const chains: Chain[] = [], crossings: { marked: number; lanes: number[] }[] = [];
+  const chains: Chain[] = [], crossings: { marked: number; lanes: number[]; reach: number[] }[] = [];
   const lengthBy = [0, 0, 0, 0, 0, 0];
   const made = makeChains();
   // A few metres of walkway that lead nowhere but out among the cars (the tail of a sidewalk in the mouth of a
@@ -1422,20 +1426,27 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
           if (x) over.set(hit.item.lane, hit.item.at + x[1] * dist(hit.a, hit.b));
         }
       }
-      // Where a car would first brush somebody on it: a crossing that goes over at a slant, or along the lane for a
-      // few steps, is in a car's way before the place where it meets the middle of the lane. The same for a lane
-      // it only comes right up to.
+      // A crossing that goes over at a slant, or along the lane for a few steps, is in a car's way from before the
+      // place where it meets the middle of the lane until after it: from where a car would first brush somebody
+      // on it (where cars stop) to where it would last. The same for a lane it only comes right up to.
+      const last = new Map(over);
       for (const p of pts) {
         for (const hit of laneGrid.near(p, p, 2)) {
           const ex = hit.b[0] - hit.a[0], ey = hit.b[1] - hit.a[1], l = Math.hypot(ex, ey) || 1;
           const t = Math.max(0, Math.min(1, ((p[0] - hit.a[0]) * ex + (p[1] - hit.a[1]) * ey) / (l * l)));
-          if (Math.hypot(p[0] - hit.a[0] - ex * t, p[1] - hit.a[1] - ey * t) >= 1.2) continue;
-          over.set(hit.item.lane, Math.min(over.get(hit.item.lane) ?? Infinity, hit.item.at + t * l));
+          const at = hit.item.at + t * l, lane = hit.item.lane;
+          // Beside the lane, not off the end of it.
+          if (at < 0.05 || at > laneLength[lane] - 0.05 || Math.hypot(p[0] - hit.a[0] - ex * t, p[1] - hit.a[1] - ey * t) >= 1.2) continue;
+          over.set(lane, Math.min(over.get(lane) ?? Infinity, at));
+          last.set(lane, Math.max(last.get(lane) ?? -Infinity, at));
         }
       }
       if (over.size) {
         crossingId = crossings.length;
-        crossings.push({ marked: c.e.cross === 2 ? 1 : 0, lanes: [...over].flatMap(([lane, at]) => [lane, Math.round(at * 10)]) });
+        crossings.push({
+          marked: c.e.cross === 2 ? 1 : 0, lanes: [...over].flatMap(([lane, at]) => [lane, Math.round(at * 10)]),
+          reach: [...over].map(([lane, at]) => Math.round((last.get(lane)! - at) * 10)),
+        });
       }
     }
     const stairs = c.e.stairs;
@@ -1496,7 +1507,7 @@ export function buildNav(o: NavInput): Nav {
       exit: lanes.flatMap((l, i) => (l.next.length === 0 && edge(l.pts[l.pts.length - 1]) ? [i] : [])),
       next: lanes.map((l) => l.next), conflicts: lanes.map((l) => l.conflicts), conflictEnd: lanes.map((l) => l.conflictEnd.map((v) => r(v, 10))),
     },
-    crossings: { marked: walk.crossings.map((c) => c.marked), lanes: walk.crossings.map((c) => c.lanes) },
+    crossings: { marked: walk.crossings.map((c) => c.marked), lanes: walk.crossings.map((c) => c.lanes), reach: walk.crossings.map((c) => c.reach) },
     paths: {
       first: pathFirst, a: walk.chains.map((c) => c.a), b: walk.chains.map((c) => c.b), kind: walk.chains.map((c) => c.kind),
       room: walk.chains.map((c) => r(c.room, 10)), weight: walk.chains.map((c) => r(c.weight, 100)), crossing: walk.chains.map((c) => c.crossing),
