@@ -72,6 +72,11 @@ export class Animator {
     return this.actions.has(name);
   }
 
+  /** How long a state's clip lasts, in seconds; 0 when the character has no clip for it. */
+  length(name: StateName): number {
+    return this.actions.get(name)?.getClip().duration ?? 0;
+  }
+
   /**
    * Takes the character out of the hands of walking and jumping and plays
    * one state (sitting down into a car, driving) until released with null.

@@ -3,6 +3,7 @@
 // boxes you bump into arrive with each tile of ground.
 import * as THREE from 'three/webgpu';
 import { Cars, CAR_SIZE } from './cars.ts';
+import type { ParkedCar } from './cars.ts';
 import { viewer } from './instancing.ts';
 import { Lamps } from './lamps.ts';
 import { LampField } from './light.ts';
@@ -20,6 +21,9 @@ export class StreetLife {
   private readonly physics: Physics;
   private readonly anisotropy: number;
   private readonly boards = new Map<string, THREE.Mesh>();
+  /** The box you bump into for each parked car, and which cars stand in each tile. */
+  private readonly carBoxes = new Map<string, Collider>();
+  private readonly tileCars = new Map<string, string[]>();
 
   private constructor(scene: THREE.Scene, physics: Physics, manifest: Manifest, trees: Float32Array, lamps: Float32Array, anisotropy: number) {
     this.scene = scene;
@@ -67,10 +71,16 @@ export class StreetLife {
       const y0 = boxes[i + 2], y1 = boxes[i + 3];
       solid.push(physics.addBox(boxes[i], (y0 + y1) / 2, -boxes[i + 1], boxes[i + 4], (y1 - y0) / 2, boxes[i + 5], -boxes[i + 6]));
     }
+    // Parked cars keep their boxes apart from the rest: one can be driven away while its tile stays.
+    const here: string[] = [];
     for (let i = 0; i + 6 < cars.length; i += 7) {
+      const car = `${cars[i]},${cars[i + 1]}`;
+      if (this.cars.isGone(car)) continue;
       const [halfLength, halfWidth, height] = CAR_SIZE[cars[i + 5]] ?? CAR_SIZE[0];
-      solid.push(physics.addBox(cars[i], cars[i + 2] + height / 2 + 0.1, -cars[i + 1], halfWidth, height / 2 - 0.1, halfLength, -cars[i + 3]));
+      this.carBoxes.set(car, physics.addBox(cars[i], cars[i + 2] + height / 2 + 0.1, -cars[i + 1], halfWidth, height / 2 - 0.1, halfLength, -cars[i + 3]));
+      here.push(car);
     }
+    this.tileCars.set(id, here);
     this.cars.setTile(id, cars);
     const mesh = makeBoards(props.boards ?? [], this.anisotropy);
     if (mesh) {
@@ -80,7 +90,21 @@ export class StreetLife {
     return solid;
   }
 
+  /** A parked car is about to be driven: it is no longer drawn in its place, nor solid there. */
+  takeCar(car: ParkedCar): void {
+    this.cars.take(car.id);
+    const box = this.carBoxes.get(car.id);
+    if (box) this.physics.remove(box);
+    this.carBoxes.delete(car.id);
+  }
+
   removeTile(id: string): void {
+    for (const car of this.tileCars.get(id) ?? []) {
+      const box = this.carBoxes.get(car);
+      if (box) this.physics.remove(box);
+      this.carBoxes.delete(car);
+    }
+    this.tileCars.delete(id);
     this.cars.setTile(id, null);
     const mesh = this.boards.get(id);
     if (mesh) {

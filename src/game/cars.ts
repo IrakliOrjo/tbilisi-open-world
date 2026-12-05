@@ -1,6 +1,8 @@
 // Step 3.3: parked cars. Three simple body shapes built here in code, painted
 // in the colours Tbilisi streets are full of, each with a Georgian number
 // plate. All the cars of a body shape are drawn in one go.
+// Step 6.1 adds the car you drive: the same body with its wheels as separate
+// parts, so they can turn and steer.
 import * as THREE from 'three/webgpu';
 import { floor, mix, mod, normalLocal, normalize, positionLocal, step, texture, transformNormalToView, uniformArray, uv, varying, vec2 } from 'three/tsl';
 import { facadeLight } from './facade.ts';
@@ -48,7 +50,42 @@ const BODIES: Body[] = [
 const PAINT: Rgba = [1, 1, 1, 1], GLASS: Rgba = [0.03, 0.04, 0.05, 0.5];
 const TRIM = rgb('#1b1c1e'), TYRE = rgb('#121212'), HUB = rgb('#6f7275'), LIGHT = rgb('#e6e4d8'), RED = rgb('#7a0f0f');
 
-function carModel(body: Body): THREE.BufferGeometry {
+/** How far the middle of a tyre sits inside the widest part of the body. */
+const WHEEL_INSET = 0.094, TYRE_HALF = 0.106, WHEEL_SIDES = 12;
+
+/** What the driving code needs to know about a body: where its wheels are. Lengths in metres, nose towards -z. */
+export interface CarShape { halfLength: number; halfWidth: number; height: number; wheel: number; axles: [front: number, rear: number]; track: number; /** How far behind the middle of the car the driver sits. */ seat: number }
+export const CAR_SHAPES: CarShape[] = BODIES.map((b, i) => ({
+  halfLength: CAR_SIZE[i][0], halfWidth: CAR_SIZE[i][1], height: CAR_SIZE[i][2], wheel: b.wheel, axles: b.axles, track: b.sections[2][1] - WHEEL_INSET, seat: b.cabin.b[0] + 0.45,
+}));
+
+/** One wheel on its own, centred, with its axle along x. */
+function wheelModel(body: Body): THREE.BufferGeometry {
+  const s = new Shape(), r = body.wheel;
+  const ring = (x: number, rad: number, k: number): V3 => {
+    const ang = (k / WHEEL_SIDES) * Math.PI * 2;
+    return [x, Math.cos(ang) * rad, Math.sin(ang) * rad];
+  };
+  for (let k = 0; k < WHEEL_SIDES; k++) {
+    const n = k + 1, x = TYRE_HALF;
+    s.face(ring(-x, r, k), ring(-x, r, n), ring(x, r, n), ring(x, r, k), TYRE);
+    // A tyre wall and a hub on both faces, so the same wheel serves either side of the car.
+    s.flat([x, 0, 0], ring(x, r, k), ring(x, r, n), TYRE);
+    s.flat([x + 0.004, 0, 0], ring(x + 0.004, r * 0.52, k), ring(x + 0.004, r * 0.52, n), HUB);
+    s.flat([-x, 0, 0], ring(-x, r, n), ring(-x, r, k), TYRE);
+    s.flat([-x - 0.004, 0, 0], ring(-x - 0.004, r * 0.52, n), ring(-x - 0.004, r * 0.52, k), HUB);
+  }
+  // A dark bar across each hub, so a turning wheel can be seen to turn.
+  for (const side of [-1, 1]) {
+    const x = side * (TYRE_HALF + 0.008), a = r * 0.5, b = r * 0.09;
+    if (side > 0) s.face([x, -a, -b], [x, -a, b], [x, a, b], [x, a, -b], TRIM);
+    else s.face([x, -a, b], [x, -a, -b], [x, a, -b], [x, a, b], TRIM);
+  }
+  return s.build();
+}
+
+/** `wheels: false` leaves the wheels out (the dark arches behind them stay), for the car that is driven. */
+function carModel(body: Body, wheels = true): THREE.BufferGeometry {
   const s = new Shape(), S = body.sections;
   const SILL = 0.15;
   for (let i = 1; i < S.length; i++) {
@@ -72,9 +109,10 @@ function carModel(body: Body): THREE.BufferGeometry {
 
   // Glasshouse.
   const { a, b, c, d, waist, roof } = body.cabin;
-  s.face([-waist, a[1], a[0]], [waist, a[1], a[0]], [roof, b[1], b[0]], [-roof, b[1], b[0]], GLASS);
-  s.face([-roof, b[1], b[0]], [roof, b[1], b[0]], [roof, c[1], c[0]], [-roof, c[1], c[0]], PAINT);
-  s.face([-roof, c[1], c[0]], [roof, c[1], c[0]], [waist, d[1], d[0]], [-waist, d[1], d[0]], GLASS);
+  // Windscreen, roof, rear window. (Until Phase 6 these three faced inward: the cars had no roof, which only showed from above.)
+  s.face([waist, a[1], a[0]], [-waist, a[1], a[0]], [-roof, b[1], b[0]], [roof, b[1], b[0]], GLASS);
+  s.face([roof, b[1], b[0]], [-roof, b[1], b[0]], [-roof, c[1], c[0]], [roof, c[1], c[0]], PAINT);
+  s.face([roof, c[1], c[0]], [-roof, c[1], c[0]], [-waist, d[1], d[0]], [waist, d[1], d[0]], GLASS);
   for (const side of [-1, 1]) {
     const A: V3 = [side * waist, a[1], a[0]], B: V3 = [side * roof, b[1], b[0]], C: V3 = [side * roof, c[1], c[0]], D: V3 = [side * waist, d[1], d[0]];
     if (side > 0) s.face(D, A, B, C, GLASS); else s.face(A, D, C, B, GLASS);
@@ -97,14 +135,18 @@ function carModel(body: Body): THREE.BufferGeometry {
         const n = k + 1;
         // Tread, tyre wall, hub.
         if (side > 0) {
-          s.face(ring(x0, r, k), ring(x0, r, n), ring(x1, r, n), ring(x1, r, k), TYRE);
-          s.flat([x1, r, z], ring(x1, r, k), ring(x1, r, n), TYRE);
-          s.flat([x1 + 0.004, r, z], ring(x1 + 0.004, r * 0.52, k), ring(x1 + 0.004, r * 0.52, n), HUB);
+          if (wheels) {
+            s.face(ring(x0, r, k), ring(x0, r, n), ring(x1, r, n), ring(x1, r, k), TYRE);
+            s.flat([x1, r, z], ring(x1, r, k), ring(x1, r, n), TYRE);
+            s.flat([x1 + 0.004, r, z], ring(x1 + 0.004, r * 0.52, k), ring(x1 + 0.004, r * 0.52, n), HUB);
+          }
           s.flat([x1 - 0.006, r, z], ring(x1 - 0.006, r * 1.22, k), ring(x1 - 0.006, r * 1.22, n), TRIM);
         } else {
-          s.face(ring(x0, r, n), ring(x0, r, k), ring(x1, r, k), ring(x1, r, n), TYRE);
-          s.flat([x1, r, z], ring(x1, r, n), ring(x1, r, k), TYRE);
-          s.flat([x1 - 0.004, r, z], ring(x1 - 0.004, r * 0.52, n), ring(x1 - 0.004, r * 0.52, k), HUB);
+          if (wheels) {
+            s.face(ring(x0, r, n), ring(x0, r, k), ring(x1, r, k), ring(x1, r, n), TYRE);
+            s.flat([x1, r, z], ring(x1, r, n), ring(x1, r, k), TYRE);
+            s.flat([x1 - 0.004, r, z], ring(x1 - 0.004, r * 0.52, n), ring(x1 - 0.004, r * 0.52, k), HUB);
+          }
           s.flat([x1 + 0.006, r, z], ring(x1 + 0.006, r * 1.22, n), ring(x1 + 0.006, r * 1.22, k), TRIM);
         }
       }
@@ -165,12 +207,17 @@ function platePicture(): THREE.CanvasTexture {
   return t;
 }
 
-/** Per car: ia = x, y, z, turn; ib = nose-up tilt, paint number, plate number. */
-function carMaterial(plates: THREE.Texture): THREE.MeshStandardNodeMaterial {
+/**
+ * Per car: ia = x, y, z, turn; ib = nose-up tilt, paint number, plate number.
+ * A driven car (`live`) is placed like any other object instead, and reads only its paint and plate.
+ */
+function carMaterial(plates: THREE.Texture, live = false): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
-  const shown: Node = step(farness(), RANGE);
-  m.positionNode = ia.xyz.add(turned(tipped(positionLocal, ib.x), ia.w).mul(shown));
-  m.normalNode = transformNormalToView(normalize(varying(turned(tipped(normalLocal, ib.x), ia.w))));
+  if (!live) {
+    const shown: Node = step(farness(), RANGE);
+    m.positionNode = ia.xyz.add(turned(tipped(positionLocal, ib.x), ia.w).mul(shown));
+    m.normalNode = transformNormalToView(normalize(varying(turned(tipped(normalLocal, ib.x), ia.w))));
+  }
   const isPaint: Node = step(0.75, paint.a), isGlass: Node = step(0.25, paint.a).mul(isPaint.oneMinus()), isPlate: Node = step(0, uv().x);
   const paints = uniformArray(PAINTS.map((p) => new THREE.Color(p)));
   const coat: Node = (paints as Node).element(ib.y.add(0.5).toInt());
@@ -185,29 +232,99 @@ function carMaterial(plates: THREE.Texture): THREE.MeshStandardNodeMaterial {
   return lit(m, color);
 }
 
+/** A parked car, as the map file lists it. `y` is map north; `id` tells it from every other car. */
+export interface ParkedCar { id: string; x: number; y: number; ground: number; heading: number; pitch: number; body: number; paint: number; plate: number }
+/** The drawn parts of a car that is driven: the body, then the wheels front-left, front-right, rear-left, rear-right. */
+export interface CarParts { body: THREE.Mesh; wheels: THREE.Mesh[] }
+
 export class Cars {
   private readonly pools: Pool[];
   private readonly tiles = new Map<string, number[]>();
+  /** Parked cars that have been driven away: they are no longer drawn where they stood. */
+  private readonly gone = new Set<string>();
+  private readonly liveMaterial: THREE.Material;
+  private readonly wheelMaterial: THREE.Material;
+  private readonly liveBodies: THREE.BufferGeometry[];
+  private readonly wheels: THREE.BufferGeometry[];
 
   constructor(scene: THREE.Scene) {
-    const material = carMaterial(platePicture());
+    const plates = platePicture();
+    const material = carMaterial(plates);
     this.pools = BODIES.map((b) => new Pool(carModel(b), material, 1400, true));
     for (const p of this.pools) scene.add(p.mesh);
+    this.liveMaterial = carMaterial(plates, true);
+    this.liveBodies = BODIES.map((b) => carModel(b, false));
+    this.wheels = BODIES.map(wheelModel);
+    this.wheelMaterial = lit(new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.8, colorNode: paint.rgb }), paint.rgb);
+  }
+
+  private static car(list: number[], i: number): ParkedCar {
+    const x = list[i], y = list[i + 1];
+    // Every car keeps its own plate.
+    const plate = Math.abs(Math.round(x * 7 + y * 13)) % (PLATE_COLUMNS * PLATE_ROWS);
+    return { id: `${x},${y}`, x, y, ground: list[i + 2], heading: list[i + 3], pitch: list[i + 4], body: list[i + 5], paint: list[i + 6], plate };
   }
 
   /** `cars` holds seven numbers per car: x, map y, ground height, heading, tilt, body, paint. */
   setTile(id: string, cars: number[] | null): void {
     if (cars && cars.length) this.tiles.set(id, cars); else if (!this.tiles.delete(id)) return;
+    this.redraw();
+  }
+
+  private redraw(): void {
     for (const p of this.pools) p.clear();
     for (const list of this.tiles.values()) {
       for (let i = 0; i + 6 < list.length; i += 7) {
-        const x = list[i], y = list[i + 1];
-        // Every car keeps its own plate.
-        const plate = Math.abs(Math.round(x * 7 + y * 13)) % (PLATE_COLUMNS * PLATE_ROWS);
-        this.pools[list[i + 5]]?.add(x, list[i + 2], -y, -list[i + 3], list[i + 4], list[i + 6], plate, 0);
+        const c = Cars.car(list, i);
+        if (!this.gone.has(c.id)) this.pools[c.body]?.add(c.x, c.ground, -c.y, -c.heading, c.pitch, c.paint, c.plate, 0);
       }
     }
     for (const p of this.pools) p.commit();
+  }
+
+  /** The parked car nearest to a spot on the ground (game x and z), no farther than `reach` from its middle. */
+  nearest(x: number, z: number, reach: number): ParkedCar | null {
+    let best: ParkedCar | null = null, bestD = reach;
+    for (const list of this.tiles.values()) {
+      for (let i = 0; i + 6 < list.length; i += 7) {
+        const d = Math.hypot(list[i] - x, -list[i + 1] - z);
+        if (d >= bestD) continue;
+        const c = Cars.car(list, i);
+        if (!this.gone.has(c.id)) { best = c; bestD = d; }
+      }
+    }
+    return best;
+  }
+
+  /** Stops drawing a parked car: it is about to be driven. */
+  take(id: string): void {
+    this.gone.add(id);
+    this.redraw();
+  }
+
+  isGone(id: string): boolean {
+    return this.gone.has(id);
+  }
+
+  /** The parts of a car to drive, in the same paint and with the same plate as the parked one it replaces. */
+  makeLive(body: number, paintNumber: number, plate: number): CarParts {
+    const g = new THREE.InstancedBufferGeometry();
+    const model = this.liveBodies[body];
+    for (const name of Object.keys(model.attributes)) g.setAttribute(name, model.getAttribute(name));
+    g.setIndex(model.index);
+    // One copy, carrying its paint and plate the way the parked cars do.
+    g.setAttribute('ia', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
+    g.setAttribute('ib', new THREE.InstancedBufferAttribute(new Float32Array([0, paintNumber, plate, 0]), 4));
+    g.instanceCount = 1;
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, this.liveMaterial);
+    mesh.castShadow = mesh.receiveShadow = true;
+    const wheels = [0, 1, 2, 3].map(() => {
+      const w = new THREE.Mesh(this.wheels[body], this.wheelMaterial);
+      w.castShadow = true;
+      return w;
+    });
+    return { body: mesh, wheels };
   }
 
   get shown(): number {

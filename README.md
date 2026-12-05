@@ -23,7 +23,9 @@ npm run dev              # http://localhost:5173
 `npm run fetch:osm` downloads a fresh map snapshot into `data/raw/<district>/`.
 `npm run pipeline` runs every step in order.
 
-In the game: `W` `A` `S` `D` walk, `Shift` run, `Space` jump, click and move the mouse to look,
+In the game: `W` `A` `S` `D` walk, `Shift` run, `Space` jump, click and move the mouse to look.
+`G` gets into the parked car you are standing beside, and out of it again once it has all but stopped; at the
+wheel `W` is the accelerator, `S` the brake and then reverse, `A` `D` steer and `Space` is the handbrake.
 `[` `]` change the time of day, number keys jump to named places, `F` steps through ×4 and ×10 speed
 for looking over the map quickly (`?speed=6` in the address sets any value). `E` names the building under
 the dot in the middle of the screen (its id for the corrections file, what it is drawn as, where it is) and
@@ -42,13 +44,15 @@ copies that as one line of text. The top-left panel always shows your position.
   - `lib/streetlife.ts` – where trees, lamps, benches, bus stops and parked cars go
   - `lib/furniture.ts` – the shapes of benches, bins, drinking fountains, bus shelters and park gates
 - `src/game/` – the game: tile streaming, materials, physics, character, camera, sky
+  - `driving.ts` – getting into a parked car, driving it and getting out; `vehicle.ts` – the car's physics
+    (a box on four sprung, ray-cast wheels) and the numbers that decide how it feels
   - `figure/` – the player's model: `load.ts` reads a character folder, `rig.ts` fits any model to the game
     (size, facing, feet on the ground), `humanoid.ts` works out which bone is which, `retarget.ts` plays one
     skeleton's animation on another, `clips.ts` measures clips (walking speed, footfalls, the parts of a jump),
     `animator.ts` blends standing, walking, running, jumping and landing
   - `facade.ts` – the shader that draws windows, doors, shopfronts and wall materials on flat walls
   - `streetlife.ts` – ties together everything that stands in the streets:
-    `trees.ts` (four kinds of tree, three levels of detail), `lamps.ts`, `cars.ts` (parked cars and number plates),
+    `trees.ts` (four kinds of tree, three levels of detail), `lamps.ts`, `cars.ts` (the car models, parked and driven, and number plates),
     `signs.ts` (shop signs and street name plates), `instancing.ts` (drawing one model thousands of times)
   - `light.ts` – street-lamp light at night, shared by every material
 - `src/shared/` – code used by both the game and the pipeline
@@ -87,6 +91,18 @@ solid boxes into the tile file. Number plates on cars are random.
 
 `gates` in `districts/<id>/district.json` adds a placeholder park entrance: a stone portal at a position and
 heading. With `through`, a passage that many metres long is cut through any building standing in the way.
+
+## Driving
+
+Any parked car can be driven. Parked cars are drawn thousands at a time and cannot move, so the one you get
+into is swapped on the spot for a real car with its own physics, in the same paint and with the same plate.
+A car you have driven stays a real car where you leave it (the nearest six are kept) and can be taken again.
+
+The camera swings round behind the car a moment after you stop moving the mouse. The number keys take the car
+with you. At the edge of the built district the car is put back on the road.
+
+How a car feels is set by the `TUNING` numbers at the top of `src/game/vehicle.ts`: acceleration, top speed,
+braking, grip, how far the wheels turn, and the springs. The three bodies share them and differ by weight.
 
 ## Your own character
 

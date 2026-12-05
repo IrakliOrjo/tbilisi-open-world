@@ -78,6 +78,26 @@ export class Character {
     this.syncVisual();
   }
 
+  /** A carried character (one getting into a car, or sitting in it) does not walk, fall or bump into things. */
+  setCarried(carried: boolean): void {
+    this.collider.setEnabled(!carried);
+    this.velocity.set(0, 0, 0);
+  }
+
+  /** Moves a carried character. `speed` only chooses the animation: 0 stands, more walks. */
+  carry(dt: number, x: number, y: number, z: number, facing: number, speed = 0): void {
+    this.position.set(x, y, z);
+    this.facing = facing;
+    this.body.setNextKinematicTranslation({ x, y: y + this.center, z });
+    const s = this.state;
+    s.speed = speed;
+    s.running = false;
+    s.grounded = true;
+    s.verticalSpeed = 0;
+    this.visual.update(dt, s);
+    this.syncVisual();
+  }
+
   /** `cameraHeading` is where the camera looks, radians clockwise from north. */
   update(dt: number, input: MoveInput, cameraHeading: number, world: World): void {
     const p = this.position, v = this.velocity;

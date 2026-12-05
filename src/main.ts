@@ -1,7 +1,8 @@
-// The game: walk the streets of the district.
+// The game: walk and drive the streets of the district.
 import * as THREE from 'three/webgpu';
 import { Atmosphere } from './game/atmosphere.ts';
 import { Character } from './game/character.ts';
+import { Driving } from './game/driving.ts';
 import type { CharacterVisual, MoveInput } from './game/character.ts';
 import { Figure, defaultCharacter, loadFigure } from './game/figure/load.ts';
 import { FollowCamera } from './game/followCamera.ts';
@@ -60,6 +61,7 @@ async function start(): Promise<void> {
   scene.add(character.visual.object);
   const follow = new FollowCamera(camera);
   follow.eye = character.eyeHeight;
+  const driving = new Driving(scene, physics, world, character, follow);
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -90,7 +92,10 @@ async function start(): Promise<void> {
 
   const place = (x: number, y: number, headingDeg: number): void => {
     const h = (headingDeg * Math.PI) / 180;
-    character.teleport(x, world.heightAt(x, -y) + 1.2, -y, h);
+    // At the wheel, the car comes too.
+    if (driving.stage === 'driving') driving.place(x, world.heightAt(x, -y) + 1, -y, h);
+    else if (driving.stage === 'foot') character.teleport(x, world.heightAt(x, -y) + 1.2, -y, h);
+    else return;
     follow.heading = h;
   };
   // ?x=…&y=… (map metres) starts somewhere else.
@@ -110,6 +115,7 @@ async function start(): Promise<void> {
     if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
     if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
     if (e.code === 'KeyE' && !e.repeat) void identify();
+    if (e.code === 'KeyG' && !e.repeat) driving.toggle();
     if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
     if (e.code === 'KeyH') {
       hudVisible = !hudVisible;
@@ -151,6 +157,8 @@ async function start(): Promise<void> {
   $('district').textContent = `${manifest.district.name.ka} · ${manifest.district.name.en}`;
   $('credits').textContent = `${manifest.credits} Textures: Poly Haven (CC0).`;
   const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
+  const promptEl = $('prompt'), speedEl = $('speed'), promptKey = $('prompt-key'), promptText = $('prompt-text');
+  let promptShown = '';
   $('views').replaceChildren(...manifest.places.map((v, i) => {
     const b = document.createElement('button');
     b.textContent = `${i + 1} ${v.name}`;
@@ -159,7 +167,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -176,16 +184,35 @@ async function start(): Promise<void> {
     follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
     const p = character.position;
-    world.update(p.x, p.z);
-    character.update(dt, input, follow.heading, world);
-    physics.step(dt);
-    follow.update(dt, p, physics, character.collider, (x, z) => world.heightAt(x, z));
+    const car = driving.stage === 'driving' ? driving.car : null;
+    if (car) {
+      // At speed the streets ahead are asked for a little early.
+      const v = car.body.linvel();
+      world.update(p.x + v.x * 1.5, p.z + v.z * 1.5);
+    } else world.update(p.x, p.z);
+    driving.update(dt, input, follow.heading);
+    driving.step(dt, input);
+    const inCar = driving.stage === 'driving' || driving.stage === 'in';
+    follow.update(dt, driving.focus, physics, inCar ? driving.car!.collider : character.collider, (x, z) => world.heightAt(x, z), inCar);
     atmosphere.update(camera);
     world.life.update(camera.position);
     renderer.render(scene, camera);
 
     const waiting = world.groundState(p.x, p.z) === 'pending';
     if (msg.hidden === waiting) msg.hidden = !waiting;
+
+    // The line at the bottom: the speed while driving, and what G would do right now.
+    const speed = car ? `${Math.round(driving.kmh)} km/h` : '';
+    const offer = !driving.canToggle ? '' : driving.stage === 'foot' ? 'get in' : 'get out';
+    const prompt = hudVisible ? `${speed}|${offer}` : '|';
+    if (prompt !== promptShown) {
+      promptShown = prompt;
+      promptEl.hidden = prompt === '|';
+      speedEl.textContent = speed;
+      speedEl.hidden = !speed;
+      promptKey.hidden = promptText.hidden = !offer;
+      promptText.textContent = offer;
+    }
 
     frames++;
     fpsTime += dt;

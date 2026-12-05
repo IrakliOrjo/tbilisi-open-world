@@ -132,8 +132,12 @@ export class World {
   private readonly available = new Map<string, { cx: number; cz: number }>();
   private readonly tiles = new Map<string, Tile>();
   private readonly farTerrain: RangedMesh;
-  /** Tiles that have arrived and wait their turn: one is put into the world per frame, so several arriving together do not cause a stutter. */
-  private readonly arrivals: (() => void)[] = [];
+  /**
+   * Putting a tile into the world is cut into small jobs (its ground, each block of buildings, its street
+   * furniture), and only a few milliseconds of them are done per frame. Streets arriving while you drive
+   * then cost a little of several frames and not all of one.
+   */
+  private readonly jobs: (() => void)[] = [];
   /** For each tile, the parts of the building meshes that stand in it. */
   private readonly buildingParts = new Map<string, { mesh: THREE.Mesh; range: [number, number] }[]>();
 
@@ -217,7 +221,13 @@ export class World {
 
   /** Call every frame with the player's position. */
   update(x: number, z: number): void {
-    this.arrivals.shift()?.();
+    // When the player is standing where the ground has not arrived yet, there is nothing to keep smooth: hurry.
+    const until = performance.now() + (this.groundState(x, z) === 'ready' ? 2.5 : 14);
+    do {
+      const job = this.jobs.shift();
+      if (!job) break;
+      job();
+    } while (performance.now() < until);
     let changed = false;
     for (const tile of this.tiles.values()) {
       if (tile.state !== 'loading' && Math.hypot(tile.cx - x, tile.cz - z) > KEEP_RADIUS) {
@@ -243,10 +253,25 @@ export class World {
   private async load(id: string, cx: number, cz: number): Promise<void> {
     const tile: Tile = { id, cx, cz, state: 'loading', colliders: [] };
     this.tiles.set(id, tile);
+    const failed = (err: unknown): void => {
+      console.error(`tile ${id} failed to load`, err);
+      tile.state = 'failed';
+    };
+    /** A step of putting the tile into the world; skipped if an earlier step went wrong. */
+    const job = (work: () => void): void => {
+      this.jobs.push(() => {
+        if (tile.state !== 'loading') return;
+        try { work(); } catch (err) { failed(err); }
+      });
+    };
+    let group: THREE.Group;
     try {
-      const gltf = await this.loader.loadAsync(`${this.base}/tiles/${id}.glb`);
-      await new Promise<void>((go) => this.arrivals.push(go));
-      const group = gltf.scene;
+      group = (await this.loader.loadAsync(`${this.base}/tiles/${id}.glb`)).scene;
+    } catch (err) {
+      failed(err);
+      return;
+    }
+    job(() => {
       group.updateMatrixWorld(true);
       const positions: number[] = [], indices: number[] = [];
       const v = new THREE.Vector3();
@@ -272,20 +297,23 @@ export class World {
       });
       const ground = this.physics.addTrimesh(Float32Array.from(positions), Uint32Array.from(indices));
       if (ground) tile.colliders.push(ground);
-      for (const part of this.buildingParts.get(id) ?? []) {
+    });
+    for (const part of this.buildingParts.get(id) ?? []) {
+      job(() => {
         const t = rangeTriangles(part.mesh, part.range);
         const solid = this.physics.addTrimesh(Float32Array.from(t.positions), Uint32Array.from(t.indices));
         if (solid) tile.colliders.push(solid);
-      }
+      });
+    }
+    job(() => {
       tile.colliders.push(...this.life.addTile(id, group.getObjectByName('props')?.userData as TileProps | undefined));
+    });
+    job(() => {
       tile.group = group;
       tile.state = 'ready';
       this.scene.add(group);
       this.refreshFar();
-    } catch (err) {
-      console.error(`tile ${id} failed to load`, err);
-      tile.state = 'failed';
-    }
+    });
   }
 
   private unload(tile: Tile): void {

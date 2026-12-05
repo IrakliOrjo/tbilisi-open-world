@@ -54,6 +54,10 @@ export class LampField {
   private readonly tileSize: number;
   private cx = 1e9;
   private cz = 1e9;
+  private readonly light = new Float32Array(CELLS * CELLS);
+  private readonly height = new Float32Array(CELLS * CELLS);
+  /** A redraw under way: the lamps still to be drawn, as [first, count] runs, and how far along it is. */
+  private job: { x0: number; z0: number; runs: [number, number][]; run: number; lamp: number } | null = null;
 
   constructor(lamps: Float32Array, index: PlacedIndex, tileSize: number) {
     this.lamps = lamps;
@@ -61,41 +65,65 @@ export class LampField {
     this.tileSize = tileSize;
   }
 
-  /** Call with the player's position; redraws the picture when they have walked far enough. */
+  /**
+   * Call every frame with the player's position. The picture is redrawn when
+   * they have moved far enough, a millisecond or two per frame until it is
+   * done: all at once it took longer than a frame, which showed as a stutter
+   * every few seconds of driving. By day nobody looks at it, so it is left.
+   */
   update(x: number, z: number): void {
+    if (this.job) return this.work();
+    if ((nightAmount.value as number) <= 0) return;
     if (Math.abs(x - this.cx) < STEP && Math.abs(z - this.cz) < STEP) return;
     this.cx = Math.round(x / STEP) * STEP;
     this.cz = Math.round(z / STEP) * STEP;
-    const x0 = this.cx - SPAN / 2, z0 = this.cz - SPAN / 2;
-    const light = new Float32Array(CELLS * CELLS), height = new Float32Array(CELLS * CELLS);
-    const T = this.tileSize;
+    const x0 = this.cx - SPAN / 2, z0 = this.cz - SPAN / 2, T = this.tileSize;
+    const runs: [number, number][] = [];
     // Map y is -z.
     for (let ix = Math.floor((x0 - 30) / T); ix <= Math.floor((x0 + SPAN + 30) / T); ix++) {
       for (let iy = Math.floor((-(z0 + SPAN) - 30) / T); iy <= Math.floor((-z0 + 30) / T); iy++) {
         const range = this.index.tiles[`${ix}_${iy}`];
-        if (!range) continue;
-        for (let n = range[0]; n < range[0] + range[1]; n++) {
-          const lx = this.lamps[n * 5], ly = this.lamps[n * 5 + 1], g = this.lamps[n * 5 + 2], heading = this.lamps[n * 5 + 3], h = this.lamps[n * 5 + 4];
-          const lantern = h < 5;
-          // The light hangs at the end of the arm.
-          const arm = lantern ? 0 : 1.7;
-          const px = lx + Math.sin(heading) * arm, pz = -(ly + Math.cos(heading) * arm);
-          const radius = lantern ? 5.5 : h * 0.85, power = lantern ? 0.75 : 1, far = radius * 3.2;
-          const i0 = Math.max(0, Math.floor((px - far - x0) / CELL)), i1 = Math.min(CELLS - 1, Math.ceil((px + far - x0) / CELL));
-          const j0 = Math.max(0, Math.floor((pz - far - z0) / CELL)), j1 = Math.min(CELLS - 1, Math.ceil((pz + far - z0) / CELL));
-          for (let j = j0; j <= j1; j++) {
-            for (let i = i0; i <= i1; i++) {
-              const dx = x0 + (i + 0.5) * CELL - px, dz = z0 + (j + 0.5) * CELL - pz;
-              const q = (dx * dx + dz * dz) / (radius * radius);
-              if (q > 10.5) continue;
-              const v = power / ((1 + q) * (1 + q));
-              light[j * CELLS + i] += v;
-              height[j * CELLS + i] += v * (g + h);
-            }
+        if (range && range[1] > 0) runs.push([range[0], range[1]]);
+      }
+    }
+    this.light.fill(0);
+    this.height.fill(0);
+    this.job = { x0, z0, runs, run: 0, lamp: 0 };
+    this.work();
+  }
+
+  private work(): void {
+    const job = this.job!, { x0, z0 } = job, light = this.light, height = this.height;
+    const until = performance.now() + 1.5;
+    while (job.run < job.runs.length) {
+      const [first, count] = job.runs[job.run];
+      for (; job.lamp < count; job.lamp++) {
+        if ((job.lamp & 7) === 7 && performance.now() > until) return;
+        const n = first + job.lamp;
+        const lx = this.lamps[n * 5], ly = this.lamps[n * 5 + 1], g = this.lamps[n * 5 + 2], heading = this.lamps[n * 5 + 3], h = this.lamps[n * 5 + 4];
+        const lantern = h < 5;
+        // The light hangs at the end of the arm.
+        const arm = lantern ? 0 : 1.7;
+        const px = lx + Math.sin(heading) * arm, pz = -(ly + Math.cos(heading) * arm);
+        const radius = lantern ? 5.5 : h * 0.85, power = lantern ? 0.75 : 1, far = radius * 3.2;
+        const i0 = Math.max(0, Math.floor((px - far - x0) / CELL)), i1 = Math.min(CELLS - 1, Math.ceil((px + far - x0) / CELL));
+        const j0 = Math.max(0, Math.floor((pz - far - z0) / CELL)), j1 = Math.min(CELLS - 1, Math.ceil((pz + far - z0) / CELL));
+        for (let j = j0; j <= j1; j++) {
+          for (let i = i0; i <= i1; i++) {
+            const dx = x0 + (i + 0.5) * CELL - px, dz = z0 + (j + 0.5) * CELL - pz;
+            const q = (dx * dx + dz * dz) / (radius * radius);
+            if (q > 10.5) continue;
+            const v = power / ((1 + q) * (1 + q));
+            light[j * CELLS + i] += v;
+            height[j * CELLS + i] += v * (g + h);
           }
         }
       }
+      job.run++;
+      job.lamp = 0;
     }
+    // Every lamp is in: hand the picture over in a frame of its own.
+    if (performance.now() > until) return;
     for (let k = 0; k < CELLS * CELLS; k++) {
       pixels[k * 4] = THREE.DataUtils.toHalfFloat(Math.min(light[k], 1.6));
       pixels[k * 4 + 1] = THREE.DataUtils.toHalfFloat(light[k] > 1e-4 ? (height[k] / light[k]) * Math.min(light[k], 1.6) : 0);
@@ -103,5 +131,6 @@ export class LampField {
     }
     picture.needsUpdate = true;
     (corner.value as THREE.Vector2).set(x0, z0);
+    this.job = null;
   }
 }

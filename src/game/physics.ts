@@ -38,14 +38,27 @@ export class Physics {
     this.world.removeCollider(collider, false);
   }
 
-  /** Distance to the first thing hit along a ray, or null. */
-  raycast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, exclude?: Collider): number | null {
-    const hit = this.world.castRay(new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz }), max, true, undefined, undefined, exclude);
+  /**
+   * Distance to the first thing hit along a ray, or null. With `groundOnly`
+   * only the ground and buildings count, not posts, trunks, cars or furniture.
+   */
+  raycast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, exclude?: Collider, groundOnly = false): number | null {
+    const hit = this.world.castRay(new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz }), max, true, undefined, undefined, exclude, undefined,
+      groundOnly ? (c) => c.shape.type === RAPIER.ShapeType.TriMesh : undefined);
     return hit ? hit.timeOfImpact : null;
   }
 
-  step(dt: number): void {
-    this.world.timestep = dt;
-    this.world.step();
+  /**
+   * Moves the world on by `dt`. Long frames are cut into steps of at most a
+   * sixtieth of a second, because cars on springs misbehave with long steps;
+   * `before` is called ahead of each step with its length.
+   */
+  step(dt: number, before?: (step: number) => void): void {
+    const n = Math.max(1, Math.ceil(dt * 60 - 0.05)), step = dt / n;
+    for (let i = 0; i < n; i++) {
+      before?.(step);
+      this.world.timestep = step;
+      this.world.step();
+    }
   }
 }
