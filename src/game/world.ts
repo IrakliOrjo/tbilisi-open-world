@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Heightfield } from '../shared/heightfield.ts';
 import type { Materials } from './materials.ts';
+import { Nav } from './nav.ts';
 import { paintOverview } from './overviewPicture.ts';
 import type { Collider, Physics } from './physics.ts';
 import { StreetLife } from './streetlife.ts';
@@ -124,6 +125,8 @@ export class World {
   readonly streets: StreetFinder;
   /** Trees, lamps, parked cars and signs. */
   readonly life: StreetLife;
+  /** Lanes and walkways for traffic and pedestrians; null when the world was built without them. */
+  nav: Nav | null = null;
   private readonly base: string;
   private readonly scene: THREE.Scene;
   private readonly physics: Physics;
@@ -193,7 +196,10 @@ export class World {
       StreetLife.load(base, manifest, scene, physics, anisotropy),
     ]);
     const heights = new Heightfield(manifest.height, new Float32Array(heightBuf));
-    return new World(base, manifest, heights, overview, new Uint8Array(coverBuf), far.scene, scene, physics, materials, anisotropy, life);
+    const nav = manifest.nav ? await Nav.load(base, manifest.nav).catch((e) => { console.warn('No traffic or pedestrians: the lane file could not be read.', e); return null; }) : null;
+    const world = new World(base, manifest, heights, overview, new Uint8Array(coverBuf), far.scene, scene, physics, materials, anisotropy, life);
+    world.nav = nav;
+    return world;
   }
 
   /** Ground height from the coarse grid (10 m): good for placing things before tiles arrive. */

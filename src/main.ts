@@ -10,6 +10,7 @@ import { Inspector } from './game/inspect.ts';
 import { Mannequin } from './game/mannequin.ts';
 import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
+import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -62,6 +63,9 @@ async function start(): Promise<void> {
   const follow = new FollowCamera(camera);
   follow.eye = character.eyeHeight;
   const driving = new Driving(scene, physics, world, character, follow);
+  // People and traffic. ?traffic=0&people=0 turns them off; other numbers scale them (0.5 half, 2 double).
+  const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
+  const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people') }) : null;
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -167,7 +171,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -190,6 +194,7 @@ async function start(): Promise<void> {
       const v = car.body.linvel();
       world.update(p.x + v.x * 1.5, p.z + v.z * 1.5);
     } else world.update(p.x, p.z);
+    population?.update(dt, camera);
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';
@@ -230,7 +235,7 @@ async function start(): Promise<void> {
       spotEl.textContent = `x ${Math.round(p.x)}, y ${Math.round(-p.z)} · facing ${Math.round((((follow.heading * 180) / Math.PI) % 360 + 360) % 360)}°`;
       const info = renderer.info.render;
       const hh = Math.floor(atmosphere.hours), mm = String(Math.round((atmosphere.hours - hh) * 60)).padStart(2, '0');
-      perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
+      perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.walkers} people` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
     }
   });
 }

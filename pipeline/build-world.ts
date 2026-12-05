@@ -30,6 +30,7 @@ import type { ShopName, SignSpot, Surroundings } from './lib/buildings.ts';
 import { Spacing, arcOf, lineAt, placeStreetLife } from './lib/streetlife.ts';
 import { bakeFurniture } from './lib/furniture.ts';
 import { loadLandmarks } from './lib/landmarks.ts';
+import { buildNav } from './lib/nav.ts';
 import type { Solid } from './lib/furniture.ts';
 import type { Footprint } from './lib/features.ts';
 import { centroid, oriented, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
@@ -501,6 +502,16 @@ for (const t of life.trees) bySpecies[t.species]++;
 console.log(`street life: ${life.trees.length} trees (plane ${bySpecies[0]}, broadleaf ${bySpecies[1]}, pine ${bySpecies[2]}, cypress ${bySpecies[3]}; ${life.trees.filter((t) => t.wood).length} in woods), ` +
   `${life.lamps.length} lamps, ${carCount} parked cars, ${furnitureCount} pieces of furniture, ${signCount} shop signs, ${plateCount} street plates (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 
+// ---------------------------------------------------------------- lanes and walkways (Phase 7)
+const nav = buildNav({
+  osm, streets, H, extent: [X0, Y0, X1, Y1], zebraNodes, curb: CURB,
+  stops: life.furniture.filter((f) => f.kind === 'shelter' || f.kind === 'stop').map((f) => ({ x: f.x, y: f.y, heading: f.heading })),
+});
+for (const line of nav.report) console.log(line);
+writeFileSync(resolve(ROOT, 'public/world', district.id, 'nav.json'), JSON.stringify(nav.file));
+writeFileSync(resolve(ROOT, 'public/world', district.id, 'nav.bin'), Buffer.from(nav.points.buffer));
+console.log(`nav: ${nav.file.lanePoints} lane points, ${nav.file.walkPoints} walkway points (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+
 // ---------------------------------------------------------------- build the tiles
 const outDir = resolve(ROOT, 'public/world', district.id);
 rmSync(resolve(outDir, 'tiles'), { recursive: true, force: true });
@@ -721,6 +732,7 @@ const manifest = {
   trees: treeIndex,
   lamps: lampIndex,
   overview: 'overview.json',
+  nav: { file: 'nav.json', points: 'nav.bin' },
   buildings: 'buildings.json',
   spawn: { x: spawn.x, y: spawn.y, heading: spawn.heading },
   places: places.map(({ name, x, y, heading }) => ({ name, x, y, heading })),

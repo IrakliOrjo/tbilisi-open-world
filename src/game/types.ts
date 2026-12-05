@@ -20,6 +20,8 @@ export interface Manifest {
   /** Five numbers per lamp: x, y, ground height, heading in radians clockwise from north, height of the light. */
   lamps: PlacedIndex;
   overview: string;
+  /** Lanes for cars and walkways for people (Phase 7). Missing in worlds built before it. */
+  nav?: { file: string; points: string };
   /** Outlines, ids and drawn kinds of the buildings, fetched only when the player asks what a building is. */
   buildings: string;
   spawn: { x: number; y: number; heading: number };

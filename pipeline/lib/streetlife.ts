@@ -181,6 +181,18 @@ export function arcOf(pts: Pt[]): number[] {
 const AVENUES = new Set(['primary', 'secondary', 'tertiary', 'trunk']);
 const LOCAL = new Set(['residential', 'unclassified', 'living_street']);
 
+/**
+ * The sides of a street (1 left, -1 right of the way it is drawn) where cars park at the kerb.
+ * Traffic lanes (lib/nav.ts) are laid out in what is left of the carriageway.
+ */
+export function kerbParking(s: Street): number[] {
+  const width = s.halfL + s.halfR;
+  let sides: number[] = [];
+  if (LOCAL.has(s.cls) || s.cls === 'tertiary') sides = width >= 7.6 ? [1, -1] : width >= 5.5 ? [-1] : [];
+  else if (s.cls === 'secondary') sides = width >= 11 ? [1, -1] : [];
+  return s.dual !== undefined ? sides.filter((side) => side < 0) : sides;
+}
+
 export function placeStreetLife(o: LifeInput): StreetLife {
   const { osm, proj, streets, H, footIndex } = o;
   const [X0, Y0, X1, Y1] = o.extent;
@@ -439,13 +451,10 @@ export function placeStreetLife(o: LifeInput): StreetLife {
     if (s.bridge) continue;
     const arc = arcOf(s.pts), total = arc[arc.length - 1];
     if (total < 14) continue;
-    const js = junctions(s, arc), width = s.halfL + s.halfR;
+    const js = junctions(s, arc);
     const yard = s.cls === 'service';
-    let sides: number[] = [];
-    if (yard) sides = chance(s.id, 61) < 0.6 ? [chance(s.id, 62) < 0.5 ? 1 : -1] : [];
-    else if (LOCAL.has(s.cls) || s.cls === 'tertiary') sides = width >= 7.6 ? [1, -1] : width >= 5.5 ? [-1] : [];
-    else if (s.cls === 'secondary') sides = width >= 11 ? [1, -1] : [];
-    if (s.dual !== undefined) sides = sides.filter((side) => side < 0);
+    let sides = kerbParking(s);
+    if (yard) sides = (chance(s.id, 61) < 0.6 ? [chance(s.id, 62) < 0.5 ? 1 : -1] : []).filter((side) => side < 0 || s.dual === undefined);
     for (const side of sides) {
       const half = side > 0 ? s.halfL : s.halfR;
       // At the kerb on a street; beside the lane in a yard.

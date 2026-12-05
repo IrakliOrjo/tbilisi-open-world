@@ -1,0 +1,484 @@
+// Step 7.2: cars that follow the lanes.
+//
+// Each car sits on a lane at some distance along it, and knows the next few
+// lanes it means to take. Every frame it looks at what is ahead on that route
+// (the car in front, a junction it may not enter yet, people on a crossing,
+// the player) and picks a speed the way a calm driver would: up to the limit
+// when the road is clear, easing off early for anything in the way.
+//
+// At a junction, the curves that cross each other are known from the map
+// file. A car may start a curve only when no car holds a curve crossing it,
+// nobody with right of way is about to, and there is room to leave the
+// junction on the far side.
+//
+// Nothing here draws or touches the physics engine: traffic.ts does that.
+import type { Nav, Spot } from './nav.ts';
+import { TURN_LEFT, TURN_STRAIGHT } from './nav.ts';
+
+/** Something on the road that is not traffic: the player, or a car the player drives or has left. Map metres. */
+export interface Obstacle { x: number; y: number; r: number; vx: number; vy: number }
+
+/** Half-length and half-width of the three car bodies (see cars.ts). */
+const SIZE: [number, number][] = [[2.25, 0.9], [2.0, 0.88], [2.3, 0.94]];
+const WHEELBASE = [2.75, 2.5, 2.84];
+
+/** A calm driver: pulling away, braking, the gap kept when standing and the seconds kept behind the car in front. */
+const PUSH = 1.9, BRAKE = 2.6, STANDING_GAP = 2, HEADWAY = 1.15, HARD_BRAKE = 8;
+/** Seconds a car waits for others at a junction before it stops being polite. */
+const PATIENCE = 8;
+/** How many points of the road ahead each car keeps, and how far apart. */
+const AHEAD = 16, AHEAD_STEP = 1.5;
+
+export class Car {
+  id = 0;
+  lane = 0;
+  /** Metres along the lane, measured at the middle of the car. */
+  s = 0;
+  v = 0;
+  /** Lanes still to come, nearest first. */
+  route: number[] = [];
+  /** The lane just left: the back of the car may still be on it. */
+  prev = -1;
+  body = 0;
+  paint = 0;
+  plate = 0;
+  halfLength = 2.2;
+  halfWidth = 0.9;
+  /** This driver's idea of the speed limit, as a share of it. */
+  keen = 1;
+  // Where the car is drawn: map x and y, height, heading (clockwise from north), nose-up tilt.
+  x = 0;
+  y = 0;
+  z = 0;
+  heading = 0;
+  pitch = 0;
+  braking = false;
+  /** The junction curves this car has been let onto and has not yet cleared. */
+  holds: number[] = [];
+  /** Seconds spent standing at a junction, and seconds spent standing anywhere. */
+  waited = 0;
+  stuck = 0;
+  /** Standing at a junction because the way out of it is full. */
+  blocked = false;
+  /** Standing at the line of a junction this frame. */
+  atLine = false;
+  /** What is holding the car back, for the debug view: 0 nothing, 1 a car in its lane, 2 a junction, 3 a car further on, 4 a car joining, 5 people crossing, 6 the player. */
+  why = 0;
+  alive = true;
+}
+
+export class TrafficSim {
+  readonly cars: Car[] = [];
+  /** Set by the pedestrians: how many are on each crossing, and how many stand waiting at it. */
+  readonly crossingBusy: Uint8Array;
+  readonly crossingWaiting: Uint8Array;
+  /** Set by the game each frame. */
+  obstacles: Obstacle[] = [];
+  private readonly nav: Nav;
+  private readonly random: () => number;
+  private readonly on: Car[][];
+  /** The cars that hold each junction curve. */
+  private readonly holders: Car[][];
+  /** For each car, the points of its route just ahead (x, y pairs from the nose on, `AHEAD_STEP` apart) and how many there are. */
+  private path = new Float32Array(0);
+  private readonly pathCount: number[] = [];
+  private nextId = 1;
+  private readonly front: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+  private readonly rear: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+  private readonly probe: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+
+  constructor(nav: Nav, random: () => number) {
+    this.nav = nav;
+    this.random = random;
+    this.on = Array.from({ length: nav.lanes.count }, () => []);
+    this.holders = Array.from({ length: nav.lanes.count }, () => []);
+    this.crossingBusy = new Uint8Array(nav.crossingMarked.length);
+    this.crossingWaiting = new Uint8Array(nav.crossingMarked.length);
+  }
+
+  /** Puts a new car on a lane. Null when another car is too close to that spot. */
+  spawn(lane: number, s: number): Car | null {
+    const nav = this.nav;
+    for (const c of this.on[lane]) if (Math.abs(c.s - s) < 16) return null;
+    // Not just behind a car at the start of the next lane, nor just ahead of one finishing the lane before.
+    const left = nav.lanes.length[lane] - s;
+    if (left < 16) for (const n of nav.laneNext[lane]) for (const c of this.on[n]) if (c.s + left < 16) return null;
+    if (s < 16) for (const p of nav.lanePrev[lane]) for (const c of this.on[p]) if (nav.lanes.length[p] - c.s + s < 16) return null;
+    const car = new Car();
+    car.id = this.nextId++;
+    car.lane = lane;
+    car.s = s;
+    const r = this.random();
+    car.body = r < 0.45 ? 0 : r < 0.8 ? 1 : 2;
+    car.paint = Math.floor(this.random() * 9);
+    car.plate = Math.floor(this.random() * 16);
+    [car.halfLength, car.halfWidth] = SIZE[car.body];
+    car.keen = 0.82 + this.random() * 0.26;
+    this.plan(car);
+    car.v = Math.min(nav.bendSpeedAt(lane, s), nav.laneSpeed[lane] * car.keen) * 0.8;
+    this.on[lane].push(car);
+    this.cars.push(car);
+    this.pose(car);
+    return car;
+  }
+
+  /**
+   * Keeps about `target` cars around a point (map metres): cars left far
+   * behind go, and new ones appear where `hidden` says nobody is looking.
+   * Call every frame; `tries` is how hard to look for places this time.
+   */
+  populate(x: number, y: number, target: number, hidden: (x: number, y: number) => boolean, tries = 10): void {
+    for (let i = this.cars.length - 1; i >= 0; i--) {
+      const car = this.cars[i], d = Math.hypot(car.x - x, car.y - y);
+      // A car that has stood for most of a minute has probably met something this file did not foresee.
+      if (d > 260 || (car.stuck > 45 && d > 40 && hidden(car.x, car.y)) || (this.cars.length > target + 4 && d > 120 && hidden(car.x, car.y))) this.remove(car);
+    }
+    for (let k = 0; k < tries && this.cars.length < target; k++) {
+      const at = this.nav.randomSpot(true, x, y, 45, 215, this.random, this.probe);
+      if (!at || !hidden(this.probe.x, this.probe.y)) continue;
+      const px = this.probe.x, py = this.probe.y;
+      if (this.obstacles.some((o) => Math.hypot(o.x - px, o.y - py) < 14)) continue;
+      this.spawn(at.line, at.s);
+    }
+  }
+
+  remove(car: Car): void {
+    if (!car.alive) return;
+    car.alive = false;
+    this.release(car, true);
+    const list = this.on[car.lane], i = list.indexOf(car);
+    if (i >= 0) list.splice(i, 1);
+    const k = this.cars.indexOf(car);
+    if (k >= 0) this.cars.splice(k, 1);
+  }
+
+  /** Gives up the curves a car holds: all of them, or only those its tail has left. */
+  private release(car: Car, all: boolean): void {
+    for (let i = car.holds.length - 1; i >= 0; i--) {
+      const h = car.holds[i];
+      if (!all && (h === car.lane || car.route.includes(h) || (car.prev === h && car.s < car.halfLength + 0.5))) continue;
+      const list = this.holders[h];
+      list.splice(list.indexOf(car), 1);
+      car.holds.splice(i, 1);
+    }
+  }
+
+  /** Keeps a car's route five lanes long. At each fork the busier street is the likelier choice, and straight on likelier than a turn. */
+  private plan(car: Car): void {
+    const nav = this.nav;
+    while (car.route.length < 5) {
+      const from = car.route.length ? car.route[car.route.length - 1] : car.lane, options = nav.laneNext[from];
+      if (options.length === 0) return;
+      let pick = options[0];
+      if (options.length > 1) {
+        let total = 0;
+        const weights = options.map((o) => {
+          const street = nav.laneJunction[o] >= 0 ? nav.laneNext[o][0] : o;
+          const w = Math.max(0.04, nav.laneWeight[street]) * (nav.laneTurn[o] === TURN_STRAIGHT ? 3 : nav.laneTurn[o] === TURN_LEFT ? 0.7 : 1);
+          total += w;
+          return w;
+        });
+        let r = this.random() * total;
+        for (let i = 0; i < options.length; i++) {
+          r -= weights[i];
+          if (r <= 0) { pick = options[i]; break; }
+        }
+      }
+      car.route.push(pick);
+    }
+  }
+
+  /** The point `offset` metres ahead of the middle of a car along its route (behind it, when negative). */
+  private along(car: Car, offset: number, out: Spot): Spot {
+    const L = this.nav.lanes;
+    let lane = car.lane, t = car.s + offset;
+    if (t < 0) {
+      if (car.prev >= 0) { lane = car.prev; t += L.length[lane]; }
+    } else {
+      for (let k = 0; t > L.length[lane] && k < car.route.length; k++) {
+        t -= L.length[lane];
+        lane = car.route[k];
+      }
+    }
+    L.at(lane, t, out);
+    // Past either end of the known road the line is carried straight on.
+    const over = t < 0 ? t : Math.max(0, t - L.length[lane]);
+    if (over !== 0) { out.x += out.dx * over; out.y += out.dy * over; }
+    return out;
+  }
+
+  private pose(car: Car): void {
+    const half = WHEELBASE[car.body] / 2;
+    const f = this.along(car, half, this.front), r = this.along(car, -half, this.rear);
+    car.x = (f.x + r.x) / 2;
+    car.y = (f.y + r.y) / 2;
+    car.z = (f.z + r.z) / 2;
+    const dx = f.x - r.x, dy = f.y - r.y;
+    if (dx * dx + dy * dy > 0.01) car.heading = Math.atan2(dx, dy);
+    car.pitch = Math.atan2(f.z - r.z, half * 2);
+  }
+
+  /**
+   * May this car start the junction curve that is `k` lanes along its route
+   * and `d` metres ahead of its nose? If so the curve is held for it until
+   * its tail is clear.
+   */
+  private mayEnter(car: Car, k: number, d: number): boolean {
+    const nav = this.nav, L = nav.lanes, curve = car.route[k];
+    if (!this.clearFor(car, curve, d)) return false;
+    // Where the way out is too short to stand on and leads straight into another junction (the two halves of a
+    // divided avenue), both are taken in one go or not at all: nobody stops in the middle of the first.
+    const exit = car.route[k + 1], beyond = car.route[k + 2];
+    const chained = exit !== undefined && beyond !== undefined && nav.laneJunction[beyond] >= 0 && L.length[exit] < car.halfLength * 2 + 2 && !car.holds.includes(beyond);
+    if (chained && !this.mayEnter(car, k + 2, d + L.length[curve] + L.length[exit])) return false;
+    car.holds.push(curve);
+    this.holders[curve].push(car);
+    return true;
+  }
+
+  /** The checks behind `mayEnter` for one curve. */
+  private clearFor(car: Car, curve: number, d: number): boolean {
+    const nav = this.nav, L = nav.lanes;
+    // Room on the far side: a car that cannot leave the junction must not enter it.
+    const exit = nav.laneNext[curve][0];
+    if (exit !== undefined) {
+      const need = L.length[curve] < 1 ? 0 : car.halfLength * 2 + 1.5;
+      for (const c of this.on[exit]) if (c.s - c.halfLength < need && c.v < 1.5) { car.blocked = true; return false; }
+    }
+    const rank = nav.laneRank[curve], patient = car.waited < PATIENCE, conflicts = nav.laneConflicts[curve];
+    // Seconds until this car could be on the curve: a standing car needs a moment to get going.
+    const mine = car.v < 1 ? 1.5 + d / 3 : d / car.v;
+    // Speed through the junction, for working out how long this car would be in others' way.
+    const pace = (Math.max(car.v, 0.5) + nav.entrySpeed(curve)) / 2;
+    for (let k = 0; k < conflicts.length; k++) {
+      const x = conflicts[k], clear = nav.conflictClear[curve][k];
+      // A car let onto a curve that crosses this one is in the way until its tail is past the place where they cross.
+      for (const c of this.holders[x]) {
+        if (c.lane === x) { if (c.s - c.halfLength < clear + 0.5) return false; continue; }
+        if (c.prev === x && !c.route.includes(x)) { if (L.length[x] + c.s - c.halfLength < clear + 0.5) return false; continue; }
+        // Still on its way there: in the way unless this car would be through and gone before it arrives.
+        let far = L.length[c.lane] - c.s - c.halfLength;
+        for (const r of c.route) { if (r === x) break; far += L.length[r]; }
+        const through = (d + Math.min(nav.conflictEnd[curve][k], L.length[curve]) + car.halfLength * 2) / pace;
+        if (far / Math.max(c.v, 2.5) < through + 1) return false;
+      }
+      if (!patient || nav.laneRank[x] < rank) continue;
+      // Someone about to take a curve that crosses this one, with as much right to or more.
+      for (const from of nav.lanePrev[x]) {
+        for (const c of this.on[from]) {
+          if (c === car || c.route[0] !== x || c.blocked || c.holds.includes(x)) continue;
+          const gap = L.length[from] - c.s - c.halfLength;
+          if (gap > 60 || gap / Math.max(c.v, 3) > 4.5) continue;
+          if (nav.laneRank[x] > rank) return false;
+          // Equal standing. Whoever has waited much longer goes; otherwise whoever would be there first, so a
+          // stream of moving cars is not broken up by every car that arrives at the side.
+          if (c.waited > car.waited + 4) return false;
+          if (car.waited > c.waited + 4) continue;
+          const theirs = c.v < 1 ? 1.5 + gap / 3 : gap / c.v;
+          if (theirs < mine - 0.2 || (Math.abs(theirs - mine) <= 0.2 && c.id < car.id)) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * How far ahead of car `a`'s nose car `b` stands on the road `a` is about
+   * to drive over; Infinity when it does not. This catches what the lanes
+   * alone do not tell: two lanes that fork and run side by side for a few
+   * metres, a car stopped half across another's curve.
+   */
+  private inWay(ia: number, a: Car, b: Car): number {
+    const n = this.pathCount[ia], path = this.path, at = ia * AHEAD * 2, reach = a.halfWidth + b.halfWidth - 0.15, reach2 = reach * reach;
+    // The other car as three discs along its length.
+    const sin = Math.sin(b.heading), cos = Math.cos(b.heading), half = b.halfLength - b.halfWidth;
+    for (let k = 0; k < n; k++) {
+      const px = path[at + k * 2] - b.x, py = path[at + k * 2 + 1] - b.y;
+      if (px * px + py * py > 16) continue;
+      for (let j = -1; j <= 1; j++) {
+        const ox = px - sin * half * j, oy = py - cos * half * j;
+        if (ox * ox + oy * oy < reach2) return k * AHEAD_STEP;
+      }
+    }
+    return Infinity;
+  }
+
+  /** Moves every car on by `dt` seconds. */
+  update(dt: number): void {
+    const nav = this.nav, L = nav.lanes, cars = this.cars;
+    if (this.path.length < cars.length * AHEAD * 2) this.path = new Float32Array((cars.length + 16) * AHEAD * 2);
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i];
+      this.plan(car);
+      const n = Math.min(AHEAD, Math.ceil((8 + car.v * 2.2) / AHEAD_STEP));
+      for (let k = 0; k < n; k++) {
+        const p = this.along(car, car.halfLength + k * AHEAD_STEP, this.probe);
+        this.path[(i * AHEAD + k) * 2] = p.x;
+        this.path[(i * AHEAD + k) * 2 + 1] = p.y;
+      }
+      this.pathCount[i] = n;
+    }
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i];
+      const len = L.length[car.lane], nose = car.halfLength;
+      car.blocked = false;
+      car.atLine = false;
+
+      // ---- the speed wanted on an empty road: the limit, less for bends here and in the lanes ahead
+      let want = Math.min(nav.bendSpeedAt(car.lane, car.s), nav.laneSpeed[car.lane] * car.keen);
+      let ahead = len - car.s;
+      for (let k = 0; k < 2 && k < car.route.length; k++) {
+        const e = nav.entrySpeed(car.route[k]);
+        want = Math.min(want, Math.sqrt(e * e + 2 * 1.6 * Math.max(0, ahead)));
+        ahead += L.length[car.route[k]];
+      }
+
+      // ---- the nearest thing in the way: how far its near edge is from this car's nose, and how fast it moves away
+      let gap = Infinity, lead = 0;
+      let why = 0;
+      const see = (g: number, v: number, what: number): void => { if (g < gap) { gap = g; lead = v; why = what; } };
+      for (const c of this.on[car.lane]) if (c !== car && (c.s > car.s || (c.s === car.s && c.id < car.id))) see(c.s - car.s - c.halfLength - nose, c.v, 1);
+      const look = 14 + car.v * 3.6;
+      const crossings = (lane: number, from: number): void => {
+        for (const x of nav.laneCrossings[lane]) {
+          const g = from + x.s - nose;
+          // Already on it, or too far to matter yet.
+          if (g < 0.6 || g > look) continue;
+          const stop = g - 1.6, hard = (car.v * car.v) / (2 * Math.max(stop, 0.1));
+          if ((this.crossingBusy[x.crossing] > 0 && hard < 7) || (nav.crossingMarked[x.crossing] === 1 && this.crossingWaiting[x.crossing] > 0 && hard < 2.8)) see(stop + STANDING_GAP - 0.4, 0, 5);
+        }
+      };
+      crossings(car.lane, -car.s);
+      let d = len - car.s, before = car.lane;
+      for (let k = 0; k < car.route.length; k++) {
+        const r = car.route[k];
+        if (d - nose > look) break;
+        if (nav.laneJunction[r] >= 0 && !car.holds.includes(r)) {
+          // The line is decided on late enough to know who else is coming, early enough to stop gently.
+          const decide = (car.v * car.v) / (2 * 2) + 9;
+          if (d - nose > decide) break;
+          if (!this.mayEnter(car, k, d - nose)) {
+            car.atLine = true;
+            see(d - nose - 0.6 + STANDING_GAP - 0.5, 0, 2);
+            break;
+          }
+        }
+        for (const c of this.on[r]) see(d + c.s - c.halfLength - nose, c.v, 3);
+        // Another lane joining the same one: whoever is nearer to the join goes first.
+        if (nav.lanePrev[r].length > 1) {
+          for (const p of nav.lanePrev[r]) {
+            if (p === before) continue;
+            for (const c of this.on[p]) {
+              if (c.route[0] !== r) continue;
+              const theirs = L.length[p] - c.s;
+              if (theirs < d || (theirs === d && c.id < car.id)) see(d - theirs - c.halfLength - nose, c.v, 4);
+            }
+          }
+        }
+        crossings(r, d);
+        d += L.length[r];
+        before = r;
+      }
+      // Any other car standing on the road ahead, whatever lane it belongs to.
+      for (let j = 0; j < cars.length; j++) {
+        const c = cars[j];
+        if (c === car || c.lane === car.lane) continue;
+        const ox = c.x - car.x, oy = c.y - car.y;
+        if (ox * ox + oy * oy > 900 || Math.abs(c.z - car.z) > 2.5) continue;
+        // Cars on this one's own route are measured exactly above; one coming up behind measures this one.
+        if (car.route.includes(c.lane) || c.route.includes(car.lane)) continue;
+        const t = this.inWay(i, car, c);
+        if (t === Infinity) continue;
+        // Nose to nose, the one with less room stops and the other clears the way.
+        const back = this.inWay(j, c, car);
+        if (back < t || (back === t && c.id < car.id)) continue;
+        see(t - 0.3, Math.max(0, c.v * Math.cos(c.heading - car.heading)), 4);
+      }
+      // The player, and the cars the player has driven.
+      for (const o of this.obstacles) {
+        const far = Math.hypot(o.x - car.x, o.y - car.y);
+        if (far > look + nose + o.r + 2) continue;
+        const reach = car.halfWidth + o.r + 0.3;
+        for (let t = 0; t <= look; t += 1.2) {
+          const p = this.along(car, nose + t, this.probe);
+          if (Math.hypot(p.x - o.x, p.y - o.y) > reach) continue;
+          see(t - o.r * 0.6, Math.max(0, o.vx * p.dx + o.vy * p.dy), 6);
+          break;
+        }
+      }
+
+      // ---- the pedals
+      let a: number;
+      if (want < 0.05) a = -BRAKE;
+      else if (car.v <= want) a = PUSH * (1 - (car.v / want) ** 4);
+      else a = Math.max(-3, (want - car.v) * 2);
+      if (gap < Infinity) {
+        const closing = car.v - lead;
+        const keep = STANDING_GAP + Math.max(0, car.v * HEADWAY + (car.v * closing) / (2 * Math.sqrt(PUSH * BRAKE)));
+        a -= PUSH * (keep / Math.max(gap, 0.25)) ** 2;
+      }
+      a = Math.max(-HARD_BRAKE, Math.min(PUSH, a));
+      car.why = gap < 30 ? why : 0;
+      car.braking = a < -0.7 || (car.v < 0.3 && gap < 6);
+      car.v = Math.max(0, car.v + a * dt);
+      // Whatever the pedals say, a car never drives into what is in front of it.
+      let step = car.v * dt;
+      if (gap < Infinity) {
+        const room = Math.max(0, gap - 0.4);
+        if (step > room) { step = room; car.v = Math.min(car.v, room / Math.max(dt, 1e-3)); }
+      }
+      if (car.v < 0.25) {
+        car.stuck += dt;
+        if (car.atLine) car.waited += dt;
+      } else car.stuck = 0;
+
+      // ---- moving on, lane to lane
+      car.s += step;
+      while (car.s > L.length[car.lane] && car.route.length > 0) {
+        const list = this.on[car.lane];
+        list.splice(list.indexOf(car), 1);
+        car.s -= L.length[car.lane];
+        car.prev = car.lane;
+        car.lane = car.route.shift()!;
+        this.on[car.lane].push(car);
+        if (nav.laneJunction[car.lane] >= 0) car.waited = 0;
+      }
+      if (car.holds.length) this.release(car, false);
+      this.pose(car);
+    }
+    // Cars that have driven off the end of the map are gone.
+    for (let i = this.cars.length - 1; i >= 0; i--) {
+      const car = this.cars[i];
+      if (car.route.length === 0 && car.s > L.length[car.lane] + car.halfLength) this.remove(car);
+    }
+  }
+
+  /**
+   * Asked by someone about to walk over a crossing that takes `need` seconds:
+   * is a car going to get there first? Cars that have stopped short of it do
+   * not count.
+   */
+  unsafe(crossing: number, need: number): boolean {
+    const list = this.nav.crossingLanes[crossing];
+    for (let i = 0; i + 1 < list.length; i += 2) if (this.coming(list[i], list[i + 1], need, 0)) return true;
+    return false;
+  }
+
+  /** Is a car on this lane, or on the lanes feeding it, due at the point `s` along it within `need` seconds? */
+  private coming(lane: number, s: number, need: number, depth: number, via = -1): boolean {
+    const nav = this.nav;
+    for (const c of this.on[lane]) {
+      if (via >= 0 && c.route[0] !== via) continue;
+      const g = s - c.s - c.halfLength;
+      // Gone past.
+      if (g < -(c.halfLength * 2 + 0.5)) continue;
+      // Standing on it or rolling over it.
+      if (g < 0.8) return true;
+      if (c.v < 1) { if (g < 2 && c.v > 0.3) return true; continue; }
+      if (g / c.v < need + 1.5) return true;
+    }
+    if (depth >= 3 || s > 70) return false;
+    for (const p of nav.lanePrev[lane]) if (this.coming(p, s + nav.lanes.length[p], need, depth + 1, lane)) return true;
+    return false;
+  }
+}

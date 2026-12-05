@@ -29,6 +29,8 @@ const smooth = (v: number): number => { const t = clamp01(v); return t * t * (3 
 
 export class Animator {
   readonly mixer: THREE.AnimationMixer;
+  /** The clips this was made from. */
+  readonly motions: Motions;
   /** What the character is doing, for showing on screen while checking a model. */
   mode: Mode = 'ground';
   private readonly actions = new Map<StateName, THREE.AnimationAction>();
@@ -46,6 +48,7 @@ export class Animator {
 
   constructor(root: THREE.Object3D, motions: Motions) {
     this.mixer = new THREE.AnimationMixer(root);
+    this.motions = motions;
     for (const name of STATES) {
       const m = motions[name];
       if (!m) continue;

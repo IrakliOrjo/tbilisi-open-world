@@ -12,6 +12,7 @@
     "fetch:dem": "node pipeline/fetch-dem.ts",
     "build:greybox": "node pipeline/build-greybox.ts",
     "build:world": "node pipeline/build-world.ts",
+    "check:traffic": "node pipeline/check-traffic.ts",
     "fetch:textures": "node pipeline/fetch-textures.ts",
     "fetch:character": "node pipeline/fetch-character.ts",
     "add:character": "node pipeline/add-character.ts",

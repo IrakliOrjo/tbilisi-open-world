@@ -1,0 +1,374 @@
+// Step 7.1: people who walk the sidewalks.
+//
+// Each walker follows one walkway to its end, then picks another from those
+// that meet there: busier ones more often, and rather onward than back the
+// way they came. They keep to the right of the walkway, so two streams pass
+// each other. Before a crossing over traffic they stop and look: at a zebra
+// the cars give way to them; anywhere else they wait for a gap.
+//
+// Nothing here draws: crowd.ts does that from the positions worked out here.
+import type { Nav, Spot } from './nav.ts';
+import { PATH_CROSSING, PATH_LINK, PATH_STEPS } from './nav.ts';
+import type { TrafficSim } from './trafficSim.ts';
+
+export const WALK = 0, WAIT = 1, STAND = 2;
+
+/** A car that people must get out of the way of (the one the player drives). Map metres; `heading` clockwise from north. */
+export interface Hazard { x: number; y: number; heading: number; speed: number; halfLength: number; halfWidth: number }
+
+export class Walker {
+  id = 0;
+  path = 0;
+  /** 1 walking from the walkway's first point to its last, -1 the other way. */
+  dir = 1;
+  /** Metres from the walkway's first point. */
+  s = 0;
+  /** This walker's own pace, m/s, and the speed right now. */
+  pace = 1.35;
+  speed = 0;
+  state = WALK;
+  timer = 0;
+  /** Where to go at the end of this walkway; -1 until chosen. */
+  next = -1;
+  /** How far to the right of the walkway's line (to the left when negative), and where in its width this walker likes to be. */
+  side = 0;
+  liking = 0;
+  // Where the walker is drawn: map x and y, height, heading clockwise from north.
+  x = 0;
+  y = 0;
+  z = 0;
+  heading = 0;
+  /** A push off the walkway (stepping round the player, jumping clear of a car) that fades away. */
+  pushX = 0;
+  pushY = 0;
+  /** Seconds left of hurrying. */
+  hurry = 0;
+  /** Metres walked, for the stride; and how much of a walk (not a stand) the pose is, 0–1. */
+  walked = 0;
+  moving = 0;
+  /** The crossing being walked over, or waited at; -1 for none. */
+  crossing = -1;
+  waitingAt = -1;
+  /** Clothes and build, packed (see crowd.ts). */
+  look = 0;
+  /** For people standing at a bus stop: which one. */
+  stop = -1;
+  /** The game's correction to the height from the map file, once the real ground is known. */
+  lift = 0;
+  alive = true;
+}
+
+const turnTo = (from: number, to: number, most: number): number => {
+  const d = Math.atan2(Math.sin(to - from), Math.cos(to - from));
+  return from + Math.max(-most, Math.min(most, d));
+};
+
+export class PeopleSim {
+  readonly walkers: Walker[] = [];
+  /** Set by the game each frame: the player on foot (map x, y; null at the wheel), and cars to jump clear of. */
+  player: { x: number; y: number } | null = null;
+  hazards: Hazard[] = [];
+  private readonly nav: Nav;
+  private readonly traffic: TrafficSim | null;
+  private readonly random: () => number;
+  private nextId = 1;
+  private readonly spot: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+  private readonly peek: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+  /** Bus stops that have their people. */
+  private readonly served = new Map<number, Walker[]>();
+  private time = 0;
+
+  constructor(nav: Nav, traffic: TrafficSim | null, random: () => number) {
+    this.nav = nav;
+    this.traffic = traffic;
+    this.random = random;
+  }
+
+  private make(): Walker {
+    const w = new Walker(), r = this.random;
+    w.id = this.nextId++;
+    w.pace = 1.1 + r() * 0.5;
+    w.liking = r() * 0.8 - 0.1;
+    // Shirt, trousers, skin, hair, build, sleeves: see crowd.ts for how the number is read.
+    w.look = Math.floor(r() * 16) + 16 * Math.floor(r() * 16) + 256 * Math.floor(r() * 4) + 1024 * Math.floor(r() * 8) + 8192 * Math.floor(r() * 8) + 65536 * Math.floor(r() * 2);
+    w.walked = r() * 10;
+    return w;
+  }
+
+  /** Puts a new walker on a walkway, heading either way. */
+  spawn(path: number, s: number): Walker {
+    const w = this.make();
+    w.path = path;
+    w.s = s;
+    w.dir = this.random() < 0.5 ? 1 : -1;
+    w.speed = w.pace;
+    w.moving = 1;
+    this.place(w, 1);
+    this.walkers.push(w);
+    return w;
+  }
+
+  /**
+   * Keeps about `target` walkers around a point (map metres), and people at
+   * the bus stops near it. Call every frame.
+   */
+  populate(x: number, y: number, target: number, busy: number, hidden: (x: number, y: number) => boolean, tries = 10): void {
+    let walking = 0;
+    for (let i = this.walkers.length - 1; i >= 0; i--) {
+      const w = this.walkers[i];
+      if (w.stop >= 0) continue;
+      const d = Math.hypot(w.x - x, w.y - y);
+      if (d > 165 || (walking >= target && d > 60 && hidden(w.x, w.y))) this.remove(w);
+      else walking++;
+    }
+    for (let k = 0; k < tries && walking < target; k++) {
+      const at = this.nav.randomSpot(false, x, y, 14, 135, this.random, this.peek);
+      if (!at || !hidden(this.peek.x, this.peek.y)) continue;
+      this.spawn(at.line, at.s);
+      walking++;
+    }
+    this.stops(x, y, 150, busy);
+  }
+
+  remove(w: Walker): void {
+    if (!w.alive) return;
+    w.alive = false;
+    this.leaveCrossing(w);
+    const i = this.walkers.indexOf(w);
+    if (i >= 0) this.walkers.splice(i, 1);
+  }
+
+  private leaveCrossing(w: Walker): void {
+    const t = this.traffic;
+    if (t && w.crossing >= 0) t.crossingBusy[w.crossing]--;
+    if (t && w.waitingAt >= 0) t.crossingWaiting[w.waitingAt]--;
+    w.crossing = w.waitingAt = -1;
+  }
+
+  /** People waiting at the bus stops near a point; those at stops left far behind go. `share` 0–1 is how busy the hour is. */
+  private stops(x: number, y: number, range: number, share: number): void {
+    const stops = this.nav.stops;
+    for (let i = 0; i * 4 < stops.length; i++) {
+      const sx = stops[i * 4], sy = stops[i * 4 + 1], near = Math.hypot(sx - x, sy - y) < range;
+      const have = this.served.get(i);
+      if (have && !near) {
+        for (const w of have) this.remove(w);
+        this.served.delete(i);
+      } else if (!have && near && Math.hypot(sx - x, sy - y) < range - 15) {
+        const list: Walker[] = [], heading = stops[i * 4 + 3];
+        // The same stop always has the same crowd: none to three, fewer at quiet hours.
+        const n = Math.floor((((i * 7919) % 13) / 13) * 4 * share + 0.35);
+        for (let k = 0; k < n; k++) {
+          const w = this.make();
+          const across = (k - (n - 1) / 2) * 0.95 + (this.random() - 0.5) * 0.3, out = 0.7 + this.random() * 0.5;
+          // In front of the shelter, facing the street.
+          w.x = sx + Math.cos(heading) * across + Math.sin(heading) * out;
+          w.y = sy - Math.sin(heading) * across + Math.cos(heading) * out;
+          w.z = stops[i * 4 + 2];
+          w.heading = heading + (this.random() - 0.5) * 0.9;
+          w.state = STAND;
+          w.stop = i;
+          w.timer = Infinity;
+          list.push(w);
+          this.walkers.push(w);
+        }
+        this.served.set(i, list);
+      }
+    }
+  }
+
+  /**
+   * May a walker step out at this crossing and make the cars wait? At a zebra,
+   * yes, but only for part of every minute: people cross in groups, and the
+   * cars get their turn in between. (Any crossing can be walked whenever no
+   * car is near; this is about stopping the ones that are.)
+   */
+  private walkTime(crossing: number, need: number): boolean {
+    if (!this.nav.crossingMarked[crossing]) return false;
+    const wide = this.nav.crossingLanes[crossing].length >= 6, cycle = wide ? 46 : 24, open = wide ? 15 : 9;
+    const t = (this.time + crossing * 7.31) % cycle;
+    // Not with the turn nearly over.
+    return t < open && open - t > Math.min(need * 0.5, open - 2);
+  }
+
+  /** The corner a walker is heading for. */
+  private ahead(w: Walker): number {
+    return w.dir > 0 ? this.nav.pathB[w.path] : this.nav.pathA[w.path];
+  }
+
+  /** Which walkway to take from the corner ahead. `not` is one to leave out (a crossing given up on). */
+  private choose(w: Walker, not = -1): number {
+    const nav = this.nav, P = nav.paths, node = this.ahead(w), options = nav.nodePaths[node];
+    const here = P.at(w.path, w.dir > 0 ? P.length[w.path] : 0, this.spot), hx = here.dx * w.dir, hy = here.dy * w.dir;
+    let total = 0, pick = -1;
+    const weights: number[] = [];
+    for (const o of options) {
+      let wgt = 0;
+      if (o !== w.path && o !== not) {
+        const kind = nav.pathKind[o];
+        wgt = Math.max(0.03, nav.pathWeight[o]);
+        if (kind === PATH_CROSSING) wgt *= nav.pathKind[w.path] === PATH_CROSSING ? 0.15 : nav.pathCrossing[o] >= 0 && !nav.crossingMarked[nav.pathCrossing[o]] ? 0.3 : 0.7;
+        else if (kind === PATH_STEPS) wgt *= 0.7;
+        // Rather onward than doubling back.
+        const from = nav.pathA[o] === node, there = P.at(o, from ? 0 : P.length[o], this.peek);
+        const onward = (there.dx * hx + there.dy * hy) * (from ? 1 : -1);
+        wgt *= 0.2 + 0.8 * ((onward + 1) / 2) ** 2;
+        // A short stub that leads nowhere is rarely worth it.
+        const far = from ? nav.pathB[o] : nav.pathA[o];
+        if (nav.nodePaths[far].length === 1 && P.length[o] < 40) wgt *= 0.1;
+      }
+      weights.push(wgt);
+      total += wgt;
+    }
+    if (total <= 0) return w.path;
+    let r = this.random() * total;
+    for (let i = 0; i < options.length; i++) {
+      r -= weights[i];
+      if (weights[i] > 0 && r <= 0) { pick = options[i]; break; }
+    }
+    return pick < 0 ? w.path : pick;
+  }
+
+  /** Steps onto the chosen walkway from the corner ahead. */
+  private enter(w: Walker, next: number): void {
+    const nav = this.nav, node = this.ahead(w), t = this.traffic;
+    if (t && w.crossing >= 0) { t.crossingBusy[w.crossing]--; w.crossing = -1; }
+    if (next === w.path) w.dir = -w.dir;
+    else {
+      w.dir = nav.pathA[next] === node ? 1 : -1;
+      w.path = next;
+      w.s = w.dir > 0 ? 0 : nav.paths.length[next];
+    }
+    w.next = -1;
+    const c = nav.pathCrossing[w.path];
+    if (t && c >= 0) { w.crossing = c; t.crossingBusy[c]++; }
+  }
+
+  /** Works out where a walker is from its place on its walkway. `snap` 1 puts it there at once. */
+  private place(w: Walker, snap: number): void {
+    const nav = this.nav, p = nav.paths.at(w.path, w.s, this.spot);
+    const dx = p.dx * w.dir, dy = p.dy * w.dir, room = nav.pathRoom[w.path];
+    // To the right of the way it is going.
+    const want = Math.max(-room, Math.min(room, room * (0.25 + w.liking)));
+    w.side += (want - w.side) * Math.min(1, snap * 0.35 + (snap < 1 ? 0 : 1));
+    const tx = p.x + dy * w.side + w.pushX, ty = p.y - dx * w.side + w.pushY;
+    w.x += (tx - w.x) * snap;
+    w.y += (ty - w.y) * snap;
+    w.z += (p.z - w.z) * Math.min(1, snap * 1.5);
+    if (snap >= 1) w.heading = Math.atan2(dx, dy);
+  }
+
+  update(dt: number): void {
+    const nav = this.nav, P = nav.paths, t = this.traffic, player = this.player;
+    this.time += dt;
+    for (const w of this.walkers) {
+      // ---- getting out of the way
+      let slow = 1, shoved = false;
+      for (const h of this.hazards) {
+        const ox = w.x - h.x, oy = w.y - h.y;
+        if (Math.abs(ox) > 14 || Math.abs(oy) > 14) continue;
+        const sin = Math.sin(h.heading), cos = Math.cos(h.heading);
+        const along = ox * sin + oy * cos, across = ox * cos - oy * sin, side = across >= 0 ? 1 : -1;
+        const inside = Math.abs(along) < h.halfLength + 0.3 && Math.abs(across) < h.halfWidth + 0.3;
+        const inPath = h.speed > 1.5 && along > -h.halfLength && along < h.halfLength + 1.5 + h.speed * 0.9 && Math.abs(across) < h.halfWidth + 0.9;
+        if (!inside && !inPath) continue;
+        // Sideways, off the line the car is taking; at once if it is already upon them.
+        const move = inside ? h.halfWidth + 0.35 - Math.abs(across) : 3.6 * dt;
+        w.pushX += cos * side * move;
+        w.pushY -= sin * side * move;
+        w.hurry = 0.9;
+        shoved = true;
+      }
+      if (player && w.state !== STAND) {
+        const ox = w.x - player.x, oy = w.y - player.y, d = Math.hypot(ox, oy);
+        if (d < 0.8 && d > 1e-3) {
+          // Round the player, not through them.
+          w.pushX += (ox / d) * 1.6 * dt;
+          w.pushY += (oy / d) * 1.6 * dt;
+          shoved = true;
+        }
+        if (d < 1.5 && -(ox * Math.sin(w.heading) + oy * Math.cos(w.heading)) > 0.3) slow = 0.35;
+      }
+      if (!shoved && (w.pushX !== 0 || w.pushY !== 0)) {
+        // Back to the walkway at a stroll.
+        const d = Math.hypot(w.pushX, w.pushY), back = Math.min(d, 0.7 * dt);
+        w.pushX -= (w.pushX / d) * back;
+        w.pushY -= (w.pushY / d) * back;
+      }
+      w.hurry = Math.max(0, w.hurry - dt);
+
+      if (w.state === STAND) {
+        if (w.stop >= 0) {
+          w.x += w.pushX; w.y += w.pushY;
+          w.pushX = w.pushY = 0;
+        } else if ((w.timer -= dt) <= 0) w.state = WALK;
+        w.moving += (0 - w.moving) * Math.min(1, 6 * dt);
+        w.speed = 0;
+        if (w.stop < 0) this.place(w, Math.min(1, 7 * dt));
+        continue;
+      }
+
+      const len = P.length[w.path];
+      if (w.state === WAIT) {
+        w.speed = 0;
+        w.moving += (0 - w.moving) * Math.min(1, 6 * dt);
+        w.timer += dt;
+        const c = nav.pathCrossing[w.next], need = P.length[w.next] / w.pace + 0.5;
+        // Cars are asked to stop only during the crossing's turn.
+        const ask = t !== null && c >= 0 && this.walkTime(c, need);
+        if (t && ask !== (w.waitingAt >= 0)) {
+          t.crossingWaiting[c] += ask ? 1 : -1;
+          w.waitingAt = ask ? c : -1;
+        }
+        if (c < 0 || !t || !t.unsafe(c, need)) {
+          if (t && w.waitingAt >= 0) t.crossingWaiting[c]--;
+          w.waitingAt = -1;
+          w.state = WALK;
+          this.enter(w, w.next);
+        } else if (w.timer > (nav.crossingMarked[c] ? 60 : 22)) {
+          // Tired of waiting: another way (looked at afresh on the next step).
+          if (w.waitingAt >= 0) t.crossingWaiting[c]--;
+          w.waitingAt = -1;
+          w.state = WALK;
+          w.next = this.choose(w, w.next);
+        } else {
+          // Looking across.
+          const end = P.at(w.next, nav.pathA[w.next] === this.ahead(w) ? Math.min(2, P.length[w.next]) : Math.max(0, P.length[w.next] - 2), this.peek);
+          w.heading = turnTo(w.heading, Math.atan2(end.x - w.x, end.y - w.y), 3 * dt);
+        }
+        this.place(w, Math.min(1, 7 * dt));
+        continue;
+      }
+
+      // ---- walking
+      const rem = w.dir > 0 ? len - w.s : w.s;
+      if (w.next < 0 && rem < 5) w.next = this.choose(w);
+      const stairs = nav.pathKind[w.path] === PATH_STEPS ? 0.6 : 1;
+      const wanted = (w.hurry > 0 ? 3.2 : w.pace * stairs) * slow;
+      w.speed += (wanted - w.speed) * Math.min(1, 5 * dt);
+      const step = w.speed * dt;
+      if (rem <= step && w.next >= 0) {
+        // Looking before stepping off the kerb. Someone already in the middle of the road (a corner where only crossings meet) keeps going.
+        const inRoad = nav.pathKind[w.path] === PATH_CROSSING && nav.nodePaths[this.ahead(w)].every((o) => nav.pathKind[o] === PATH_CROSSING);
+        const c = w.next === w.path || inRoad ? -1 : nav.pathCrossing[w.next];
+        if (t && c >= 0 && t.unsafe(c, P.length[w.next] / w.pace + 0.5)) {
+          w.s = w.dir > 0 ? len : 0;
+          w.state = WAIT;
+          w.timer = 0;
+        } else {
+          this.enter(w, w.next);
+          // Now and then somebody stops for a moment: a phone, a shop window.
+          if (nav.pathKind[w.path] !== PATH_CROSSING && nav.pathKind[w.path] !== PATH_LINK && this.random() < 0.025) {
+            w.state = STAND;
+            w.timer = 2 + this.random() * 6;
+          }
+        }
+      } else w.s += w.dir * Math.min(step, rem);
+      w.walked += step;
+      w.moving += (1 - w.moving) * Math.min(1, 6 * dt);
+      this.place(w, Math.min(1, 7 * dt));
+      const p = this.spot;
+      w.heading = turnTo(w.heading, Math.atan2(p.dx * w.dir, p.dy * w.dir), 4.5 * dt);
+    }
+  }
+}

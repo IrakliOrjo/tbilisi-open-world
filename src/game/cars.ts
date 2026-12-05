@@ -4,7 +4,7 @@
 // Step 6.1 adds the car you drive: the same body with its wheels as separate
 // parts, so they can turn and steer.
 import * as THREE from 'three/webgpu';
-import { floor, mix, mod, normalLocal, normalize, positionLocal, step, texture, transformNormalToView, uniformArray, uv, varying, vec2 } from 'three/tsl';
+import { floor, mix, mod, normalLocal, normalize, positionLocal, step, texture, transformNormalToView, uniformArray, uv, varying, vec2, vec3 } from 'three/tsl';
 import { facadeLight } from './facade.ts';
 import { Pool, Shape, farness, ia, ib, paint, randomStream, rgb, tipped, turned } from './instancing.ts';
 import type { Rgba, V3 } from './instancing.ts';
@@ -46,9 +46,9 @@ const BODIES: Body[] = [
   },
 ];
 
-// The fourth colour number says what a surface is: 1 body paint, 0.5 glass, 0 anything else.
+// The fourth colour number says what a surface is: 1 body paint, 0.5 glass, 0.1 a headlamp, 0.2 a tail lamp, 0 anything else.
 const PAINT: Rgba = [1, 1, 1, 1], GLASS: Rgba = [0.03, 0.04, 0.05, 0.5];
-const TRIM = rgb('#1b1c1e'), TYRE = rgb('#121212'), HUB = rgb('#6f7275'), LIGHT = rgb('#e6e4d8'), RED = rgb('#7a0f0f');
+const TRIM = rgb('#1b1c1e'), TYRE = rgb('#121212'), HUB = rgb('#6f7275'), LIGHT = rgb('#e6e4d8', 0.1), RED = rgb('#7a0f0f', 0.2);
 
 /** How far the middle of a tyre sits inside the widest part of the body. */
 const WHEEL_INSET = 0.094, TYRE_HALF = 0.106, WHEEL_SIDES = 12;
@@ -208,8 +208,8 @@ function platePicture(): THREE.CanvasTexture {
 }
 
 /**
- * Per car: ia = x, y, z, turn; ib = nose-up tilt, paint number, plate number.
- * A driven car (`live`) is placed like any other object instead, and reads only its paint and plate.
+ * Per car: ia = x, y, z, turn; ib = nose-up tilt, paint number, plate number, lamps (1 lights on, plus 2 braking).
+ * A driven car (`live`) is placed like any other object instead, and reads only its paint, plate and lamps.
  */
 function carMaterial(plates: THREE.Texture, live = false): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
@@ -229,6 +229,10 @@ function carMaterial(plates: THREE.Texture, live = false): THREE.MeshStandardNod
   color = mix(color, texture(plates, plateUv).rgb, isPlate);
   m.colorNode = color;
   m.roughnessNode = mix(mix(0.75, 0.32, isPaint), 0.08, isGlass);
+  // Lamps: white at the nose when the lights are on; red at the tail, brighter under braking.
+  const isHead: Node = step(0.05, paint.a).mul(step(paint.a, 0.15)), isTail: Node = step(0.15, paint.a).mul(step(paint.a, 0.25));
+  const braking: Node = step(1.5, ib.w), lightsOn: Node = step(0.5, ib.w.sub(braking.mul(2)));
+  m.emissiveNode = vec3(1, 0.93, 0.78).mul(isHead.mul(lightsOn).mul(2.6)).add(vec3(1, 0.04, 0.02).mul(isTail.mul(lightsOn.mul(0.55).add(braking.mul(2.4)))));
   return lit(m, color);
 }
 
@@ -237,8 +241,13 @@ export interface ParkedCar { id: string; x: number; y: number; ground: number; h
 /** The drawn parts of a car that is driven: the body, then the wheels front-left, front-right, rear-left, rear-right. */
 export interface CarParts { body: THREE.Mesh; wheels: THREE.Mesh[] }
 
+/** A car in traffic, as it is drawn. `y` is map north. */
+export interface MovingCar { x: number; y: number; z: number; heading: number; pitch: number; body: number; paint: number; plate: number; braking: boolean }
+
 export class Cars {
   private readonly pools: Pool[];
+  /** Cars in traffic: few, and all of them move every frame, so they are kept apart from the parked thousands. */
+  private readonly moving: Pool[];
   private readonly tiles = new Map<string, number[]>();
   /** Parked cars that have been driven away: they are no longer drawn where they stood. */
   private readonly gone = new Set<string>();
@@ -250,8 +259,10 @@ export class Cars {
   constructor(scene: THREE.Scene) {
     const plates = platePicture();
     const material = carMaterial(plates);
-    this.pools = BODIES.map((b) => new Pool(carModel(b), material, 1400, true));
-    for (const p of this.pools) scene.add(p.mesh);
+    const models = BODIES.map((b) => carModel(b));
+    this.pools = models.map((model) => new Pool(model, material, 1400, true));
+    this.moving = models.map((model) => new Pool(model, material, 96, true));
+    for (const p of [...this.pools, ...this.moving]) scene.add(p.mesh);
     this.liveMaterial = carMaterial(plates, true);
     this.liveBodies = BODIES.map((b) => carModel(b, false));
     this.wheels = BODIES.map(wheelModel);
@@ -325,6 +336,13 @@ export class Cars {
       return w;
     });
     return { body: mesh, wheels };
+  }
+
+  /** Draws the cars in traffic where they are this frame. `lift` is added to each car's height; `lights` turns their lamps on. */
+  drawMoving(cars: readonly MovingCar[], lift: (car: MovingCar) => number, lights: boolean): void {
+    for (const p of this.moving) p.clear();
+    for (const c of cars) this.moving[c.body]?.add(c.x, c.z + lift(c), -c.y, -c.heading, c.pitch, c.paint, c.plate, (lights ? 1 : 0) + (c.braking ? 2 : 0));
+    for (const p of this.moving) p.commit();
   }
 
   get shown(): number {

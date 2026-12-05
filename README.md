@@ -32,6 +32,7 @@ the dot in the middle of the screen (its id for the corrections file, what it is
 copies that as one line of text. The top-left panel always shows your position.
 `?x=…&y=…&h=…` in the address starts at a map position (metres from the origin) and heading,
 `?t=18.5` sets the time of day, `?character=<folder>` plays as another character from `public/characters`.
+`?traffic=0&people=0` turns the moving cars and the pedestrians off; other numbers scale them (`0.5` half, `2` double).
 
 ## Layout
 
@@ -42,6 +43,8 @@ copies that as one line of text. The top-left panel always shows your position.
   - `lib/archetypes.ts` – decides which kind of Tbilisi building each footprint is
   - `lib/buildings.ts` – walls, roofs, balconies and wall clutter for one building; the colour palette
   - `lib/streetlife.ts` – where trees, lamps, benches, bus stops and parked cars go
+  - `lib/nav.ts` – the lanes cars follow and the walkways people follow, written to `nav.json` and `nav.bin`
+  - `check-traffic.ts` – runs the traffic and pedestrians with nobody watching and reports jams and collisions
   - `lib/furniture.ts` – the shapes of benches, bins, drinking fountains, bus shelters and park gates
 - `src/game/` – the game: tile streaming, materials, physics, character, camera, sky
   - `driving.ts` – getting into a parked car, driving it and getting out; `vehicle.ts` – the car's physics
@@ -55,6 +58,9 @@ copies that as one line of text. The top-left panel always shows your position.
     `trees.ts` (four kinds of tree, three levels of detail), `lamps.ts`, `cars.ts` (the car models, parked and driven, and number plates),
     `signs.ts` (shop signs and street name plates), `instancing.ts` (drawing one model thousands of times)
   - `light.ts` – street-lamp light at night, shared by every material
+  - `population.ts` – ties the moving cars and the pedestrians to the player, the camera and the physics;
+    `nav.ts` reads the lanes and walkways, `trafficSim.ts` moves the cars, `peopleSim.ts` moves the walkers,
+    `crowd.ts` draws all the walkers in two draw calls
 - `src/shared/` – code used by both the game and the pipeline
   - `facadeStyles.ts` – window sizes per building type and the meaning of the bytes stored on each wall
 - `tools/` – debug map, grey-box viewer, benchmark and character check pages
@@ -103,6 +109,28 @@ with you. At the edge of the built district the car is put back on the road.
 
 How a car feels is set by the `TUNING` numbers at the top of `src/game/vehicle.ts`: acceleration, top speed,
 braking, grip, how far the wheels turn, and the springs. The three bodies share them and differ by weight.
+
+## People and traffic
+
+The build works out two networks from the map. **Lanes**: every street that carries traffic (not yard lanes, and
+not streets too narrow for two cars to pass) gets its lanes, clear of the cars parked at the kerb, joined across
+each junction by a curve for every turn the map allows (its turn restrictions are followed; there are no U-turns).
+**Walkways**: the sidewalks beside the streets, the sidewalk lines, paths and stairs the map has, yard lanes, and
+crossings where the map marks one or the street is narrow enough to cross anywhere.
+
+About 40 cars and 70 walkers are kept around the player at the busiest hours, fewer in the evening and a handful
+at night. New ones appear only out of sight or far off, and those left behind are dropped. Cars keep their
+distance, slow for bends, give way at junctions (the bigger street first, a left turn after oncoming traffic, and
+nobody enters a junction they cannot leave), stop for people on a crossing and for the player. At a zebra the
+cars stop for people waiting, in turns, so a busy crossing does not hold the street up for good; elsewhere
+people wait for a gap. Walkers keep to the right, step round the player and jump clear of the car the player drives.
+People wait at the bus stops. The nearest ten cars are solid; walkers are not.
+
+There are no traffic lights yet: junctions that have them in the real city work by give-way rules here.
+
+`npm run check:traffic` runs both simulations for ten simulated minutes at each named place and prints the
+average speed, how long cars stood, and any overlaps. The numbers at the top of `src/game/population.ts` set how
+many cars and people there are; those at the top of `src/game/trafficSim.ts` set how the cars drive.
 
 ## Your own character
 
