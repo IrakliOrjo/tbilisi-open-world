@@ -83,6 +83,7 @@ async function start(): Promise<void> {
     return world.life.cars.strike(kind, placed, from, direction, reach);
   };
   if (population) population.solidFreed = (body) => pistol.dropMarks(body);
+  pistol.flesh = (from, direction, reach) => population?.bullet(from, direction, reach) ?? null;
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;

@@ -59,6 +59,8 @@ export class Pistol {
    * the bullet's line meets the car as drawn, or null when it passes the car by. Undefined for anything that is not a car.
    */
   surface: ((collider: Collider, from: THREE.Vector3, direction: THREE.Vector3, reach: number) => { distance: number; normal: THREE.Vector3 } | null | undefined) | null = null;
+  /** Set by the game: does a bullet from `from` along `direction` meet a person within `reach` metres? If so, how far off. */
+  flesh: ((from: THREE.Vector3, direction: THREE.Vector3, reach: number) => number | null) | null = null;
   /** Shots fired since the game began. */
   fired = 0;
 
@@ -161,7 +163,10 @@ export class Pistol {
       normal = on ? on.normal : new THREE.Vector3(h.normal.x, h.normal.y, h.normal.z);
       break;
     }
-    const to = origin.clone().addScaledVector(dir, hit ? hit.distance : RANGE);
+    // Somebody in the way stops it before the wall behind them.
+    const body = this.flesh?.(origin, dir, hit ? hit.distance : RANGE) ?? null;
+    if (body !== null) hit = normal = null;
+    const to = origin.clone().addScaledVector(dir, body ?? (hit ? hit.distance : RANGE));
     if (hit && normal) this.mark(to, normal, hit.collider);
 
     // The streak and the flash, seen for a moment.

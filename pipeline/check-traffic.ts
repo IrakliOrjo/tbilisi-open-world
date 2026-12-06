@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { BusService } from '../src/game/buses.ts';
 import { Nav } from '../src/game/nav.ts';
 import type { NavFile } from '../src/game/nav.ts';
-import { PeopleSim, WAIT } from '../src/game/peopleSim.ts';
+import { DOWN, PeopleSim, WAIT } from '../src/game/peopleSim.ts';
 import { TrafficSim } from '../src/game/trafficSim.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,7 +31,7 @@ for (const [name, px, py] of places) {
   people.populate(px, py, PEOPLE, 1, () => true, 4000);
   const dt = 1 / 30, frames = minutes * 60 * 30;
   let speedSum = 0, n = 0, stuckFrames = 0, overlaps = 0, nan = 0, maxStuck = 0, hits = 0, waitSum = 0, wn = 0, maxCars = 0, removedStuck = 0, crossed = 0;
-  let running = 0;
+  let running = 0, over = 0;
   let ms = 0, halts = 0, busFrames = 0, busSpeed = 0, busStuck = 0, redFrames = 0, maxRed = 0;
   const seen = new Set<number>(), lines = new Set<string>();
   // The first few vehicles to stand for two minutes are traced: what each waits for, back to the root of it.
@@ -50,6 +50,13 @@ for (const [name, px, py] of places) {
       // Beside somebody, wherever they are: the middle of the place soon has nobody left to frighten.
       const w = people.walkers[Math.floor(random() * people.walkers.length)];
       people.alarm(w.x + 2, w.y);
+      // Every other time that walker is hit as well (step 8.5): in the body, so they fall, or in a leg. The cars go
+      // round whoever lies in the road; a body is taken away after a minute, as it is in the game once out of sight.
+      if (Math.floor(f / Math.round(PANIC * 30)) % 2 === 0) people.hit(w, random() < 0.6 ? 'torso' : 'leg', w.x + 2, w.y);
+    }
+    if (PANIC > 0) {
+      for (let i = people.walkers.length - 1; i >= 0; i--) if (people.walkers[i].state === DOWN && people.walkers[i].since > 60) people.remove(people.walkers[i]);
+      traffic.obstacles = people.walkers.filter((w) => w.state === DOWN).map((w) => ({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 }));
     }
     traffic.update(dt);
     people.update(dt);
@@ -90,6 +97,7 @@ for (const [name, px, py] of places) {
       if (w.state === WAIT) { waitSum++; }
       wn++;
       if (w.crossing >= 0) crossed++;
+      if (w.state === DOWN) { for (const c of traffic.cars) if (c.v > 0.5 && Math.hypot(c.x - w.x, c.y - w.y) < 1.1) over++; continue; }
       for (const c of traffic.cars) if (c.v > 1.5 && Math.hypot(c.x - w.x, c.y - w.y) < 1.1) hits++;
     }
   }
@@ -98,7 +106,7 @@ for (const [name, px, py] of places) {
   console.log(`${name.padEnd(24)} cars ${traffic.cars.length}/${maxCars} mean ${(speedSum / n * 3.6).toFixed(1)} km/h · stuck>20s ${(100 * stuckFrames / n).toFixed(2)}% (max ${maxStuck.toFixed(0)} s, ${removedStuck} removed) · overlaps ${overlaps} · walkers ${people.walkers.length}, waiting ${(100 * waitSum / wn).toFixed(1)}%, crossing ${(100 * crossed / wn).toFixed(1)}% · hits ${hits} · NaN ${nan} · ${(ms / frames).toFixed(3)} ms/frame ${top ? '· worst lanes ' + top : ''}`);
   console.log(`${''.padEnd(24)} going round: ${traffic.roundBus} times round a bus at its stop, ${traffic.roundOther} round something else`);
   console.log(`${''.padEnd(24)} lights: cars stood at red ${(100 * redFrames / n).toFixed(1)}% of the time, the longest wait ${maxRed.toFixed(0)} s`);
-  if (PANIC > 0) console.log(`${''.padEnd(24)} fright: a shot every ${PANIC} s; ${people.frightened} people set running, ${(100 * running / Math.max(1, wn)).toFixed(1)}% of walkers running at any time`);
+  if (PANIC > 0) console.log(`${''.padEnd(24)} fright: a shot every ${PANIC} s; ${people.frightened} people set running, ${(100 * running / Math.max(1, wn)).toFixed(1)}% of walkers running at any time; ${people.fallen} fell, cars drove over a body ${over} times`);
   for (const t of traces) console.log(`${''.padEnd(24)} stood long: ${t}`);
   console.log(`${''.padEnd(24)} buses: ${seen.size} on ${lines.size} lines, ${(busFrames / (frames / 15)).toFixed(1)} there at a time, mean ${busFrames ? (busSpeed / busFrames * 3.6).toFixed(1) : '–'} km/h, ${halts} halts at stops, stuck>20s ${busFrames ? (100 * busStuck / busFrames).toFixed(2) : '0'}%, ${people.boarded} people got on, ${people.alighted} off`);
 }

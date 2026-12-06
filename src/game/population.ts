@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu';
 import type { Atmosphere } from './atmosphere.ts';
 import { BusService } from './buses.ts';
 import { SignalHeads } from './signalHeads.ts';
+import { Blood } from './blood.ts';
 import { CAR_SIZE, Cars } from './cars.ts';
 import type { Character } from './character.ts';
 import { Crowd } from './crowd.ts';
@@ -18,7 +19,7 @@ import type { Driving } from './driving.ts';
 import { randomStream } from './instancing.ts';
 import { nightAmount } from './light.ts';
 import type { Nav } from './nav.ts';
-import { PeopleSim } from './peopleSim.ts';
+import { DOWN, PeopleSim } from './peopleSim.ts';
 import type { Hazard, Walker } from './peopleSim.ts';
 import type { Physics } from './physics.ts';
 import { TrafficSim } from './trafficSim.ts';
@@ -59,6 +60,7 @@ export class Population {
   crowd: Crowd | null = null;
   /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
   pistolRaised: number | null = null;
+  private readonly blood: Blood;
   /** Called when the solid box of a car in traffic is taken from it (the car has gone too far off): what was stuck to the box must go. */
   solidFreed: ((body: number) => void) | null = null;
   private readonly world: World;
@@ -96,7 +98,8 @@ export class Population {
       }
     }
     // People appear once their poses have been worked out.
-    if (this.people) Crowd.create(scene).then((crowd) => (this.crowd = crowd), (e) => console.warn('No pedestrians: the crowd could not be made.', e));
+    this.blood = new Blood(scene, physics);
+    if (this.people) Crowd.create(scene).then((crowd) => { this.crowd = crowd; if (this.people) this.people.stagger = crowd.stagger; }, (e) => console.warn('No pedestrians: the crowd could not be made.', e));
   }
 
   /** Call every frame before the physics step. */
@@ -126,6 +129,8 @@ export class Population {
     const obstacles: Obstacle[] = [], hazards: Hazard[] = [];
     const onFoot = driving.stage === 'foot';
     if (onFoot) obstacles.push({ x: px, y: py, r: 0.45, vx: 0, vy: 0 });
+    // Nobody drives over someone lying in the road.
+    if (people) for (const w of people.walkers) if (w.state === DOWN) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
     for (const car of mine) {
       const o = car.object.position, v = car.body.linvel(), h = car.heading, reach = car.shape.halfLength - 0.9;
       for (let k = -1; k <= 1; k++) obstacles.push({ x: o.x + Math.sin(h) * reach * k, y: -o.z + Math.cos(h) * reach * k, r: 1, vx: v.x, vy: -v.z });
@@ -154,6 +159,7 @@ export class Population {
       people.update(dt);
       this.stand(people.walkers, px, py);
       this.crowd?.draw(people.walkers, camera, this.time);
+      if (this.crowd) this.blood.update(people.walkers, this.crowd, this.time, p.x, p.z);
     }
     this.first = false;
   }
@@ -165,6 +171,28 @@ export class Population {
     const c = s.car;
     Cars.placed(c.x, c.z + (this.carLift.get(c) ?? 0), -c.y, -c.heading, c.pitch, into);
     return c.body;
+  }
+
+  /**
+   * A bullet flies from `from` along `direction` and would stop after `reach` metres: does it meet somebody first?
+   * If so they are hit, and the answer is how far the bullet got.
+   */
+  bullet(from: THREE.Vector3, direction: THREE.Vector3, reach: number): number | null {
+    const people = this.people, crowd = this.crowd;
+    if (!people || !crowd) return null;
+    let best = reach, who: Walker | null = null, how: ReturnType<Crowd['strike']> = null;
+    for (const w of people.walkers) {
+      // Only those the line passes close to are looked at bone by bone.
+      const ox = w.x - from.x, oy = w.z + w.lift + 0.9 - from.y, oz = -w.y - from.z;
+      const along = ox * direction.x + oy * direction.y + oz * direction.z;
+      if (along < -2.5 || along > best + 2.5 || ox * ox + oy * oy + oz * oz - along * along > 6.5) continue;
+      const strike = crowd.strike(w, this.time, from, direction, best);
+      if (strike && strike.distance < best) { best = strike.distance; who = w; how = strike; }
+    }
+    if (!who || !how) return null;
+    people.hit(who, how.part, from.x, -from.z);
+    if (who.wounds.length < 7 * 4) who.wounds.push(...how.wound);
+    return best;
   }
 
   /** A shot was fired here (game space): people near run, people further off stop and look. */

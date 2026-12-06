@@ -14,12 +14,17 @@
 // run from it, along the walkways and still minding the cars; those further
 // off stop and look, then hurry away. After a while they walk again.
 //
+// Someone hit by a bullet (step 8.5) falls and stays down if it struck the head
+// or the body; struck in an arm or a leg they stagger, then run (a leg slows
+// them), and fall at the second hit.
+//
 // Nothing here draws: crowd.ts does that from the positions worked out here.
 import type { Nav, Spot } from './nav.ts';
 import { PATH_CROSSING, PATH_LINK, PATH_STEPS } from './nav.ts';
 import type { Car, TrafficSim } from './trafficSim.ts';
 
-export const WALK = 0, WAIT = 1, STAND = 2, BOARD = 3, ALIGHT = 4;
+export const WALK = 0, WAIT = 1, STAND = 2, BOARD = 3, ALIGHT = 4, HURT = 5, DOWN = 6;
+export type BodyPart = 'head' | 'torso' | 'arm' | 'leg';
 /** Where the doors of a bus and of a minibus are, in metres ahead of its middle. */
 const DOORS = [[4.7, 0.35, -4.1], [0.8]];
 /** Over this many metres before a crossing the people on a walkway draw in to its line. */
@@ -66,6 +71,14 @@ export class Walker {
   /** Seconds left of standing and looking toward a shot heard from further off, and how long to hurry away after. */
   gaze = 0;
   after = 0;
+  /** Two for someone unhurt; at nothing they are down. */
+  health = 2;
+  /** Seconds since being hit (HURT) or falling (DOWN), for the motion. */
+  since = 0;
+  /** Hit in a leg: cannot run properly. */
+  limp = false;
+  /** Where bullets struck, seven numbers each: the bone, then a point and a direction beside that bone (see crowd.ts). */
+  wounds: number[] = [];
   /** Metres walked, for the stride; and how much of a walk (not a stand) the pose is, 0–1. */
   walked = 0;
   moving = 0;
@@ -98,6 +111,9 @@ export class PeopleSim {
   threat: { x: number; y: number; heading: number } | null = null;
   /** How many people have been set running, for the checks. */
   frightened = 0;
+  /** How many people have fallen, for the checks; and how long the stagger after a hit lasts, seconds. */
+  fallen = 0;
+  stagger = 0.9;
   private readonly nav: Nav;
   private readonly traffic: TrafficSim | null;
   private readonly random: () => number;
@@ -163,6 +179,12 @@ export class PeopleSim {
     let walking = 0;
     for (let i = this.walkers.length - 1; i >= 0; i--) {
       const w = this.walkers[i];
+      if (w.state === DOWN) {
+        // A body is taken away once the player is far off and not looking.
+        const far = Math.hypot(w.x - x, w.y - y);
+        if (far > 165 || (far > 60 && hidden(w.x, w.y))) this.remove(w);
+        continue;
+      }
       if (w.stop >= 0) continue;
       const d = Math.hypot(w.x - x, w.y - y);
       if (d > 165 || (walking >= target && d > 60 && hidden(w.x, w.y))) this.remove(w);
@@ -229,7 +251,7 @@ export class PeopleSim {
   /** A shot was fired at this spot (map metres). */
   alarm(x: number, y: number): void {
     for (const w of this.walkers) {
-      if (w.state === BOARD || w.state === ALIGHT) continue;
+      if (w.state === BOARD || w.state === ALIGHT || w.state === HURT || w.state === DOWN) continue;
       const d = Math.hypot(w.x - x, w.y - y);
       if (d < NEAR) this.frighten(w, x, y, 14 + this.random() * 8);
       else if (d < HEARD && w.fear <= 0) {
@@ -249,25 +271,56 @@ export class PeopleSim {
     w.dangerX = x; w.dangerY = y;
     w.gaze = 0;
     if (w.state === STAND) {
-      if (w.stop >= 0) {
-        // Waiting for a bus: off along the nearest walkway. (With none near, they stay put.)
-        const path = this.nav.nearestPath(w.x, w.y, 12, this.peek);
-        if (!path || this.nav.pathKind[path.line] === PATH_CROSSING) return;
-        const list = this.served.get(w.stop), i = list ? list.indexOf(w) : -1;
-        if (i >= 0) list!.splice(i, 1);
-        w.stop = -1;
-        w.path = path.line;
-        w.s = path.s;
-        w.dir = 1;
-        w.next = -1;
-        w.side = 0;
-        w.pushX = w.x - this.peek.x;
-        w.pushY = w.y - this.peek.y;
-      }
+      // Waiting for a bus: off along the nearest walkway. (With none near, they stay put.)
+      if (w.stop >= 0 && !this.ontoPath(w)) return;
       w.state = WALK;
       w.timer = 0;
     }
     this.turnAway(w);
+  }
+
+  /** Someone standing at a bus stop, or walking to a bus door, is put on the nearest walkway. False when there is none near. */
+  private ontoPath(w: Walker): boolean {
+    const path = this.nav.nearestPath(w.x, w.y, 12, this.peek);
+    if (!path || this.nav.pathKind[path.line] === PATH_CROSSING) return false;
+    this.leaveStop(w);
+    w.path = path.line;
+    w.s = path.s;
+    w.dir = 1;
+    w.next = -1;
+    w.side = 0;
+    w.pushX = w.x - this.peek.x;
+    w.pushY = w.y - this.peek.y;
+    return true;
+  }
+
+  private leaveStop(w: Walker): void {
+    const list = w.stop >= 0 ? this.served.get(w.stop) : undefined, i = list ? list.indexOf(w) : -1;
+    if (i >= 0) list!.splice(i, 1);
+    w.stop = -1;
+  }
+
+  /** A bullet fired from (x, y) has struck this walker in the given part of the body. */
+  hit(w: Walker, part: BodyPart, x: number, y: number): void {
+    if (w.state === DOWN) return;
+    w.health -= part === 'head' || part === 'torso' ? 2 : 1;
+    if (part === 'leg') w.limp = true;
+    // Whoever was waiting for a bus or walking to its door has no walkway to run along yet.
+    const loose = w.state === BOARD || w.stop >= 0;
+    if (loose && w.health > 0 && !this.ontoPath(w)) w.health = 0;
+    this.leaveStop(w);
+    this.leaveCrossing(w);
+    if (w.fear > 0) w.fear = 0; else this.frightened++;
+    w.dangerX = x; w.dangerY = y;
+    w.gaze = w.hurry = w.speed = 0;
+    w.since = 0;
+    if (w.health <= 0) {
+      w.state = DOWN;
+      this.fallen++;
+    } else {
+      w.state = HURT;
+      w.timer = this.stagger;
+    }
   }
 
   /** Turns a walker round if the way it is going leads toward what it fears. Not in the middle of a road. */
@@ -460,6 +513,17 @@ export class PeopleSim {
     let gone: Walker[] | null = null;
     const threat = this.threat, tsin = threat ? Math.sin(threat.heading) : 0, tcos = threat ? Math.cos(threat.heading) : 0;
     for (const w of this.walkers) {
+      // ---- hit
+      if (w.state === DOWN) { w.since += dt; continue; }
+      if (w.state === HURT) {
+        w.since += dt;
+        w.moving += (0 - w.moving) * Math.min(1, 10 * dt);
+        if ((w.timer -= dt) > 0) continue;
+        // Over the shock: away from whoever fired, as fast as they still can.
+        w.state = WALK;
+        this.frightened--;
+        this.frighten(w, w.dangerX, w.dangerY, 25 + this.random() * 10);
+      }
       // ---- fright
       if (threat && w.fear < 3 && w.state !== BOARD && w.state !== ALIGHT) {
         const ox = w.x - threat.x, oy = w.y - threat.y, d = Math.hypot(ox, oy);
@@ -598,7 +662,7 @@ export class PeopleSim {
       const rem = w.dir > 0 ? len - w.s : w.s;
       if (w.next < 0 && rem < 5) w.next = this.choose(w);
       const stairs = nav.pathKind[w.path] === PATH_STEPS ? 0.6 : 1;
-      const wanted = (w.fear > 0 ? RUN * (0.75 + w.pace * 0.2) * (stairs < 1 ? 0.75 : 1) : w.hurry > 0 ? 3.2 : w.pace * stairs) * slow;
+      const wanted = (w.fear > 0 ? RUN * (w.limp ? 0.5 : 1) * (0.75 + w.pace * 0.2) * (stairs < 1 ? 0.75 : 1) : w.hurry > 0 ? 3.2 : w.pace * stairs) * slow;
       w.speed += (wanted - w.speed) * Math.min(1, 5 * dt);
       const step = w.speed * dt;
       if (rem <= step && w.next >= 0) {

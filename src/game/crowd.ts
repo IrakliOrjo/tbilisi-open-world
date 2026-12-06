@@ -19,7 +19,8 @@ import { STAND_IN, loadFigure } from './figure/load.ts';
 import type { Humanoid } from './figure/humanoid.ts';
 import { Pool, ia, ib, turned } from './instancing.ts';
 import { lit } from './light.ts';
-import type { Walker } from './peopleSim.ts';
+import { DOWN, HURT } from './peopleSim.ts';
+import type { BodyPart, Walker } from './peopleSim.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,6 +38,13 @@ const SKINS = ['#e6c0a3', '#d2a37f', '#c08e68', '#a8744f'];
 const HAIRS = ['#17120e', '#2a1c12', '#3b2a1c', '#5a3d25', '#1f1f21', '#77705f', '#9a9588', '#231712'];
 
 interface Clip { first: number; frames: number; seconds: number; stride: number }
+/** A length of the body a bullet can strike: from `a` to `b` (where they are with the figure at rest), `r` thick, moving with one bone. */
+interface Segment { slot: number; a: THREE.Vector3; b: THREE.Vector3; r: number; part: BodyPart }
+/** Everything worked out once at the start that is needed later to tell where on a body a bullet lands. */
+interface Poses { data: Float32Array; width: number; segments: Segment[]; hips: number; hipsAt: THREE.Vector3 }
+export interface Strike { distance: number; part: BodyPart; wound: number[] }
+/** Seconds over which a walk turns into a stagger or a fall. */
+const INTO = 0.12;
 
 export class Crowd {
   private readonly near: Pool;
@@ -44,6 +52,18 @@ export class Crowd {
   private readonly idle: Clip;
   private readonly walk: Clip;
   private readonly jog: Clip;
+  /** Staggering from a hit, and falling: null when the figure has no such motion (people then just stop). */
+  private readonly hurt: Clip | null;
+  private readonly fall: Clip | null;
+  private readonly poses: Poses;
+  private rowA = 0;
+  private rowB = 0;
+  private mix = 0;
+  private readonly m4 = new THREE.Matrix4();
+  private readonly v1 = new THREE.Vector3();
+  private readonly v2 = new THREE.Vector3();
+  private readonly v3 = new THREE.Vector3();
+  private readonly v4 = new THREE.Vector3();
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
@@ -51,7 +71,10 @@ export class Crowd {
   readonly triangles: [number, number];
   shown: [number, number] = [0, 0];
 
-  private constructor(scene: THREE.Scene, near: THREE.BufferGeometry, far: THREE.BufferGeometry, material: THREE.Material, clips: { idle: Clip; walk: Clip; jog: Clip }) {
+  private constructor(scene: THREE.Scene, near: THREE.BufferGeometry, far: THREE.BufferGeometry, material: THREE.Material, clips: { idle: Clip; walk: Clip; jog: Clip; hurt: Clip | null; fall: Clip | null }, poses: Poses) {
+    this.hurt = clips.hurt;
+    this.fall = clips.fall;
+    this.poses = poses;
     this.near = new Pool(near, material, 64, true);
     this.far = new Pool(far, material, 256, false);
     this.idle = clips.idle;
@@ -82,7 +105,8 @@ export class Crowd {
     // ---- the poses, one row of the picture each
     const idleMotion = motions.idle, walkMotion = motions.walk, jogMotion = motions.run ?? motions.walk;
     if (!idleMotion || !walkMotion || !jogMotion) throw new Error('The stand-in character has no standing or walking animation, so there can be no crowd.');
-    const plan = [idleMotion, walkMotion, jogMotion].map((m) => ({ m, frames: Math.max(2, Math.min(150, Math.round(m.clip.duration * RATE))) }));
+    const hurtMotion = motions.hitChest ?? motions.hitHead, fallMotion = motions.die;
+    const plan = [idleMotion, walkMotion, jogMotion, ...(hurtMotion ? [hurtMotion] : []), ...(fallMotion ? [fallMotion] : [])].map((m) => ({ m, frames: Math.max(2, Math.min(150, Math.round(m.clip.duration * RATE))) }));
     const rows = 1 + plan.reduce((n, p) => n + p.frames, 0), width = bones.length * 3;
     const data = new Float32Array(width * rows * 4);
     const rootInverse = new THREE.Matrix4().copy(root.matrixWorld).invert(), m = new THREE.Matrix4();
@@ -105,7 +129,8 @@ export class Crowd {
       action.reset().play();
       action.setEffectiveWeight(1);
       for (let f = 0; f < frames; f++) {
-        mixer.setTime((f / frames) * motion.clip.duration);
+        // A motion that goes round is cut so that its last pose leads into its first; one played once runs to its end.
+        mixer.setTime((f / (motion === hurtMotion || motion === fallMotion ? frames - 1 : frames)) * motion.clip.duration * 0.9999);
         write(row + f);
       }
       action.stop();
@@ -114,6 +139,36 @@ export class Crowd {
       row += frames;
     }
     rig.rest();
+    root.updateMatrixWorld(true);
+
+    // ---- the lengths of the body a bullet can strike
+    const slotOf = new Map<THREE.Object3D, number>();
+    bones.forEach(({ bone }, slot) => { if (!slotOf.has(bone)) slotOf.set(bone, slot); });
+    const segments: Segment[] = [];
+    const where = (b: THREE.Object3D): THREE.Vector3 => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld).applyMatrix4(rootInverse);
+    const length = (from: THREE.Object3D | undefined, to: THREE.Object3D | undefined, r: number, part: BodyPart): void => {
+      const slot = from ? slotOf.get(from) : undefined;
+      if (from && to && slot !== undefined) segments.push({ slot, a: where(from), b: where(to), r, part });
+    };
+    const H = rig.humanoid;
+    let hips = 0;
+    const hipsAt = new THREE.Vector3(0, 0.95, 0);
+    if (H) {
+      hips = slotOf.get(H.hips) ?? 0;
+      hipsAt.copy(where(H.hips));
+      const trunk = [H.hips, ...H.spine, H.neck[0] ?? H.head];
+      for (let i = 1; i < trunk.length; i++) length(trunk[i - 1], trunk[i], 0.16, 'torso');
+      const headSlot = slotOf.get(H.head), headAt = where(H.head);
+      if (headSlot !== undefined) segments.push({ slot: headSlot, a: headAt.clone().add(new THREE.Vector3(0, 0.05, 0)), b: headAt.clone().add(new THREE.Vector3(0, 0.13, 0)), r: 0.105, part: 'head' });
+      const hipSlot = slotOf.get(H.hips);
+      if (hipSlot !== undefined) segments.push({ slot: hipSlot, a: where(H.left.upperLeg), b: where(H.right.upperLeg), r: 0.12, part: 'torso' });
+      for (const limb of [H.left, H.right]) {
+        length(limb.upperArm, limb.lowerArm, 0.055, 'arm');
+        length(limb.lowerArm, limb.hand, 0.045, 'arm');
+        length(limb.upperLeg, limb.lowerLeg, 0.085, 'leg');
+        length(limb.lowerLeg, limb.foot, 0.06, 'leg');
+      }
+    }
     const picture = new THREE.DataTexture(data, width, rows, THREE.RGBAFormat, THREE.FloatType);
     picture.minFilter = picture.magFilter = THREE.NearestFilter;
     picture.needsUpdate = true;
@@ -175,7 +230,110 @@ export class Crowd {
     };
     const near = make(lod(4200, 0.02)), far = make(lod(900, 0.1));
     console.info(`Crowd: ${bones.length} bones, ${rows} poses; the model has ${full.length / 3} triangles, drawn with ${near.index!.count / 3} nearby and ${far.index!.count / 3} further off.`);
-    return new Crowd(scene, near, far, crowdMaterial(picture), { idle: baked[0], walk: baked[1], jog: baked[2] });
+    const hurt = hurtMotion ? baked[3] : null, fall = fallMotion ? baked[hurtMotion ? 4 : 3] : null;
+    return new Crowd(scene, near, far, crowdMaterial(picture), { idle: baked[0], walk: baked[1], jog: baked[2], hurt, fall }, { data, width, segments, hips, hipsAt });
+  }
+
+  /** Works out the pose of a walker: two rows of the picture and how much of the second. Left in rowA, rowB and mix. */
+  private pose(w: Walker, time: number): void {
+    const frame = (c: Clip, cycles: number): number => c.first + Math.floor((cycles - Math.floor(cycles)) * c.frames);
+    const stand = frame(this.idle, (time + w.id * 0.37) / this.idle.seconds);
+    const gait = w.hurry > 0 ? this.jog : this.walk, step = frame(gait, w.walked / gait.stride);
+    const once = w.state === DOWN ? this.fall : w.state === HURT ? this.hurt : null;
+    if (once) {
+      // Played once from its start; a fall then holds its last pose. The first moment leads in from the walk.
+      const lasts = w.state === HURT ? this.stagger : once.seconds;
+      const at = once.first + Math.min(once.frames - 1, Math.floor((w.since / lasts) * (once.frames - 1)));
+      this.rowA = w.moving > 0.5 ? step : stand;
+      this.rowB = at;
+      this.mix = Math.min(1, w.since / INTO);
+      if (this.mix >= 1) { this.rowA = at; this.mix = 0; }
+      return;
+    }
+    const moving = w.moving > 0.97 ? 1 : w.moving < 0.03 ? 0 : w.moving;
+    this.rowA = moving === 1 ? step : stand;
+    this.rowB = moving === 0 ? stand : step;
+    this.mix = moving === 1 ? 0 : moving;
+  }
+
+  /** How long the stagger after a hit lasts, seconds. */
+  get stagger(): number {
+    // (The flinch in the library is over in a third of a second; it is played slower, as a stagger.)
+    return this.hurt ? Math.max(0.8, this.hurt.seconds) : 0.6;
+  }
+
+  /** Where one bone is in one pose, as a matrix that carries points from the figure at rest. */
+  private bone(row: number, slot: number): THREE.Matrix4 {
+    const d = this.poses.data, i = (row * this.poses.width + slot * 3) * 4;
+    return this.m4.set(d[i], d[i + 1], d[i + 2], d[i + 3], d[i + 4], d[i + 5], d[i + 6], d[i + 7], d[i + 8], d[i + 9], d[i + 10], d[i + 11], 0, 0, 0, 1);
+  }
+
+  private static size(w: Walker): number {
+    return (Math.floor(w.look / 8192) % 8) * 0.022 + 0.9;
+  }
+
+  /**
+   * Where a bullet's line (game space) first meets this walker's body as it is posed now, within `reach` metres.
+   * `wound` is what to keep to find the same spot on the body later, whatever it does (see `woundAt`).
+   */
+  strike(w: Walker, time: number, from: THREE.Vector3, direction: THREE.Vector3, reach: number): Strike | null {
+    this.pose(w, time);
+    const row = this.mix > 0.5 ? this.rowB : this.rowA, size = Crowd.size(w);
+    // Into the figure's own space: it stands at its feet, faces -z, and is its drawn size.
+    const c = Math.cos(w.heading), s = Math.sin(w.heading);
+    const turn = (v: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 => out.set(v.x * c + v.z * s, v.y, v.z * c - v.x * s);
+    const o = turn(this.v1.set(from.x - w.x, from.y - (w.z + w.lift), from.z + w.y), this.v1).divideScalar(size), u = turn(direction, this.v2);
+    let best = Infinity, hit: Segment | null = null;
+    const a = this.v3, b = this.v4, onAxis = new THREE.Vector3();
+    for (const seg of this.poses.segments) {
+      const m = this.bone(row, seg.slot);
+      a.copy(seg.a).applyMatrix4(m);
+      b.copy(seg.b).applyMatrix4(m);
+      // The nearest the line comes to this length of the body.
+      const vx = b.x - a.x, vy = b.y - a.y, vz = b.z - a.z, wx = o.x - a.x, wy = o.y - a.y, wz = o.z - a.z;
+      const B = u.x * vx + u.y * vy + u.z * vz, C = vx * vx + vy * vy + vz * vz, D = u.x * wx + u.y * wy + u.z * wz, E = vx * wx + vy * wy + vz * wz;
+      const den = C - B * B;
+      const k = Math.max(0, Math.min(1, den > 1e-9 ? (E - B * D) / den : 0));
+      const t = (k * vx - wx) * u.x + (k * vy - wy) * u.y + (k * vz - wz) * u.z;
+      if (t <= 0) continue;
+      const qx = a.x + k * vx, qy = a.y + k * vy, qz = a.z + k * vz;
+      const d2 = (o.x + u.x * t - qx) ** 2 + (o.y + u.y * t - qy) ** 2 + (o.z + u.z * t - qz) ** 2;
+      if (d2 >= seg.r * seg.r) continue;
+      const at = Math.max(0, t - Math.sqrt(seg.r * seg.r - d2));
+      if (at < best) { best = at; hit = seg; onAxis.set(qx, qy, qz); }
+    }
+    if (!hit || best * size > reach) return null;
+    // The spot and the way its surface faces, as they would be with the figure at rest.
+    const back = this.bone(row, hit.slot).clone().invert();
+    const p = new THREE.Vector3(o.x + u.x * best, o.y + u.y * best, o.z + u.z * best);
+    const n = p.clone().sub(onAxis).normalize().transformDirection(back);
+    p.applyMatrix4(back);
+    return { distance: best * size, part: hit.part, wound: [hit.slot, p.x, p.y, p.z, n.x, n.y, n.z] };
+  }
+
+  /** Where wound `i` of a walker is now, and which way it faces (game space). */
+  woundAt(w: Walker, time: number, i: number, at: THREE.Vector3, facing: THREE.Vector3): void {
+    this.pose(w, time);
+    const k = i * 7, q = w.wounds, m = this.bone(this.mix > 0.5 ? this.rowB : this.rowA, q[k]);
+    at.set(q[k + 1], q[k + 2], q[k + 3]).applyMatrix4(m);
+    facing.set(q[k + 4], q[k + 5], q[k + 6]).transformDirection(m);
+    this.out(w, at, true);
+    this.out(w, facing, false);
+  }
+
+  /** Where the hips of a walker are now (game space): the middle of a body lying on the ground. */
+  hipsAt(w: Walker, time: number, at: THREE.Vector3): void {
+    this.pose(w, time);
+    at.copy(this.poses.hipsAt).applyMatrix4(this.bone(this.mix > 0.5 ? this.rowB : this.rowA, this.poses.hips));
+    this.out(w, at, true);
+  }
+
+  /** From the figure's own space out into the game's. */
+  private out(w: Walker, v: THREE.Vector3, point: boolean): void {
+    const c = Math.cos(w.heading), s = Math.sin(w.heading), x = v.x, z = v.z;
+    v.x = x * c - z * s;
+    v.z = z * c + x * s;
+    if (point) v.multiplyScalar(Crowd.size(w)).add(this.v1.set(w.x, w.z + w.lift, -w.y));
   }
 
   /** Draws the walkers where they are this frame. `time` is seconds since the game began. */
@@ -185,16 +343,13 @@ export class Crowd {
     const eye = camera.position, sphere = this.sphere;
     this.near.clear();
     this.far.clear();
-    const frame = (c: Clip, cycles: number): number => c.first + Math.floor((cycles - Math.floor(cycles)) * c.frames);
     for (const w of walkers) {
       const y = w.z + w.lift, dx = w.x - eye.x, dz = -w.y - eye.z, d = Math.hypot(dx, dz);
       if (d > RANGE) continue;
       sphere.center.set(w.x, y + 1, -w.y);
       if (!this.frustum.intersectsSphere(sphere)) continue;
-      const stand = frame(this.idle, (time + w.id * 0.37) / this.idle.seconds);
-      const gait = w.hurry > 0 ? this.jog : this.walk, step = frame(gait, w.walked / gait.stride);
-      const moving = w.moving > 0.97 ? 1 : w.moving < 0.03 ? 0 : w.moving;
-      (d < NEAR ? this.near : this.far).add(w.x, y, -w.y, -w.heading, moving === 1 ? step : stand, moving === 0 ? stand : step, moving === 1 ? 0 : moving, w.look);
+      this.pose(w, time);
+      (d < NEAR ? this.near : this.far).add(w.x, y, -w.y, -w.heading, this.rowA, this.rowB, this.mix, w.look);
     }
     this.near.commit();
     this.far.commit();
