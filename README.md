@@ -20,6 +20,14 @@ npm run dev              # http://localhost:5173
 - Renderer benchmark: http://localhost:5173/tools/bench.html
 - Character check: http://localhost:5173/tools/character.html
 
+## Put it online
+
+The game is hosted on Cloudflare Pages (project `tbilisi-open-world`). `npm run deploy` builds what is
+committed on `main` and publishes it as the live site; `npm run deploy -- <branch>` publishes a branch as
+a preview at its own address. Uncommitted work never goes online. The world, textures and stand-in
+character are taken from this checkout's `public/`, so run the pipeline first if it changed.
+The first time on a computer, sign in with `npx wrangler login`.
+
 `npm run fetch:osm` downloads a fresh map snapshot into `data/raw/<district>/`.
 `npm run pipeline` runs every step in order.
 
