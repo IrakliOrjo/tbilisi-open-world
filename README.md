@@ -150,6 +150,14 @@ Where junctions stand a few metres apart (the two sides of an avenue, the triang
 between them count as part of the crossing: a car takes the whole way through in one go or waits outside it. A
 car that has stood at its line for twenty seconds is let in by the others.
 
+Where two streets leave a point at a narrow angle (a slip road peeling off, the two halves of a divided avenue
+coming together, the bus road joining Chavchavadze Avenue) their lanes would lie on top of each other for the
+first twenty or thirty metres. They are cut back to where they are clear of each other (`CLEAR`, `FAN` in
+`pipeline/lib/nav.ts`), and the ground before that is part of the junction, crossed on longer curves that take
+turns. The build report counts the lanes still lying within a car's width of each other without being joined;
+`NAV_DEBUG=1 npm run build:world` lists them. Those left are bridges that cross a road with no height between the
+two: the bridge heights are at fault there, not the lanes.
+
 **Traffic lights** stand where the map has them: 47 sets for 93 junctions, and 37 crossings on their own. The map says
 where the signals are, not how they run, so the build works that out (`pipeline/lib/signals.ts`): junctions a
 few metres apart share one set of lights; the two directions of a street get their green together and the
@@ -197,7 +205,8 @@ average speed, how long cars stood (time at a red light is counted apart), any o
 for the first vehicles that stand two minutes what each was waiting for. Then it leaves a car in a busy lane at
 each place for three minutes and counts how many got past it, how long the longest wait behind it was, and
 whether anybody touched it or each other on the way round (both must be 0). `WHY=<lane number> npm run check:traffic`
-adds what the cars standing on that lane were waiting for, and `SHOW=1` which two vehicles overlapped. The numbers at the top of `src/game/population.ts` set how
+adds what the cars standing on that lane were waiting for, `SHOW=1` which two vehicles overlapped, and `SEED=<number>`
+runs it with other random traffic (one run is one sample: rare faults need several). The numbers at the top of `src/game/population.ts` set how
 many cars and people there are; those at the top of `src/game/trafficSim.ts` set how the cars drive.
 
 ## Your own character

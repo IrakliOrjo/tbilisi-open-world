@@ -18,7 +18,7 @@ const district = process.env.DISTRICT ?? 'vake', W = resolve(ROOT, 'public/world
 const manifest = JSON.parse(readFileSync(resolve(W, 'manifest.json'), 'utf8')) as { nav: { file: string; points: string }; places: { name: string; x: number; y: number }[] };
 const buf = readFileSync(resolve(W, manifest.nav.points));
 const nav = new Nav(JSON.parse(readFileSync(resolve(W, manifest.nav.file), 'utf8')) as NavFile, new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4));
-let seed = 7;
+let seed = Number(process.env.SEED ?? 7);
 const random = (): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const places = manifest.places.map((p): [string, number, number] => [p.name, p.x, p.y]);
 const minutes = Number(process.argv[2] ?? 10), CARS = Number(process.argv[3] ?? 45), PEOPLE = Number(process.argv[4] ?? 80);

@@ -247,6 +247,10 @@ const PARKED = 2.1, MIN_LANE = 2.7;
 const LANE_STEP = 4;
 /** A lane shorter than this between two junctions is part of the crossing, not a place to queue. */
 const SHORT_LANE = 30;
+/** Lanes of different streets that are not joined keep this far apart, centre to centre: a car and a bus side by side. */
+const CLEAR = 2.2;
+/** The furthest a street's lanes are cut back from a point where another leaves at a narrow angle. */
+const FAN = 40;
 const STRAIGHT = 0, LEFT = 1, RIGHT = 2;
 /** NAV_DEBUG=1 lists every place a bus route could not be followed. */
 const DEBUG = process.env.NAV_DEBUG === '1';
@@ -267,6 +271,8 @@ interface Lane {
   conflictEnd: number[];
   /** For a curve: the lane it leaves. */
   from: number;
+  /** On a bridge deck. */
+  deck: boolean;
   alive: boolean;
 }
 
@@ -384,6 +390,46 @@ function arrows(ap: Approach): (Set<number> | null)[] | null {
   });
 }
 
+/**
+ * Lanes along streets that are not joined to each other, yet run within a car's width of each other at the same
+ * height for two metres or more: places where two cars would drive through one another. There should be none.
+ * `deck` marks the ones where a bridge crosses a road and the heights leave no room between them.
+ */
+function tooClose(lanes: Lane[]): { a: number; b: number; at: Pt; length: number; against: boolean; deck: boolean }[] {
+  const CELL = 8, NEAR = 1.75, grid = new Map<string, { lane: number; s: number; p: Pt; z: number; d: Pt }[]>();
+  lanes.forEach((l, lane) => {
+    if (l.junction >= 0) return;
+    const arc = arcOf(l.pts), total = arc[arc.length - 1];
+    for (let s = 0, k = 1; s <= total; s += 1) {
+      while (k < arc.length - 1 && arc[k] < s) k++;
+      const t = Math.max(0, Math.min(1, (s - arc[k - 1]) / (arc[k] - arc[k - 1] || 1))), a = l.pts[k - 1], b = l.pts[k], len = dist(a, b) || 1;
+      const p: Pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], key = `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL)}`;
+      let list = grid.get(key);
+      if (!list) grid.set(key, (list = []));
+      list.push({ lane, s, p, z: l.z[k - 1] + (l.z[k] - l.z[k - 1]) * t, d: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] });
+    }
+  });
+  /** One leads into the other, end to end or over one curve. */
+  const joined = (p: number, q: number): boolean => lanes[p].next.includes(q) || lanes[p].next.some((c) => lanes[c].junction >= 0 && lanes[c].next.includes(q));
+  const pairs = new Map<string, { a: number; b: number; at: Pt; min: number; a0: number; a1: number; b0: number; b1: number; against: boolean }>();
+  for (const [key, list] of grid) {
+    const [cx, cy] = key.split(',').map(Number);
+    for (const A of list) for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (const B of grid.get(`${cx + ox},${cy + oy}`) ?? []) {
+      if (B.lane <= A.lane || Math.abs(A.z - B.z) > 2.5) continue;
+      const d = dist(A.p, B.p);
+      if (d >= NEAR || joined(A.lane, B.lane) || joined(B.lane, A.lane)) continue;
+      const k = `${A.lane}/${B.lane}`, had = pairs.get(k);
+      if (!had) pairs.set(k, { a: A.lane, b: B.lane, at: A.p, min: d, a0: A.s, a1: A.s, b0: B.s, b1: B.s, against: A.d[0] * B.d[0] + A.d[1] * B.d[1] < 0 });
+      else {
+        had.a0 = Math.min(had.a0, A.s); had.a1 = Math.max(had.a1, A.s); had.b0 = Math.min(had.b0, B.s); had.b1 = Math.max(had.b1, B.s);
+        if (d < had.min) { had.min = d; had.at = A.p; }
+      }
+    }
+  }
+  return [...pairs.values()].map((v) => ({ a: v.a, b: v.b, at: v.at, length: Math.max(v.a1 - v.a0, v.b1 - v.b0), against: v.against, deck: lanes[v.a].deck !== lanes[v.b].deck }))
+    .filter((v) => v.length >= 2).sort((p, q) => q.length - p.length);
+}
+
 function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: NavRoute[] } {
   const { osm, H } = o;
   const [X0, Y0, X1, Y1] = o.extent;
@@ -463,6 +509,40 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
       e.trim = list.length < 2 ? 0 : Math.min(14, trim || 3);
     }
   }
+  // Streets that leave a point at a narrow angle lie on top of each other for some way: a slip road peeling off, the
+  // two halves of a divided avenue coming together. Their lanes begin where they are clear of each other; the ground
+  // before that belongs to the junction, and is crossed on curves that take turns.
+  let fans = 0;
+  for (const [node, list] of ends) {
+    if (through.has(node) || list.length < 2) continue;
+    /** Points along every lane of the street, with how far each is from the node. */
+    const sampled = list.map((e) => {
+      const out: { p: Pt; s: number }[] = [];
+      for (const ap of [approaches.get(`${e.sec.id}f`), approaches.get(`${e.sec.id}b`)]) {
+        for (const raw of ap?.raw ?? []) {
+          const line = ap!.forward === e.atStart ? raw : [...raw].reverse(), arc = arcOf(line), reach = Math.min(arc[arc.length - 1], FAN + 12);
+          for (let d = 0; d <= reach; d += 0.5) out.push({ p: pointAt(line, arc, d), s: d });
+        }
+      }
+      return out;
+    });
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i], b = list[j];
+        if (a.sec === b.sec || a.away[0] * b.away[0] + a.away[1] * b.away[1] < 0.3) continue;
+        // Both are cut back to the last place where a lane of one is too near a lane of the other.
+        let d = 0;
+        for (const p of sampled[i]) {
+          if (p.s <= d) continue;
+          for (const q of sampled[j]) if (q.s > d && dist(p.p, q.p) < CLEAR) d = Math.min(p.s, q.s);
+        }
+        d = Math.min(FAN, d + 1);
+        if (d > Math.min(a.trim, b.trim) + 1) fans++;
+        a.trim = Math.max(a.trim, d);
+        b.trim = Math.max(b.trim, d);
+      }
+    }
+  }
 
   const lanes: Lane[] = [];
   /** Height of a lane point: the ground, or the deck of a bridge. */
@@ -495,7 +575,7 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
       lanes.push({
         // Three lanes do not carry three times the cars of one.
         pts, z: pts.map((p) => heightOn(s, p)), speed: limit(s) * (ap.tight ? 0.75 : 1), rank: RANK[s.cls] * 2 + 1, weight: ap.bus[k] ? 0 : BUSY[s.cls] / Math.sqrt(general), junction: -1,
-        turn: STRAIGHT, tight: ap.tight, bus: ap.bus[k], next: [], conflicts: [], conflictEnd: [], from: -1, alive: true,
+        turn: STRAIGHT, tight: ap.tight, bus: ap.bus[k], next: [], conflicts: [], conflictEnd: [], from: -1, deck: s.bridge, alive: true,
       });
     });
   }
@@ -538,7 +618,7 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
     lanes.push({
       pts, z: pts.map((p, i) => (onDeck ? z0 + ((z3 - z0) * i) / n : H(p[0], p[1]))), speed: Math.min(A.speed, B.speed), rank, weight: 0, junction: j,
       // A curve into a bus lane is for buses, whichever lane it leaves.
-      turn, tight: A.tight || B.tight, bus: busOnly || B.bus, next: [to], conflicts: [], conflictEnd: [], from, alive: true,
+      turn, tight: A.tight || B.tight, bus: busOnly || B.bus, next: [to], conflicts: [], conflictEnd: [], from, deck: onDeck, alive: true,
     });
     joined++;
     return lanes.length - 1;
@@ -889,6 +969,8 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
     l.from = renumber.get(l.from) ?? -1;
   }
   for (const r of routes) r.lanes = r.lanes.map((n) => renumber.get(n)!);
+  const close = tooClose(kept), decks = close.filter((c) => c.deck).length;
+  if (DEBUG) for (const c of close) console.log(`  lanes ${c.a} and ${c.b} ${c.against ? 'against each other' : 'the same way'}, within a car's width for ${c.length.toFixed(0)} m near (${c.at[0].toFixed(0)}, ${c.at[1].toFixed(0)})${c.deck ? ': a bridge over a road' : ''}`);
   let length = 0, tight = 0, busLength = 0;
   for (const l of kept) {
     if (l.junction >= 0) continue;
@@ -900,6 +982,8 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
   report.push(`lanes: ${kept.filter((l) => l.junction < 0).length} along ${sections.length} stretches of street (${(length / 1000).toFixed(1)} km, ${(tight / 1000).toFixed(1)} km of it narrow), ` +
     `${joined} curves through ${byJunction.size} junctions, ${conflicts} pairs of curves that cross (and ${crossed} more pairs between junctions close together), ${removed} dead-end lanes left out, ` +
     `${traffic.length - layouts.size} streets too narrow for traffic`);
+  report.push(`lanes too close: ${fans} pairs of streets that leave a point at a narrow angle had their lanes cut back to where they are clear of each other; ` +
+    (close.length ? `${close.length} pairs of lanes still lie within a car's width of each other without being joined, ${decks} of them where a bridge crosses a road with no height between (NAV_DEBUG=1 lists them)` : 'no lanes are left lying on top of each other'));
   report.push(`buses: ${(busLength / 1000).toFixed(1)} km of bus lanes, ${routes.length} stretches of ${new Set(routes.map((r) => r.ref)).size} lines out of ${routesSeen} route directions on the map ` +
     `(${routeKm.toFixed(0)} km, ${stopsPlaced} halts), ${busCurves} turns added for buses alone`);
   return { lanes: kept, routes };
