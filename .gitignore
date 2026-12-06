@@ -10,3 +10,5 @@ public/textures/
 public/characters/standin/
 # Wrangler (npm run deploy) keeps its working files here.
 .wrangler/
+# Character models as downloaded (Meshy, Mixamo): too big for git; the game uses the .glb made from them.
+data/raw/characters/
