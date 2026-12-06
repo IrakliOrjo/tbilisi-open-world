@@ -241,7 +241,7 @@ export class Pistol {
     const at = (b: THREE.Object3D): THREE.Vector3 => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
     const wrist = at(hand.hand);
     const first = hand.fingers.index?.[0] ?? hand.fingers.middle?.[0], last = hand.fingers.little?.[0] ?? hand.fingers.ring?.[0];
-    let forward: THREE.Vector3, down: THREE.Vector3, rise = 0.025;
+    let forward: THREE.Vector3, down: THREE.Vector3, rise = 0.025, ahead = 0.07, size = 1.15;
     if (first && last && first !== last) {
       // The knuckles: the barrel runs the way the hand does, the grip down across the palm.
       const a = at(first), b = at(last);
@@ -251,7 +251,8 @@ export class Pistol {
       // A hand with no finger bones cannot close: the pistol is set upright against the flat palm.
       forward = wrist.clone().sub(at(hand.lowerArm)).normalize();
       down = new THREE.Vector3(0, -1, 0);
-      rise = 0.05;
+      // The open fingers hide a pistol of true size, so it is larger and stands above and ahead of them.
+      rise = 0.065; ahead = 0.1; size = 1.3;
     }
     // Aimed, the barrel points where the shot will go, whatever the wrist is doing.
     const k = this.follow.aim;
@@ -263,7 +264,8 @@ export class Pistol {
     const z = forward.clone().negate(), y = down.clone().negate(), x = new THREE.Vector3().crossVectors(y, z);
     this.model.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
     // The web of the thumb sits at the top of the grip.
-    this.model.position.copy(wrist).addScaledVector(forward, 0.07).addScaledVector(y, rise).addScaledVector(x, -0.03);
+    this.model.position.copy(wrist).addScaledVector(forward, ahead).addScaledVector(y, rise).addScaledVector(x, -0.03);
+    this.model.scale.setScalar(size);
     this.model.updateMatrixWorld(true);
   }
 
