@@ -83,3 +83,26 @@ body.game .panel { max-width: 400px; }
 #start #start-saved { color: rgba(255, 255, 255, 0.75); font-size: 12px; margin-top: 6px; }
 #start button[hidden], #start [hidden] { display: none; }
 body:has(#start:not([hidden])) #money { visibility: hidden; }
+/* Step 10.5: words on screen. The subtitle and the objective sit low in the middle, the card in the centre, the phone at the right. */
+#subtitle { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); max-width: min(760px, 70vw); text-align: center; font-size: 19px; line-height: 1.35; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.9); pointer-events: none; }
+#subtitle .who { color: #f2c14e; font-weight: 700; }
+#subtitle .who::after { content: ':'; }
+#objective { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); padding: 6px 14px; border-radius: 8px; background: rgba(10, 14, 20, 0.62); color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+#objective::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f2c14e; margin-right: 9px; vertical-align: 1px; }
+#card { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); text-align: center; color: #fff; pointer-events: none; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7); }
+#card .head { font-size: 44px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+#card.passed .head { color: #f2c14e; }
+#card.failed .head { color: #ff6b5a; }
+#card .name { font-size: 18px; font-weight: 600; margin-top: 2px; }
+#card .detail { font-size: 22px; font-weight: 700; margin-top: 8px; }
+#phone { position: fixed; right: 18px; bottom: 96px; width: 210px; padding: 10px 8px 14px; border-radius: 22px; background: #15181c; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), inset 0 0 0 2px #2c3138; pointer-events: none; }
+#phone .screen { min-height: 120px; border-radius: 14px; padding: 8px; background: linear-gradient(#2b3a4d, #1d2733); color: #fff; }
+#phone .bar { font-size: 11px; color: rgba(255, 255, 255, 0.65); text-align: center; margin-bottom: 6px; }
+#phone .bubble { background: rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 6px 8px; margin-top: 6px; }
+#phone .from { font-size: 12px; font-weight: 700; color: #f2c14e; }
+#phone .from .at { float: right; font-weight: 400; color: rgba(255, 255, 255, 0.55); }
+#phone .text { font-size: 13px; line-height: 1.35; margin-top: 2px; }
+#phone .empty { font-size: 12px; color: rgba(255, 255, 255, 0.6); text-align: center; margin-top: 30px; }
+/* The building report from E moves down a little so it does not cover the objective. */
+#pick { top: 56px; }
+body.bare #subtitle, body.bare #objective, body.bare #card, body.bare #phone, body.bare #toast { visibility: hidden; }

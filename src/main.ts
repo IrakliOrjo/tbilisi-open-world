@@ -16,6 +16,7 @@ import { Money } from './game/money.ts';
 import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
 import { Router } from './game/route.ts';
+import { Words } from './game/words.ts';
 import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
 import type { SaveData } from './game/save.ts';
 import { Actions, STORY_PLACES, storyPlace } from './game/spots.ts';
@@ -72,6 +73,9 @@ async function start(): Promise<void> {
   // Markers and the line along the streets to one of them (step 10.4).
   const router = world.nav ? new Router(world.nav) : null;
   const markers = new Markers(scene, minimap, router, (x, z) => world.heightAt(x, z));
+  // Subtitles, the objective line, the mission card and the phone (step 10.5).
+  const words = new Words(document.body);
+  words.hours = () => atmosphere.hours;
   if (params.has('t')) atmosphere.setTime(Number(params.get('t')));
   // F steps through normal, 4× and 10× speed, for looking over the map quickly. ?speed=6 sets any value.
   const SPEEDS = [1, 4, 10];
@@ -242,9 +246,13 @@ async function start(): Promise<void> {
       onReach: () => {
         money.pay(100, 'test marker');
         markers.remove(test);
+        void words.talk([{ speaker: 'Stranger', text: 'This is yours. Somebody owed somebody, and now it is you.' }, { speaker: 'Sandro', text: 'Who are you?' }, { speaker: 'Stranger', text: 'Nobody. Go and see Vano before you spend it.' }]);
+        window.setTimeout(() => words.message('Vano', 'Rounds in the boot, 50 a magazine. End of Dariali Lane, by the park. Cash only.'), 6500);
+        words.objective('Go to Vano at the end of Dariali Lane');
         markers.lead(markers.list.find((m) => m.letter === 'V') ?? markers.add({ x: vano.x, y: vano.y, colour: '#f2c14e', letter: 'V' }));
       } });
     markers.lead(test);
+    words.objective('Walk into the green light');
   }
 
   // ---------------------------------------------------------------- things to do with E
@@ -274,12 +282,15 @@ async function start(): Promise<void> {
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
     if (e.code === 'KeyQ' && !e.repeat && driving.stage === 'foot') pistol.toggle();
     if (e.code === 'KeyR' && !e.repeat) pistol.reload();
+    if (e.code === 'KeyP' && !e.repeat) words.togglePhone();
+    if (e.code === 'Enter' && !e.repeat) words.skip();
     if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
     if (e.code === 'KeyH' && !e.repeat && hudVisible) $('help').hidden = !$('help').hidden;
     if (e.code === 'KeyU' && !e.repeat) {
       hudVisible = !hudVisible;
       for (const id of ['hud', 'aim', 'health', 'money', 'minimap', 'help-hint']) $(id).hidden = !hudVisible;
       if (!hudVisible) $('help').hidden = true;
+      document.body.classList.toggle('bare', !hudVisible);
       ammoShown = '?';
     }
     const n = Number(e.key);
@@ -355,7 +366,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, markers, router, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, markers, router, words, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -394,6 +405,7 @@ async function start(): Promise<void> {
     if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
     atmosphere.update(camera);
     world.life.update(camera.position);
+    words.update(dt);
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);
     if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
     renderer.render(scene, camera);
