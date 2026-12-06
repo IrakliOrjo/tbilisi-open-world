@@ -339,6 +339,11 @@ export class Population {
     for (let i = d.left.length - 1; i >= 0; i--) {
       const car = d.left[i], o = car.object.position, far = Math.hypot(o.x - px, o.z + py);
       if (car.abandoned && (far > 165 || (far > 60 && hidden(o.x, -o.z))) && !this.shaken.some((q) => q.car === car)) d.discard(car);
+      // A real car is five things to draw, and each is drawn again for every shadow picture: further off, its wheels
+      // and then its body stop casting shadows (found in step 8.11: twelve such cars nearly doubled the drawing work).
+      const parts = car.parts as CarParts, wheels = far < 22, body = far < 55;
+      if (parts.body.castShadow !== body) parts.body.castShadow = body;
+      if (parts.wheels[0].castShadow !== wheels) for (const w of parts.wheels) w.castShadow = wheels;
     }
   }
 
