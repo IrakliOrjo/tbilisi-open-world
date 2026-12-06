@@ -19,7 +19,7 @@ import { STAND_IN, loadFigure } from './figure/load.ts';
 import type { Humanoid } from './figure/humanoid.ts';
 import { Pool, ia, ib, turned } from './instancing.ts';
 import { lit } from './light.ts';
-import { DOWN, HURT } from './peopleSim.ts';
+import { DOWN, FLOORED, HURT } from './peopleSim.ts';
 import type { BodyPart, Walker } from './peopleSim.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
@@ -239,11 +239,13 @@ export class Crowd {
     const frame = (c: Clip, cycles: number): number => c.first + Math.floor((cycles - Math.floor(cycles)) * c.frames);
     const stand = frame(this.idle, (time + w.id * 0.37) / this.idle.seconds);
     const gait = w.hurry > 0 ? this.jog : this.walk, step = frame(gait, w.walked / gait.stride);
-    const once = w.state === DOWN ? this.fall : w.state === HURT ? this.hurt : null;
+    const once = w.state === DOWN || w.state === FLOORED ? this.fall : w.state === HURT ? this.hurt : null;
     if (once) {
       // Played once from its start; a fall then holds its last pose. The first moment leads in from the walk.
       const lasts = w.state === HURT ? this.stagger : once.seconds;
-      const at = once.first + Math.min(once.frames - 1, Math.floor((w.since / lasts) * (once.frames - 1)));
+      // (Getting up is the fall played backwards: the library has no motion for it.)
+      const through = w.state === FLOORED && w.timer < w.rise ? w.timer / w.rise : w.since / lasts;
+      const at = once.first + Math.max(0, Math.min(once.frames - 1, Math.floor(through * (once.frames - 1))));
       this.rowA = w.moving > 0.5 ? step : stand;
       this.rowB = at;
       this.mix = Math.min(1, w.since / INTO);
@@ -254,6 +256,11 @@ export class Crowd {
     this.rowA = moving === 1 ? step : stand;
     this.rowB = moving === 0 ? stand : step;
     this.mix = moving === 1 ? 0 : moving;
+  }
+
+  /** How long the fall to the ground lasts, seconds. */
+  get fallTime(): number {
+    return this.fall ? this.fall.seconds : 1.6;
   }
 
   /** How long the stagger after a hit lasts, seconds. */

@@ -19,7 +19,7 @@ import type { Driving } from './driving.ts';
 import { randomStream } from './instancing.ts';
 import { nightAmount } from './light.ts';
 import type { Nav } from './nav.ts';
-import { DOWN, PeopleSim } from './peopleSim.ts';
+import { DOWN, FLOORED, PeopleSim } from './peopleSim.ts';
 import type { Hazard, Walker } from './peopleSim.ts';
 import type { Physics } from './physics.ts';
 import { TrafficSim } from './trafficSim.ts';
@@ -99,7 +99,7 @@ export class Population {
     }
     // People appear once their poses have been worked out.
     this.blood = new Blood(scene, physics);
-    if (this.people) Crowd.create(scene).then((crowd) => { this.crowd = crowd; if (this.people) this.people.stagger = crowd.stagger; }, (e) => console.warn('No pedestrians: the crowd could not be made.', e));
+    if (this.people) Crowd.create(scene).then((crowd) => { this.crowd = crowd; if (this.people) { this.people.stagger = crowd.stagger; this.people.fallTime = crowd.fallTime; } }, (e) => console.warn('No pedestrians: the crowd could not be made.', e));
   }
 
   /** Call every frame before the physics step. */
@@ -130,7 +130,7 @@ export class Population {
     const onFoot = driving.stage === 'foot';
     if (onFoot) obstacles.push({ x: px, y: py, r: 0.45, vx: 0, vy: 0 });
     // Nobody drives over someone lying in the road.
-    if (people) for (const w of people.walkers) if (w.state === DOWN) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
+    if (people) for (const w of people.walkers) if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
     for (const car of mine) {
       const o = car.object.position, v = car.body.linvel(), h = car.heading, reach = car.shape.halfLength - 0.9;
       for (let k = -1; k <= 1; k++) obstacles.push({ x: o.x + Math.sin(h) * reach * k, y: -o.z + Math.cos(h) * reach * k, r: 1, vx: v.x, vy: -v.z });
