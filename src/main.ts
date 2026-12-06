@@ -12,6 +12,7 @@ import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
 import { Health } from './game/health.ts';
+import { Money } from './game/money.ts';
 import { Pistol } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
@@ -99,6 +100,8 @@ async function start(): Promise<void> {
   const fists = new Fists(character, () => population?.people ?? null);
   const health = new Health(character, driving, manifest.places, $('health-fill'), $('fade'));
   health.car = (x, z) => population?.carUpon(x, z) ?? null;
+  const money = new Money($('money'));
+  money.restore(200, 0);
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -161,7 +164,7 @@ async function start(): Promise<void> {
     if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
     if (e.code === 'KeyH') {
       hudVisible = !hudVisible;
-      $('hud').hidden = $('help').hidden = $('aim').hidden = $('health').hidden = !hudVisible;
+      $('hud').hidden = $('help').hidden = $('aim').hidden = $('health').hidden = $('money').hidden = !hudVisible;
       ammoShown = '?';
     }
     const n = Number(e.key);
@@ -230,7 +233,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -287,13 +290,14 @@ async function start(): Promise<void> {
       promptText.textContent = offer;
     }
 
-    // The crosshair and the rounds left, while the pistol is out.
-    const ammo = !pistol.drawn || !hudVisible ? '' : pistol.reloading ? 'reloading' : `${pistol.rounds} / ${pistol.magazine}`;
+    // The crosshair and the rounds left, in the pistol and carried, while the pistol is out.
+    const ammo = !pistol.drawn || !hudVisible ? '' : pistol.reloading ? 'reloading' : `${pistol.rounds} / ${pistol.spare}`;
     if (ammo !== ammoShown) {
       ammoShown = ammo;
       ammoEl.hidden = !ammo;
       ammoEl.textContent = ammo;
       ammoEl.classList.toggle('empty', pistol.rounds === 0 && !pistol.reloading);
+      ammoEl.title = 'rounds in the pistol / rounds carried';
       aimEl.classList.toggle('cross', pistol.drawn);
     }
 

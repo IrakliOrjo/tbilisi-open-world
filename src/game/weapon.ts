@@ -7,7 +7,7 @@ import { Figure } from './figure/load.ts';
 import type { FollowCamera } from './followCamera.ts';
 import type { Collider, Physics } from './physics.ts';
 
-const MAGAZINE = 12;
+export const MAGAZINE = 12;
 /** Seconds between two shots: as fast as a finger pulls a trigger. */
 const BETWEEN_SHOTS = 0.16;
 const RANGE = 400;
@@ -50,6 +50,8 @@ export class Pistol {
   /** Rounds left in the magazine. */
   rounds = MAGAZINE;
   readonly magazine = MAGAZINE;
+  /** Rounds carried outside the pistol (step 10.1): reloading takes from them, and Vano sells more. */
+  spare = 3 * MAGAZINE;
   /** The player is holding the aim button. */
   wantAim = false;
   /** Called for every shot fired, after its mark is made. */
@@ -127,7 +129,7 @@ export class Pistol {
   }
 
   reload(): void {
-    if (!this.drawn || this.reloadLeft > 0 || this.rounds === MAGAZINE) return;
+    if (!this.drawn || this.reloadLeft > 0 || this.rounds === MAGAZINE || this.spare === 0) return;
     this.reloadLeft = this.figure?.animator.reload() ?? 1.2;
   }
 
@@ -193,7 +195,12 @@ export class Pistol {
     this.raised = Math.max(0, this.raised - dt);
     if (this.reloadLeft > 0) {
       this.reloadLeft -= dt;
-      if (this.reloadLeft <= 0) { this.reloadLeft = 0; this.rounds = MAGAZINE; }
+      if (this.reloadLeft <= 0) {
+        this.reloadLeft = 0;
+        const taken = Math.min(MAGAZINE - this.rounds, this.spare);
+        this.rounds += taken;
+        this.spare -= taken;
+      }
     }
     const aiming = this.aiming;
     this.follow.aiming = this.drawn && this.wantAim;
