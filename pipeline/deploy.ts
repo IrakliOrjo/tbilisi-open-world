@@ -1,6 +1,7 @@
-// Puts the game online on Cloudflare Pages.
+// Puts the game online on Cloudflare (Workers static assets: the files of dist/ served as they are).
 //   npm run deploy                → builds `main` and publishes it as the live site
-//   npm run deploy -- <branch>    → builds that branch and publishes a preview at <branch>.<site>.pages.dev
+//   npm run deploy -- <branch>    → builds that branch and publishes a preview at its own address,
+//                                   <branch>-tbilisi-open-world.<account>.workers.dev; the live site is untouched
 // It builds only what is committed on that branch, in a throwaway copy of the repo, so unfinished
 // work in your own checkout never goes online. The world, the textures and the stand-in character
 // are not in git (the pipeline makes them), so they are taken from public/ of this checkout:
@@ -11,8 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PROJECT = 'tbilisi-open-world';
-const LIMIT = 25 * 1024 * 1024; // Cloudflare Pages refuses any single file larger than 25 MiB.
+const LIMIT = 25 * 1024 * 1024; // Cloudflare refuses any single file larger than 25 MiB.
 const GENERATED = ['public/world', 'public/textures', 'public/characters/standin'];
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,6 +31,8 @@ console.log(`Building ${branch} (${sha.slice(0, 7)} "${message}") in ${work}`);
 git('worktree', 'add', '--detach', work, sha);
 try {
   symlinkSync(resolve(ROOT, 'node_modules'), join(work, 'node_modules'));
+  // This checkout's hosting settings, so that branches cut before they existed deploy the same way.
+  cpSync(resolve(ROOT, 'wrangler.jsonc'), join(work, 'wrangler.jsonc'));
   for (const dir of GENERATED) cpSync(resolve(ROOT, dir), join(work, dir), { recursive: true });
   run('npm', ['run', 'build'], work);
 
@@ -44,12 +46,16 @@ try {
     }
   };
   walk(dist);
-  if (tooBig.length) throw new Error(`Cloudflare Pages takes files up to 25 MB; these are larger:\n  ${tooBig.join('\n  ')}`);
+  if (tooBig.length) throw new Error(`Cloudflare takes files up to 25 MB; these are larger:\n  ${tooBig.join('\n  ')}`);
 
-  run(resolve(ROOT, 'node_modules/.bin/wrangler'), [
-    'pages', 'deploy', dist, '--project-name', PROJECT, '--branch', branch,
-    '--commit-hash', sha, '--commit-message', message, '--commit-dirty=true',
-  ], ROOT);
+  const wrangler = resolve(ROOT, 'node_modules/.bin/wrangler');
+  const note = ['--message', `${branch} ${sha.slice(0, 7)}: ${message}`.slice(0, 100)];
+  if (branch === 'main') run(wrangler, ['deploy', '--autoconfig=false', ...note], work);
+  else {
+    // An address may hold only lower-case letters, digits and dashes.
+    const alias = branch.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+    run(wrangler, ['versions', 'upload', '--preview-alias', alias, ...note], work);
+  }
 } finally {
   git('worktree', 'remove', '--force', work);
   rmSync(work, { recursive: true, force: true });
