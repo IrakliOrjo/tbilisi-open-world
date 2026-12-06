@@ -13,6 +13,9 @@ import { Physics } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
 import { Health } from './game/health.ts';
 import { Money } from './game/money.ts';
+import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
+import type { SaveData } from './game/save.ts';
+import { Actions, STORY_PLACES, storyPlace } from './game/spots.ts';
 import { Pistol } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
@@ -101,7 +104,6 @@ async function start(): Promise<void> {
   const health = new Health(character, driving, manifest.places, $('health-fill'), $('fade'));
   health.car = (x, z) => population?.carUpon(x, z) ?? null;
   const money = new Money($('money'));
-  money.restore(200, 0);
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -144,6 +146,88 @@ async function start(): Promise<void> {
 
   health.restart = (v) => place(v.x, v.y, v.heading);
 
+  // ---------------------------------------------------------------- saving (step 10.2)
+  const toastEl = $('toast');
+  let toastTimer = 0;
+  /** A short line in the middle of the screen, e.g. "Game saved". */
+  const toast = (text: string, seconds = 2.5): void => {
+    toastEl.textContent = text;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => (toastEl.hidden = true), seconds * 1000);
+  };
+  const spawn = { ...manifest.spawn, name: manifest.places[0]?.name ?? 'start' };
+  /** The game as it stands; written to the browser whenever something in it changes. */
+  let progress: SaveData = newGame(spawn, atmosphere.hours);
+  let playing = false;
+  let written = '';
+  /** Copies what the player has now into `progress` and writes it if anything changed. */
+  const keep = (): void => {
+    if (!playing) return;
+    progress.money = money.value;
+    progress.debt = money.debt;
+    progress.weapon = { has: progress.weapon.has, rounds: pistol.rounds, spare: pistol.spare };
+    progress.hours = Math.round(atmosphere.hours * 100) / 100;
+    const now = JSON.stringify({ ...progress, savedAt: '' });
+    if (now === written) return;
+    written = now;
+    writeSave(progress);
+  };
+  /** Saves with this as the place to continue from: the bench, or where a mission ended. */
+  const saveAt = (at: SaveData['at']): void => {
+    progress.at = at;
+    keep();
+    toast('Game saved');
+  };
+  money.onChange = keep;
+  /** Starts play from saved data (or a new game). */
+  const begin = (d: SaveData): void => {
+    progress = d;
+    money.restore(d.money, d.debt);
+    pistol.rounds = d.weapon.rounds;
+    pistol.spare = d.weapon.spare;
+    if (!params.has('t')) atmosphere.setTime(d.hours);
+    if (!params.has('x')) place(d.at.x, d.at.y, d.at.heading);
+    playing = true;
+    written = '';
+    keep();
+    startEl.hidden = true;
+  };
+  const startEl = $('start');
+  /** The start screen: continue the saved game, if there is one, or begin again. */
+  const offerStart = (): void => {
+    const saved = readSave();
+    const cont = $<HTMLButtonElement>('start-continue');
+    cont.hidden = !saved;
+    if (saved) {
+      const when = new Date(saved.savedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      $('start-saved').textContent = `${saved.at.name} · ${saved.money.toLocaleString('en-US')} ₾ · saved ${when}`;
+      cont.onclick = () => begin(saved);
+    }
+    $('start-saved').hidden = !saved;
+    $<HTMLButtonElement>('start-new').onclick = () => {
+      // Beginning again over a saved game needs a second press.
+      const b = $<HTMLButtonElement>('start-new');
+      if (saved && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Start over? Press again'; return; }
+      clearSave();
+      begin(newGame(spawn, params.has('t') ? atmosphere.hours : 15));
+    };
+    startEl.hidden = false;
+    (saved ? cont : $('start-new')).focus();
+  };
+  // ?start=new or ?start=continue skips the start screen (for checks).
+  const startParam = params.get('start');
+  if (startParam === 'new') { clearSave(); begin(newGame(spawn, atmosphere.hours)); }
+  else if (startParam === 'continue') begin(readSave() ?? newGame(spawn, atmosphere.hours));
+  else offerStart();
+  // The time of day and the rounds change without a payment: looked at every two seconds.
+  window.setInterval(keep, 2000);
+
+  // ---------------------------------------------------------------- things to do with E
+  const actions = new Actions();
+  const bench = storyPlace('courtyard');
+  actions.add({ x: bench.x, y: bench.y, reach: 2.5, label: 'sit and save', act: () => saveAt({ x: bench.x, y: bench.y, heading: bench.heading, name: 'Courtyard' }) });
+
   // ---------------------------------------------------------------- input
   const held = new Set<string>();
   const input: MoveInput = { forward: 0, right: 0, run: false, jump: false };
@@ -157,7 +241,12 @@ async function start(): Promise<void> {
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
     if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
-    if (e.code === 'KeyE' && !e.repeat) void identify();
+    if (!playing) return;
+    if (e.code === 'KeyE' && !e.repeat) {
+      const a = actions.at(character.position.x, -character.position.z, driving.stage === 'driving');
+      if (a && (driving.stage === 'foot' || (a.inCar && driving.stage === 'driving'))) a.act();
+      else void identify();
+    }
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
     if (e.code === 'KeyQ' && !e.repeat && driving.stage === 'foot') pistol.toggle();
     if (e.code === 'KeyR' && !e.repeat) pistol.reload();
@@ -168,8 +257,8 @@ async function start(): Promise<void> {
       ammoShown = '?';
     }
     const n = Number(e.key);
-    if (n >= 1 && n <= manifest.places.length) {
-      const v = manifest.places[n - 1];
+    if (n >= 1 && n <= views.length) {
+      const v = views[n - 1];
       place(v.x, v.y, v.heading);
     }
   });
@@ -201,6 +290,9 @@ async function start(): Promise<void> {
     follow.zoom(Math.exp(e.deltaY * 0.0015));
   }, { passive: false });
 
+  /** The number keys: the manifest's views, then the places of the story. */
+  const views = [...manifest.places, ...STORY_PLACES];
+
   const resize = (): void => {
     const w = window.innerWidth, h = window.innerHeight;
     renderer.setSize(w, h, false);
@@ -222,10 +314,11 @@ async function start(): Promise<void> {
   }).catch(() => {});
   const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
   const promptEl = $('prompt'), speedEl = $('speed'), promptKey = $('prompt-key'), promptText = $('prompt-text');
+  const actKey = $('act-key'), actText = $('act-text');
   let promptShown = '', ammoShown = '';
   const ammoEl = $('ammo'), aimEl = $('aim');
   const FOV = camera.fov;
-  $('views').replaceChildren(...manifest.places.map((v, i) => {
+  $('views').replaceChildren(...views.map((v, i) => {
     const b = document.createElement('button');
     b.textContent = `${i + 1} ${v.name}`;
     b.onclick = () => place(v.x, v.y, v.heading);
@@ -233,7 +326,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -247,8 +340,8 @@ async function start(): Promise<void> {
     input.right = key('KeyD') - key('KeyA') + auto.right;
     input.run = held.has('ShiftLeft') || held.has('ShiftRight') || auto.run;
     input.jump = held.has('Space') || auto.jump;
-    // Down and out: nothing the player presses does anything until the game starts again.
-    if (health.out) { input.forward = input.right = 0; input.run = input.jump = false; pistol.wantAim = false; }
+    // Down and out, or at the start screen: nothing the player presses does anything.
+    if (health.out || !playing) { input.forward = input.right = 0; input.run = input.jump = false; pistol.wantAim = false; }
     follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
     const p = character.position;
@@ -280,14 +373,19 @@ async function start(): Promise<void> {
     // The line at the bottom: the speed while driving, and what G would do right now.
     const speed = car ? `${Math.round(driving.kmh)} km/h` : '';
     const offer = !driving.canToggle ? '' : driving.stage === 'foot' ? 'get in' : 'get out';
-    const prompt = hudVisible ? `${speed}|${offer}` : '|';
+    // And what E would do here, if anything.
+    const act = playing ? actions.at(p.x, -p.z, driving.stage === 'driving') : null;
+    const doing = act && (driving.stage === 'foot' || (act.inCar && driving.stage === 'driving')) ? act.label : '';
+    const prompt = hudVisible && playing ? `${speed}|${offer}|${doing}` : '||';
     if (prompt !== promptShown) {
       promptShown = prompt;
-      promptEl.hidden = prompt === '|';
+      promptEl.hidden = prompt === '||';
       speedEl.textContent = speed;
       speedEl.hidden = !speed;
       promptKey.hidden = promptText.hidden = !offer;
       promptText.textContent = offer;
+      actKey.hidden = actText.hidden = !doing;
+      actText.textContent = doing;
     }
 
     // The crosshair and the rounds left, in the pistol and carried, while the pistol is out.
