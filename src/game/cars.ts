@@ -16,6 +16,8 @@ type Node = any;
 
 const RANGE = 280;
 // Nine car colours, then the liveries of the city's buses: blue, green, and the blue of the minibuses (BUS_PAINTS in buses.ts).
+/** How many of PAINTS are car colours (the rest are bus liveries), and what they are called. */
+export const CAR_PAINTS = ['white', 'silver', 'grey', 'black', 'dark blue', 'dark red', 'dark green', 'beige', 'pale blue'];
 const PAINTS = ['#e9e9e6', '#b9bcc0', '#6d7074', '#17181a', '#1e2f4d', '#8e1b1b', '#23402f', '#b5a88a', '#7fa3c7', '#2a78bd', '#5c9f34', '#2e88ad'];
 const PLATE_COLUMNS = 2, PLATE_ROWS = 8;
 
@@ -562,6 +564,18 @@ export class Cars {
       return w;
     });
     return { body: mesh, wheels };
+  }
+
+  /** The paint number of a car made by `makeLive`. */
+  paintOf(parts: CarParts): number {
+    return ((parts.body.geometry as THREE.BufferGeometry).getAttribute('ib') as THREE.InstancedBufferAttribute).getY(0);
+  }
+
+  /** Gives a car made by `makeLive` another of the car colours (step 10.6, Tako's respray). */
+  repaint(parts: CarParts, paintNumber: number): void {
+    const ib = (parts.body.geometry as THREE.BufferGeometry).getAttribute('ib') as THREE.InstancedBufferAttribute;
+    ib.setY(0, paintNumber);
+    ib.needsUpdate = true;
   }
 
   /** Turns the lamps of a car made by `makeLive` on or off, and its brake lights. */

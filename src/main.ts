@@ -17,6 +17,10 @@ import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
 import { Router } from './game/route.ts';
 import { Words } from './game/words.ts';
+import { Shop } from './game/shop.ts';
+import { CAR_PAINTS } from './game/cars.ts';
+import type { CarParts } from './game/cars.ts';
+import { MAGAZINE } from './game/weapon.ts';
 import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
 import type { SaveData } from './game/save.ts';
 import { Actions, STORY_PLACES, storyPlace } from './game/spots.ts';
@@ -249,7 +253,10 @@ async function start(): Promise<void> {
         void words.talk([{ speaker: 'Stranger', text: 'This is yours. Somebody owed somebody, and now it is you.' }, { speaker: 'Sandro', text: 'Who are you?' }, { speaker: 'Stranger', text: 'Nobody. Go and see Vano before you spend it.' }]);
         window.setTimeout(() => words.message('Vano', 'Rounds in the boot, 50 a magazine. End of Dariali Lane, by the park. Cash only.'), 6500);
         words.objective('Go to Vano at the end of Dariali Lane');
-        markers.lead(markers.list.find((m) => m.letter === 'V') ?? markers.add({ x: vano.x, y: vano.y, colour: '#f2c14e', letter: 'V' }));
+        const boot = markers.list.find((m) => m.letter === 'V') ?? markers.add({ x: vano.x, y: vano.y, colour: '#f2c14e', letter: 'V' });
+        boot.reach = 3;
+        boot.onReach = () => { markers.lead(null); words.objective(null); };
+        markers.lead(boot);
       } });
     markers.lead(test);
     words.objective('Walk into the green light');
@@ -259,6 +266,47 @@ async function start(): Promise<void> {
   const actions = new Actions();
   const bench = storyPlace('courtyard');
   actions.add({ x: bench.x, y: bench.y, reach: 2.5, label: 'sit and save', act: () => saveAt({ x: bench.x, y: bench.y, heading: bench.heading, name: 'Courtyard' }) });
+  markers.add({ x: bench.x, y: bench.y, colour: '#5ad16a', letter: 'H', low: true });
+
+  // ---------------------------------------------------------------- places to spend (step 10.6)
+  const shop = new Shop($('shop'), money);
+  /** Where the player stood when a list was opened: walking off closes it. */
+  const shopAt = new THREE.Vector3();
+  // Tako's garage: drive a car onto the mark. Repairing only rights the car and takes the bullet holes out until cars wear (step 11.4).
+  const tako = storyPlace('tako');
+  markers.add({ x: tako.x, y: tako.y, colour: '#4fa3e0', letter: 'T', low: true });
+  /** The car being driven, if its paint can be changed (a car of the street, not a bus). */
+  const paintable = (): CarParts | null => {
+    const parts = driving.stage === 'driving' ? driving.car?.parts : null;
+    const g = parts && (parts.body as THREE.Mesh).geometry;
+    return g && g.getAttribute('ib') ? (parts as CarParts) : null;
+  };
+  const noCar = (): string | null => (driving.stage === 'driving' ? null : 'Drive a car onto the mark first.');
+  const openTako = (): void => shop.open("Tako's garage", [
+    { label: 'Repair', price: 150, blocked: noCar, buy: () => {
+      const car = driving.car!, o = car.object.position;
+      pistol.dropMarks(car.body.handle);
+      driving.place(o.x, world.heightAt(o.x, o.z) + 0.6, o.z, car.heading);
+      return 'Repaired. "It drives like new. Well. Like it did."';
+    } },
+    { label: 'Respray', price: 300, blocked: () => noCar() ?? (paintable() ? null : 'That one cannot be resprayed here.'), buy: () => {
+      const parts = paintable()!, was = world.life.cars.paintOf(parts);
+      let next = Math.floor(Math.random() * (CAR_PAINTS.length - 1));
+      if (next >= was) next++;
+      world.life.cars.repaint(parts, next);
+      pistol.dropMarks(driving.car!.body.handle);
+      return `Resprayed ${CAR_PAINTS[next]}.`;
+    } },
+  ], driving.stage === 'driving' ? 'Tako looks at the car, then at you.' : 'Tako: "Bring me a car, not your feet."');
+  actions.add({ x: tako.x, y: tako.y, reach: 7, inCar: true, label: "Tako's garage", act: openTako });
+  // Vano sells rounds from the boot of his car.
+  const vano = storyPlace('vano');
+  markers.add({ x: vano.x, y: vano.y, colour: '#e0a84f', letter: 'V', low: true });
+  const openVano = (): void => shop.open("Vano's car boot", [
+    { label: `A magazine (${MAGAZINE} rounds)`, price: 50, buy: () => { pistol.spare += MAGAZINE; return `You carry ${pistol.spare} rounds.`; } },
+    { label: `Five magazines (${5 * MAGAZINE} rounds)`, price: 225, buy: () => { pistol.spare += 5 * MAGAZINE; return `You carry ${pistol.spare} rounds. Vano: "Hobbies are important."`; } },
+  ], 'Vano: "Cash. No receipts."');
+  actions.add({ x: vano.x, y: vano.y, reach: 3.5, inCar: true, label: "Vano's boot", act: openVano });
 
   // ---------------------------------------------------------------- input
   const held = new Set<string>();
@@ -274,9 +322,11 @@ async function start(): Promise<void> {
     if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
     if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
     if (!playing) return;
+    // The shop's list takes E, Esc and the number keys while it is open.
+    if (shop.key(e)) { e.preventDefault(); return; }
     if (e.code === 'KeyE' && !e.repeat) {
       const a = actions.at(character.position.x, -character.position.z, driving.stage === 'driving');
-      if (a && (driving.stage === 'foot' || (a.inCar && driving.stage === 'driving'))) a.act();
+      if (a && (driving.stage === 'foot' || (a.inCar && driving.stage === 'driving'))) { shopAt.copy(character.position); a.act(); }
       else void identify();
     }
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
@@ -366,7 +416,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, markers, router, words, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -381,7 +431,8 @@ async function start(): Promise<void> {
     input.run = held.has('ShiftLeft') || held.has('ShiftRight') || auto.run;
     input.jump = held.has('Space') || auto.jump;
     // Down and out, or at the start screen: nothing the player presses does anything.
-    if (health.out || !playing) { input.forward = input.right = 0; input.run = input.jump = false; pistol.wantAim = false; }
+    if (shop.isOpen && character.position.distanceTo(shopAt) > 9) shop.close();
+    if (health.out || !playing || shop.isOpen) { input.forward = input.right = 0; input.run = input.jump = false; pistol.wantAim = false; }
     follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
     const p = character.position;

@@ -145,7 +145,7 @@ export class Markers {
     // Columns breathe a little, and a low one shows only near by.
     for (const m of this.list) {
       const d = Math.hypot(m.x - x, m.y - y);
-      m.object.visible = !m.low || d < 80;
+      m.object.visible = !m.low || d < 80 || m === this.target;
       const pulse = 1 + 0.06 * Math.sin(this.clock * 3);
       m.object.scale.set(pulse, 1, pulse);
       if (m.onReach && d <= (m.reach ?? 2.2)) {
