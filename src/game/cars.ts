@@ -446,6 +446,8 @@ export interface CarParts { body: THREE.Mesh; wheels: THREE.Mesh[] }
 /** A car in traffic, as it is drawn. `y` is map north. */
 export interface MovingCar { x: number; y: number; z: number; heading: number; pitch: number; body: number; paint: number; plate: number; braking: boolean }
 
+const EULER = new THREE.Euler();
+
 export class Cars {
   private readonly pools: Pool[];
   /** Cars in traffic: few, and all of them move every frame, so they are kept apart from the parked thousands. */
@@ -456,6 +458,9 @@ export class Cars {
   private readonly liveMaterial: THREE.Material;
   private readonly wheelMaterial: THREE.Material;
   private readonly liveBodies: THREE.BufferGeometry[];
+  /** The shape of each kind of car and bus, for finding where on it a bullet lands. */
+  private readonly shapes: THREE.Mesh[] = [];
+  private readonly ray = new THREE.Raycaster();
   private readonly wheels: THREE.BufferGeometry[];
 
   constructor(scene: THREE.Scene) {
@@ -463,6 +468,7 @@ export class Cars {
     const material = carMaterial(plates);
     const models = BODIES.map((b) => carModel(b));
     this.pools = models.map((model) => new Pool(model, material, 1400, true));
+    for (const model of models) this.addShape(model);
     this.moving = models.map((model) => new Pool(model, material, 96, true));
     for (const p of [...this.pools, ...this.moving]) scene.add(p.mesh);
     this.liveMaterial = carMaterial(plates, true);
@@ -540,12 +546,41 @@ export class Cars {
     return { body: mesh, wheels };
   }
 
+  private addShape(model: THREE.BufferGeometry): void {
+    const mesh = new THREE.Mesh(model, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    mesh.matrixAutoUpdate = false;
+    this.shapes.push(mesh);
+  }
+
+  /**
+   * Where a straight line first meets the drawn surface of a car of kind `body` standing as `placed` says
+   * (the same numbers it is drawn with, or the matrix of a car that is driven). Null when it passes the car by.
+   */
+  strike(body: number, placed: THREE.Matrix4, from: THREE.Vector3, direction: THREE.Vector3, reach: number): { distance: number; normal: THREE.Vector3 } | null {
+    const mesh = this.shapes[body];
+    if (!mesh) return null;
+    mesh.matrixWorld.copy(placed);
+    this.ray.set(from, direction);
+    this.ray.far = reach;
+    const hit = this.ray.intersectObject(mesh, false)[0];
+    if (!hit || !hit.face) return null;
+    const normal = hit.face.normal.clone().transformDirection(placed);
+    if (normal.dot(direction) > 0) normal.negate();
+    return { distance: hit.distance, normal };
+  }
+
+  /** Where a car drawn at (x, y, z), turned by `turn` and tipped by `pitch`, stands: for `strike`. */
+  static placed(x: number, y: number, z: number, turn: number, pitch: number, into: THREE.Matrix4): THREE.Matrix4 {
+    return into.makeRotationFromEuler(EULER.set(pitch, turn, 0, 'YXZ')).setPosition(x, y, z);
+  }
+
   /** Makes the buses ready to draw: `signs` lists what each sign number says (see BusService.signs). */
   addBuses(scene: THREE.Scene, signs: readonly { ref: string; to: string }[]): void {
     if (this.moving.length > BODIES.length) return;
     const material = carMaterial(signPicture(signs), false, SIGN_COLUMNS, SIGN_ROWS, true);
     for (const coach of COACHES) {
-      const pool = new Pool(coachModel(coach), material, 24, true);
+      const model = coachModel(coach), pool = new Pool(model, material, 24, true);
+      this.addShape(model);
       this.moving.push(pool);
       scene.add(pool.mesh);
     }

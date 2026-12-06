@@ -58,6 +58,8 @@ export class Vehicle {
   /** The car as drawn: its origin is on the ground under the middle of the car, nose towards -z. */
   readonly object = new THREE.Group();
   readonly shape: CarShape;
+  /** Which kind of car (see cars.ts). */
+  readonly kind: number;
   readonly body: RAPIER.RigidBody;
   readonly collider: RAPIER.Collider;
   /** Forward speed in m/s; negative in reverse. */
@@ -84,6 +86,7 @@ export class Vehicle {
   constructor(physics: Physics, parts: VehicleParts, shape: CarShape, bodyType: number, x: number, y: number, z: number, heading: number, pitch = 0) {
     this.physics = physics;
     this.shape = shape;
+    this.kind = bodyType;
     const T = TUNING;
     const mass = this.mass = T.mass[bodyType] ?? T.mass[0];
     const centre = T.centre[bodyType] ?? T.centre[0];

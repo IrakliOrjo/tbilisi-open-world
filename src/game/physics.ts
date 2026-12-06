@@ -49,8 +49,8 @@ export class Physics {
   }
 
   /** Like raycast, and also tells what was hit and which way its surface faces there. */
-  raycastHit(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, exclude?: Collider): { distance: number; normal: { x: number; y: number; z: number }; collider: Collider } | null {
-    const hit = this.world.castRayAndGetNormal(new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz }), max, true, undefined, undefined, exclude);
+  raycastHit(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, exclude?: Collider, only?: (collider: Collider) => boolean): { distance: number; normal: { x: number; y: number; z: number }; collider: Collider } | null {
+    const hit = this.world.castRayAndGetNormal(new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz }), max, true, undefined, undefined, exclude, undefined, only);
     return hit ? { distance: hit.timeOfImpact, normal: hit.normal, collider: hit.collider } : null;
   }
 

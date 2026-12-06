@@ -25,6 +25,8 @@ export class StreetLife {
   private readonly paint = new Map<string, THREE.Mesh>();
   /** The box you bump into for each parked car, and which cars stand in each tile. */
   private readonly carBoxes = new Map<string, Collider>();
+  /** Which parked car a box belongs to, by the box's number: x, ground, z, turn, tilt, body. */
+  private readonly boxCars = new Map<number, number[]>();
   private readonly tileCars = new Map<string, string[]>();
 
   private constructor(scene: THREE.Scene, physics: Physics, manifest: Manifest, trees: Float32Array, lamps: Float32Array, anisotropy: number) {
@@ -79,7 +81,9 @@ export class StreetLife {
       const car = `${cars[i]},${cars[i + 1]}`;
       if (this.cars.isGone(car)) continue;
       const [halfLength, halfWidth, height] = CAR_SIZE[cars[i + 5]] ?? CAR_SIZE[0];
-      this.carBoxes.set(car, physics.addBox(cars[i], cars[i + 2] + height / 2 + 0.1, -cars[i + 1], halfWidth, height / 2 - 0.1, halfLength, -cars[i + 3]));
+      const box = physics.addBox(cars[i], cars[i + 2] + height / 2 + 0.1, -cars[i + 1], halfWidth, height / 2 - 0.1, halfLength, -cars[i + 3]);
+      this.carBoxes.set(car, box);
+      this.boxCars.set(box.handle, [cars[i], cars[i + 2], -cars[i + 1], -cars[i + 3], cars[i + 4], cars[i + 5]]);
       here.push(car);
     }
     this.tileCars.set(id, here);
@@ -97,18 +101,26 @@ export class StreetLife {
     return solid;
   }
 
+  /** The parked car a solid box stands for: its kind and where it is drawn. Null for any other box. */
+  parkedCar(box: Collider, into: THREE.Matrix4): number | null {
+    const c = this.boxCars.get(box.handle);
+    if (!c) return null;
+    Cars.placed(c[0], c[1], c[2], c[3], c[4], into);
+    return c[5];
+  }
+
   /** A parked car is about to be driven: it is no longer drawn in its place, nor solid there. */
   takeCar(car: ParkedCar): void {
     this.cars.take(car.id);
     const box = this.carBoxes.get(car.id);
-    if (box) this.physics.remove(box);
+    if (box) { this.boxCars.delete(box.handle); this.physics.remove(box); }
     this.carBoxes.delete(car.id);
   }
 
   removeTile(id: string): void {
     for (const car of this.tileCars.get(id) ?? []) {
       const box = this.carBoxes.get(car);
-      if (box) this.physics.remove(box);
+      if (box) { this.boxCars.delete(box.handle); this.physics.remove(box); }
       this.carBoxes.delete(car);
     }
     this.tileCars.delete(id);

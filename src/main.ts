@@ -69,6 +69,20 @@ async function start(): Promise<void> {
   const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people') }) : null;
   pistol.onShot = (shot) => population?.shot(shot.from.x, shot.from.z);
+  // Bullets land on a car as it is drawn, not on the plain box that makes it solid.
+  const placed = new THREE.Matrix4();
+  pistol.surface = (collider, from, direction, reach) => {
+    let kind = world.life.parkedCar(collider, placed) ?? population?.trafficCar(collider, placed) ?? null;
+    if (kind === null) {
+      const mine = [driving.car, ...driving.left].find((c) => c && c.collider.handle === collider.handle);
+      if (!mine) return undefined;
+      mine.object.updateMatrixWorld();
+      placed.copy(mine.object.matrixWorld);
+      kind = mine.kind;
+    }
+    return world.life.cars.strike(kind, placed, from, direction, reach);
+  };
+  if (population) population.solidFreed = (body) => pistol.dropMarks(body);
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;

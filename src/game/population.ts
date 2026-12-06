@@ -11,7 +11,7 @@ import * as THREE from 'three/webgpu';
 import type { Atmosphere } from './atmosphere.ts';
 import { BusService } from './buses.ts';
 import { SignalHeads } from './signalHeads.ts';
-import { CAR_SIZE } from './cars.ts';
+import { CAR_SIZE, Cars } from './cars.ts';
 import type { Character } from './character.ts';
 import { Crowd } from './crowd.ts';
 import type { Driving } from './driving.ts';
@@ -59,6 +59,8 @@ export class Population {
   crowd: Crowd | null = null;
   /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
   pistolRaised: number | null = null;
+  /** Called when the solid box of a car in traffic is taken from it (the car has gone too far off): what was stuck to the box must go. */
+  solidFreed: ((body: number) => void) | null = null;
   private readonly world: World;
   private readonly physics: Physics;
   private readonly character: Character;
@@ -156,6 +158,15 @@ export class Population {
     this.first = false;
   }
 
+  /** The car in traffic a solid box stands for: its kind and where it is drawn. Null for any other box. */
+  trafficCar(box: RAPIER.Collider, into: THREE.Matrix4): number | null {
+    const s = this.solids.find((x) => x.car && x.collider && x.collider.handle === box.handle);
+    if (!s || !s.car) return null;
+    const c = s.car;
+    Cars.placed(c.x, c.z + (this.carLift.get(c) ?? 0), -c.y, -c.heading, c.pitch, into);
+    return c.body;
+  }
+
   /** A shot was fired here (game space): people near run, people further off stop and look. */
   shot(x: number, z: number): void {
     this.people?.alarm(x, -z);
@@ -196,6 +207,7 @@ export class Population {
     for (const s of this.solids) {
       if (s.car && !wanted.has(s.car)) {
         s.car = null;
+        this.solidFreed?.(s.body.handle);
         s.body.setTranslation({ x: 0, y: -1000, z: 0 }, false);
       }
       if (s.car) wanted.delete(s.car);

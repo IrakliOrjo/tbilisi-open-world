@@ -54,6 +54,11 @@ export class Pistol {
   wantAim = false;
   /** Called for every shot fired, after its mark is made. */
   onShot: ((shot: Shot) => void) | null = null;
+  /**
+   * Set by the game: a solid box that stands for a car is not what the eye sees. Given such a box, this tells where
+   * the bullet's line meets the car as drawn, or null when it passes the car by. Undefined for anything that is not a car.
+   */
+  surface: ((collider: Collider, from: THREE.Vector3, direction: THREE.Vector3, reach: number) => { distance: number; normal: THREE.Vector3 } | null | undefined) | null = null;
   /** Shots fired since the game began. */
   fired = 0;
 
@@ -143,9 +148,20 @@ export class Pistol {
     const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
     dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
     const origin = camera.position.clone().addScaledVector(dir, this.follow.reach);
-    const hit = this.physics.raycastHit(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, RANGE, this.character.collider);
+    // A car's solid box is bigger than the car: the bullet stops on the bonnet, the glass or the door it would
+    // really meet, and flies on past a box whose car it misses (over the bonnet, past a corner).
+    const passed = new Set<number>();
+    let hit: { distance: number; collider: Collider } | null = null, normal: THREE.Vector3 | null = null;
+    for (let k = 0; k < 6; k++) {
+      const h = this.physics.raycastHit(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, RANGE, this.character.collider, passed.size ? (c) => !passed.has(c.handle) : undefined);
+      if (!h) break;
+      const on = this.surface?.(h.collider, origin, dir, RANGE);
+      if (on === null) { passed.add(h.collider.handle); continue; }
+      hit = { distance: on ? on.distance : h.distance, collider: h.collider };
+      normal = on ? on.normal : new THREE.Vector3(h.normal.x, h.normal.y, h.normal.z);
+      break;
+    }
     const to = origin.clone().addScaledVector(dir, hit ? hit.distance : RANGE);
-    const normal = hit ? new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z) : null;
     if (hit && normal) this.mark(to, normal, hit.collider);
 
     // The streak and the flash, seen for a moment.
@@ -244,6 +260,17 @@ export class Pistol {
     // The web of the thumb sits at the top of the grip.
     this.model.position.copy(wrist).addScaledVector(forward, 0.07).addScaledVector(y, rise).addScaledVector(x, -0.03);
     this.model.updateMatrixWorld(true);
+  }
+
+  /** Takes away the marks that ride on a body: it no longer stands for the car they were made on. */
+  dropMarks(body: number): void {
+    const none = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const [index, mark] of this.riding) {
+      if (mark.body !== body) continue;
+      this.marks.setMatrixAt(index, none);
+      this.riding.delete(index);
+      this.marks.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private mark(at: THREE.Vector3, normal: THREE.Vector3, collider: Collider): void {
