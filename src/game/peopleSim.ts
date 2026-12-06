@@ -10,6 +10,10 @@
 // At a bus stop people stand and wait. When a bus pulls up they walk to its
 // doors and are gone; one or two get off and walk away (step 7.4).
 //
+// A shot, or a pistol pointed their way, frightens them (step 8.4): those near
+// run from it, along the walkways and still minding the cars; those further
+// off stop and look, then hurry away. After a while they walk again.
+//
 // Nothing here draws: crowd.ts does that from the positions worked out here.
 import type { Nav, Spot } from './nav.ts';
 import { PATH_CROSSING, PATH_LINK, PATH_STEPS } from './nav.ts';
@@ -20,6 +24,10 @@ export const WALK = 0, WAIT = 1, STAND = 2, BOARD = 3, ALIGHT = 4;
 const DOORS = [[4.7, 0.35, -4.1], [0.8]];
 /** Over this many metres before a crossing the people on a walkway draw in to its line. */
 const NARROWS = 3;
+/** A shot makes people within NEAR metres run, and people within HEARD metres stop and look. A running person does RUN m/s. */
+const NEAR = 30, HEARD = 80, RUN = 4.3;
+/** A raised pistol frightens those it points at, this far and this wide (radians either side). */
+const POINTED = 16, POINTED_WIDE = 0.45;
 
 /** A car that people must get out of the way of (the one the player drives). Map metres; `heading` clockwise from north. */
 export interface Hazard { x: number; y: number; heading: number; speed: number; halfLength: number; halfWidth: number }
@@ -51,6 +59,13 @@ export class Walker {
   pushY = 0;
   /** Seconds left of hurrying. */
   hurry = 0;
+  /** Seconds left of running from danger, and where the danger is. */
+  fear = 0;
+  dangerX = 0;
+  dangerY = 0;
+  /** Seconds left of standing and looking toward a shot heard from further off, and how long to hurry away after. */
+  gaze = 0;
+  after = 0;
   /** Metres walked, for the stride; and how much of a walk (not a stand) the pose is, 0–1. */
   walked = 0;
   moving = 0;
@@ -79,6 +94,10 @@ export class PeopleSim {
   /** Set by the game each frame: the player on foot (map x, y; null at the wheel), and cars to jump clear of. */
   player: { x: number; y: number } | null = null;
   hazards: Hazard[] = [];
+  /** Set by the game each frame: a pistol held up (map x, y; where it points, clockwise from north), or null. */
+  threat: { x: number; y: number; heading: number } | null = null;
+  /** How many people have been set running, for the checks. */
+  frightened = 0;
   private readonly nav: Nav;
   private readonly traffic: TrafficSim | null;
   private readonly random: () => number;
@@ -207,6 +226,65 @@ export class PeopleSim {
     }
   }
 
+  /** A shot was fired at this spot (map metres). */
+  alarm(x: number, y: number): void {
+    for (const w of this.walkers) {
+      if (w.state === BOARD || w.state === ALIGHT) continue;
+      const d = Math.hypot(w.x - x, w.y - y);
+      if (d < NEAR) this.frighten(w, x, y, 14 + this.random() * 8);
+      else if (d < HEARD && w.fear <= 0) {
+        w.dangerX = x; w.dangerY = y;
+        w.after = 7 + this.random() * 6;
+        // Out in the road, or waiting to cross, is no place to stop and stare.
+        if (w.state === WALK && this.nav.pathKind[w.path] !== PATH_CROSSING) w.gaze = 1 + this.random() * 2;
+        else if (w.state !== STAND || w.stop < 0) w.hurry = Math.max(w.hurry, 3);
+      }
+    }
+  }
+
+  /** Sets a walker running from a spot for some seconds. */
+  private frighten(w: Walker, x: number, y: number, seconds: number): void {
+    if (w.fear <= 0) this.frightened++;
+    w.fear = Math.max(w.fear, seconds);
+    w.dangerX = x; w.dangerY = y;
+    w.gaze = 0;
+    if (w.state === STAND) {
+      if (w.stop >= 0) {
+        // Waiting for a bus: off along the nearest walkway. (With none near, they stay put.)
+        const path = this.nav.nearestPath(w.x, w.y, 12, this.peek);
+        if (!path || this.nav.pathKind[path.line] === PATH_CROSSING) return;
+        const list = this.served.get(w.stop), i = list ? list.indexOf(w) : -1;
+        if (i >= 0) list!.splice(i, 1);
+        w.stop = -1;
+        w.path = path.line;
+        w.s = path.s;
+        w.dir = 1;
+        w.next = -1;
+        w.side = 0;
+        w.pushX = w.x - this.peek.x;
+        w.pushY = w.y - this.peek.y;
+      }
+      w.state = WALK;
+      w.timer = 0;
+    }
+    this.turnAway(w);
+  }
+
+  /** Turns a walker round if the way it is going leads toward what it fears. Not in the middle of a road. */
+  private turnAway(w: Walker): void {
+    const nav = this.nav, t = this.traffic;
+    if (nav.pathKind[w.path] === PATH_CROSSING) return;
+    const p = nav.paths.at(w.path, w.s, this.peek);
+    if ((p.dx * (w.x - w.dangerX) + p.dy * (w.y - w.dangerY)) * w.dir >= 0) return;
+    if (w.state === WAIT) {
+      if (t && w.waitingAt >= 0) t.crossingWaiting[w.waitingAt]--;
+      w.waitingAt = -1;
+      w.state = WALK;
+    }
+    w.dir = -w.dir;
+    w.next = -1;
+  }
+
   /** A bus has pulled up: the people at the stop beside its doors get on, and one or two get off and walk away. */
   private busArrived(bus: Car): void {
     const nav = this.nav, stops = nav.stops, sin = Math.sin(bus.heading), cos = Math.cos(bus.heading);
@@ -318,10 +396,14 @@ export class PeopleSim {
         wgt = Math.max(0.03, nav.pathWeight[o]);
         if (kind === PATH_CROSSING) wgt *= nav.pathKind[w.path] === PATH_CROSSING ? 0.15 : nav.pathCrossing[o] >= 0 && !nav.crossingMarked[nav.pathCrossing[o]] ? 0.3 : 0.7;
         else if (kind === PATH_STEPS) wgt *= 0.7;
-        // Rather onward than doubling back.
+        // Rather onward than doubling back; and, running from something, away from it above all.
         const from = nav.pathA[o] === node, there = P.at(o, from ? 0 : P.length[o], this.peek);
         const onward = (there.dx * hx + there.dy * hy) * (from ? 1 : -1);
-        wgt *= 0.2 + 0.8 * ((onward + 1) / 2) ** 2;
+        if (w.fear > 0) {
+          const ax = there.x - w.dangerX, ay = there.y - w.dangerY, al = Math.hypot(ax, ay) || 1;
+          const away = ((there.dx * ax + there.dy * ay) / al) * (from ? 1 : -1);
+          wgt = Math.max(wgt, 0.2) * (0.02 + ((away + 1) / 2) ** 3);
+        } else wgt *= 0.2 + 0.8 * ((onward + 1) / 2) ** 2;
         // A short stub that leads nowhere is rarely worth it.
         const far = from ? nav.pathB[o] : nav.pathA[o];
         if (nav.nodePaths[far].length === 1 && P.length[o] < 40) wgt *= 0.1;
@@ -376,7 +458,28 @@ export class PeopleSim {
     this.time += dt;
     if (t) for (const car of t.cars) if (car.arrived) this.busArrived(car);
     let gone: Walker[] | null = null;
+    const threat = this.threat, tsin = threat ? Math.sin(threat.heading) : 0, tcos = threat ? Math.cos(threat.heading) : 0;
     for (const w of this.walkers) {
+      // ---- fright
+      if (threat && w.fear < 3 && w.state !== BOARD && w.state !== ALIGHT) {
+        const ox = w.x - threat.x, oy = w.y - threat.y, d = Math.hypot(ox, oy);
+        if (d < POINTED && d > 0.3 && (ox * tsin + oy * tcos) / d > Math.cos(POINTED_WIDE)) this.frighten(w, threat.x, threat.y, 9 + this.random() * 6);
+      }
+      if (w.fear > 0) {
+        w.fear -= dt;
+        // Far enough away, the running stops.
+        if (Math.hypot(w.x - w.dangerX, w.y - w.dangerY) > 120) w.fear = 0;
+        w.hurry = Math.max(w.hurry, 0.4);
+      } else if (w.gaze > 0 && w.state === WALK) {
+        // Stopped, looking toward the noise; then off, the other way if need be.
+        w.gaze -= dt;
+        w.speed = 0;
+        w.moving += (0 - w.moving) * Math.min(1, 6 * dt);
+        w.heading = turnTo(w.heading, Math.atan2(w.dangerX - w.x, w.dangerY - w.y), 5 * dt);
+        this.place(w, Math.min(1, 7 * dt));
+        if (w.gaze <= 0) { w.hurry = w.after; this.turnAway(w); }
+        continue;
+      }
       if (w.state === BOARD) {
         // Straight to the door, and in.
         const dx = w.toX - w.x, dy = w.toY - w.y, d = Math.hypot(dx, dy), step = w.pace * 1.15 * dt;
@@ -495,12 +598,17 @@ export class PeopleSim {
       const rem = w.dir > 0 ? len - w.s : w.s;
       if (w.next < 0 && rem < 5) w.next = this.choose(w);
       const stairs = nav.pathKind[w.path] === PATH_STEPS ? 0.6 : 1;
-      const wanted = (w.hurry > 0 ? 3.2 : w.pace * stairs) * slow;
+      const wanted = (w.fear > 0 ? RUN * (0.75 + w.pace * 0.2) * (stairs < 1 ? 0.75 : 1) : w.hurry > 0 ? 3.2 : w.pace * stairs) * slow;
       w.speed += (wanted - w.speed) * Math.min(1, 5 * dt);
       const step = w.speed * dt;
       if (rem <= step && w.next >= 0) {
         // Looking before stepping off the kerb. Someone already in the middle of the road (a corner where only crossings meet) keeps going.
         const inRoad = nav.pathKind[w.path] === PATH_CROSSING && nav.nodePaths[this.ahead(w)].every((o) => nav.pathKind[o] === PATH_CROSSING);
+        // Someone running from danger does not stand at a red light if there is another way to go.
+        if (t && w.fear > 0 && w.next !== w.path && !inRoad && this.mustWait(w, w.next)) {
+          const other = this.choose(w, w.next);
+          if (other !== w.path && !this.mustWait(w, other)) w.next = other;
+        }
         if (t && w.next !== w.path && !inRoad && this.mustWait(w, w.next)) {
           w.s = w.dir > 0 ? len : 0;
           w.state = WAIT;
@@ -510,7 +618,7 @@ export class PeopleSim {
         } else {
           this.enter(w, w.next);
           // Now and then somebody stops for a moment: a phone, a shop window.
-          if (nav.pathKind[w.path] !== PATH_CROSSING && nav.pathKind[w.path] !== PATH_LINK && this.random() < 0.025) {
+          if (w.fear <= 0 && w.hurry <= 0 && nav.pathKind[w.path] !== PATH_CROSSING && nav.pathKind[w.path] !== PATH_LINK && this.random() < 0.025) {
             w.state = STAND;
             w.timer = 2 + this.random() * 6;
           }

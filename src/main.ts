@@ -68,6 +68,7 @@ async function start(): Promise<void> {
   // People and traffic. ?traffic=0&people=0 turns them off; other numbers scale them (0.5 half, 2 double).
   const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people') }) : null;
+  pistol.onShot = (shot) => population?.shot(shot.from.x, shot.from.z);
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -211,6 +212,7 @@ async function start(): Promise<void> {
       const v = car.body.linvel();
       world.update(p.x + v.x * 1.5, p.z + v.z * 1.5);
     } else world.update(p.x, p.z);
+    if (population) population.pistolRaised = pistol.aiming && driving.stage === 'foot' ? follow.heading : null;
     population?.update(dt, camera);
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);

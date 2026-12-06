@@ -57,6 +57,8 @@ export class Population {
   /** The traffic lights that are drawn (step 7.5). */
   readonly lights: SignalHeads | null;
   crowd: Crowd | null = null;
+  /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
+  pistolRaised: number | null = null;
   private readonly world: World;
   private readonly physics: Physics;
   private readonly character: Character;
@@ -144,6 +146,7 @@ export class Population {
     if (people) {
       people.player = onFoot ? { x: px, y: py } : null;
       people.hazards = hazards;
+      people.threat = onFoot && this.pistolRaised !== null ? { x: px, y: py, heading: this.pistolRaised } : null;
       const hidden = unseen(80);
       people.populate(px, py, Math.round(WALKERS * peopleShare * this.options.people), peopleShare, (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 10);
       people.update(dt);
@@ -151,6 +154,11 @@ export class Population {
       this.crowd?.draw(people.walkers, camera, this.time);
     }
     this.first = false;
+  }
+
+  /** A shot was fired here (game space): people near run, people further off stop and look. */
+  shot(x: number, z: number): void {
+    this.people?.alarm(x, -z);
   }
 
   /** The real ground can be a hand's breadth off the map file's height (a kerb, a bridge deck): nearby cars are set on it. */
