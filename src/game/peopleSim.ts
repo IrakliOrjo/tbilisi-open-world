@@ -60,6 +60,8 @@ export class Walker {
   /** How far to the right of the walkway's line (to the left when negative), and where in its width this walker likes to be. */
   side = 0;
   liking = 0;
+  /** A step to the right (to the left when negative) round somebody in the way, which fades once they are past. */
+  dodge = 0;
   // Where the walker is drawn: map x and y, height, heading clockwise from north.
   x = 0;
   y = 0;
@@ -118,6 +120,8 @@ export class PeopleSim {
   hazards: Hazard[] = [];
   /** Set by the game each frame: a pistol held up (map x, y; where it points, clockwise from north), or null. */
   threat: { x: number; y: number; heading: number } | null = null;
+  /** Do people step round each other (step 8.10)? Switched off only by the checks, to compare. */
+  stepRound = true;
   /** How many people have been set running, for the checks. */
   frightened = 0;
   /** How many people have fallen, for the checks; and how long the stagger after a hit lasts, seconds. */
@@ -171,6 +175,9 @@ export class PeopleSim {
     w.liking = r() * 0.8 - 0.1;
     // Shirt, trousers, skin, hair, build, sleeves: see crowd.ts for how the number is read.
     w.look = Math.floor(r() * 16) + 16 * Math.floor(r() * 16) + 256 * Math.floor(r() * 4) + 1024 * Math.floor(r() * 8) + 8192 * Math.floor(r() * 8) + 65536 * Math.floor(r() * 2);
+    // Step 8.10, the shape of the body: three in five as before, one in five heavy, one in five slight.
+    const shape = r();
+    w.look += 131072 * (shape < 0.6 ? 0 : shape < 0.8 ? 1 : 2);
     w.walked = r() * 10;
     return w;
   }
@@ -333,13 +340,18 @@ export class PeopleSim {
   }
 
   /** Is a car on the move about to drive past this spot, or driving past it now, with less than `margin` metres between its side and the spot? */
-  private passing(x: number, y: number, margin: number): boolean {
+  private passing(x: number, y: number, margin: number, seconds = 1.5, notOn: readonly number[] | null = null): boolean {
     if (!this.traffic) return false;
     for (const c of this.traffic.cars) {
-      if (c.v < 0.3 || Math.abs(c.x - x) > 30 || Math.abs(c.y - y) > 30) continue;
+      if (c.v < 0.3 || Math.abs(c.x - x) > 45 || Math.abs(c.y - y) > 45) continue;
       const ox = x - c.x, oy = y - c.y, sin = Math.sin(c.heading), cos = Math.cos(c.heading);
       const along = ox * sin + oy * cos, across = ox * cos - oy * sin;
-      if (along > -c.halfLength - 1 && along < c.halfLength + 2 + c.v * 1.5 && Math.abs(across) < c.halfWidth + margin) return true;
+      if (along > -c.halfLength - 1 && along < c.halfLength + 2 + c.v * seconds && Math.abs(across) < c.halfWidth + margin) {
+        // (`notOn` is a crossing's own list of lanes, each followed by a place along it: cars on those know about the crossing.)
+        let known = false;
+        if (notOn) for (let i = 0; i < notOn.length; i += 2) if (notOn[i] === c.lane) { known = true; break; }
+        if (!known) return true;
+      }
     }
     return false;
   }
@@ -577,6 +589,12 @@ export class PeopleSim {
       const p = P.at(next, from + way * k, this.spot);
       if (this.passing(p.x, p.y, 0.45)) return true;
     }
+    // Nor, further over, into the way of a car on a lane that crossing knows nothing of, by the time they would be there.
+    const own = nav.pathCrossing[next] >= 0 ? nav.crossingLanes[nav.pathCrossing[next]] : null;
+    for (let k = 3.7; k < P.length[next]; k += 1.1) {
+      const p = P.at(next, from + way * k, this.spot);
+      if (this.passing(p.x, p.y, 0.45, Math.min(5, 1.5 + k / w.pace), own)) return true;
+    }
     const far = nav.pathA[next] === this.ahead(w) ? nav.pathB[next] : nav.pathA[next], on = nav.nodePaths[far];
     if (on.length > 1 && on.every((o) => nav.pathKind[o] === PATH_CROSSING)) for (const o of on) if (o !== next && held(nav.pathCrossing[o], need + P.length[o] / w.pace)) return true;
     return false;
@@ -639,6 +657,33 @@ export class PeopleSim {
     if (t && c >= 0) { w.crossing = c; t.crossingBusy[c]++; }
   }
 
+  /**
+   * Step 8.10: someone walking looks a couple of steps ahead, and if another person is in the way steps to one side:
+   * to the right of someone coming the other way (who does the same), to the freer side of someone slower or standing.
+   */
+  private round(w: Walker, dt: number): void {
+    const sin = Math.sin(w.heading), cos = Math.cos(w.heading);
+    let near = 2.6, to = 0, found = false;
+    for (const o of this.walkers) {
+      if (o === w || o.state === DOWN || o.state === FLOORED) continue;
+      const ox = o.x - w.x, oy = o.y - w.y;
+      if (Math.abs(ox) > 2.6 || Math.abs(oy) > 2.6 || Math.abs(o.z - w.z) > 1.5) continue;
+      const ahead = ox * sin + oy * cos, right = ox * cos - oy * sin;
+      if (ahead < 0.05 || ahead >= near || Math.abs(right) > 0.62) continue;
+      const facing = Math.sin(o.heading) * sin + Math.cos(o.heading) * cos;
+      // Going the same way and no slower: nothing to step round.
+      if (facing > 0.3 && o.speed >= w.speed - 0.15 && o.state === WALK) continue;
+      near = ahead;
+      // How far aside is enough to clear them, and which way.
+      const way = facing < -0.3 ? (right > 0.12 ? -1 : 1) : right >= 0 ? -1 : 1;
+      // (Measured from where they stand now, which already has the step so far in it.)
+      to = Math.max(-0.9, Math.min(0.9, w.dodge + way * Math.max(0, 0.62 - way * -right) * (facing < -0.3 ? 0.6 : 1)));
+      found = true;
+    }
+    const d = to - w.dodge, most = (found ? 1.6 : 0.5) * dt;
+    w.dodge += Math.max(-most, Math.min(most, d));
+  }
+
   /** Works out where a walker is from its place on its walkway. `snap` 1 puts it there at once. */
   private place(w: Walker, snap: number): void {
     const nav = this.nav, p = nav.paths.at(w.path, w.s, this.spot);
@@ -648,7 +693,9 @@ export class PeopleSim {
     if (this.kerbA[w.path]) room *= Math.min(1, Math.max(0.15, w.s / NARROWS));
     if (this.kerbB[w.path]) room *= Math.min(1, Math.max(0.15, (nav.paths.length[w.path] - w.s) / NARROWS));
     // To the right of the way it is going.
-    const want = Math.max(-room, Math.min(room, room * (0.25 + w.liking)));
+    // (A step round somebody may take them a little past the edge they keep to.)
+    const most = room + 0.3 * (room / Math.max(0.01, nav.pathRoom[w.path]));
+    const want = Math.max(-most, Math.min(most, Math.max(-room, Math.min(room, room * (0.25 + w.liking))) + w.dodge));
     w.side += (want - w.side) * Math.min(1, snap * 0.35 + (snap < 1 ? 0 : 1));
     const tx = p.x + dy * w.side + w.pushX, ty = p.y - dx * w.side + w.pushY;
     w.x += (tx - w.x) * snap;
@@ -819,7 +866,8 @@ export class PeopleSim {
           if (t && w.waitingAt >= 0) t.crossingWaiting[c]--;
           w.waitingAt = -1;
           w.state = WALK;
-          this.enter(w, w.next);
+          // (Someone standing a step or two back in the queue walks up to the kerb first, and looks again there.)
+          if ((w.dir > 0 ? len - w.s : w.s) < 0.3) this.enter(w, w.next);
         } else if (w.timer > (lit ? 150 : nav.crossingMarked[c] ? 60 : 22)) {
           // Tired of waiting: another way (looked at afresh on the next step).
           if (t && w.waitingAt >= 0) t.crossingWaiting[c]--;
@@ -827,7 +875,17 @@ export class PeopleSim {
           w.state = WALK;
           w.next = this.choose(w, w.next);
         } else {
-          // Looking across.
+          // Looking across. Not all on one spot: whoever came later stands a step back, and moves up as room is made.
+          if (this.stepRound) {
+            let taken = false;
+            for (const o of this.walkers) {
+              if (o === w || o.state !== WAIT || o.id > w.id || Math.abs(o.x - w.x) > 0.6 || Math.abs(o.y - w.y) > 0.6) continue;
+              if (Math.hypot(o.x - w.x, o.y - w.y) < 0.55) { taken = true; break; }
+            }
+            const rem = w.dir > 0 ? len - w.s : w.s;
+            if (taken && rem < Math.min(3, len - 0.1)) w.s -= w.dir * 0.7 * dt;
+            else if (!taken && rem > 0) w.s += w.dir * Math.min(rem, 0.35 * dt);
+          }
           const end = P.at(w.next, nav.pathA[w.next] === this.ahead(w) ? Math.min(2, P.length[w.next]) : Math.max(0, P.length[w.next] - 2), this.peek);
           w.heading = turnTo(w.heading, Math.atan2(end.x - w.x, end.y - w.y), 3 * dt);
         }
@@ -867,6 +925,7 @@ export class PeopleSim {
       } else w.s += w.dir * Math.min(step, rem);
       w.walked += step;
       w.moving += (1 - w.moving) * Math.min(1, 6 * dt);
+      if (this.stepRound) this.round(w, dt);
       this.place(w, Math.min(1, 7 * dt));
       const p = this.spot;
       w.heading = turnTo(w.heading, Math.atan2(p.dx * w.dir, p.dy * w.dir), 4.5 * dt);

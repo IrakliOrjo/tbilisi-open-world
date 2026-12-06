@@ -28,6 +28,8 @@ const PANIC = Number(process.env.PANIC ?? 0);
 const minutes = Number(process.argv[2] ?? 10), CARS = Number(process.argv[3] ?? 45), PEOPLE = Number(process.argv[4] ?? 80);
 for (const [name, px, py] of places) {
   const traffic = new TrafficSim(nav, random), people = new PeopleSim(nav, traffic, random), buses = new BusService(nav, traffic, random);
+  if (process.env.NOSTEP) people.stepRound = false;
+  let through = 0, uprights = 0;
   buses.update(0, px, py, 12, () => true);
   traffic.populate(px, py, CARS, () => true, 4000);
   people.populate(px, py, PEOPLE, 1, () => true, 4000);
@@ -132,6 +134,12 @@ for (const [name, px, py] of places) {
       const c = traffic.cars.reduce((a, b) => (Math.hypot(a.x - w.x, a.y - w.y) < Math.hypot(b.x - w.x, b.y - w.y) ? a : b));
       console.log(`    knocked at ${(f / 30).toFixed(0)} s: walker #${w.id} (was in state ${k.state}${driversIds.has(w.id) ? ', a driver who left a car' : ''}) ${Math.hypot(w.pushX, w.pushY).toFixed(1)} m off walkway ${w.path} (kind ${nav.pathKind[w.path]}, ${w.s.toFixed(1)} of ${nav.paths.length[w.path].toFixed(1)} m along, crossing ${nav.pathCrossing[w.path]}, signal ${nav.pathCrossing[w.path] >= 0 ? nav.crossingSignal[nav.pathCrossing[w.path]] : -1}); car #${c.id}${c.line ? ' (bus)' : ''} on lane ${c.lane}${nav.laneJunction[c.lane] >= 0 ? 'j' : ''} at ${k.speed.toFixed(1)} m/s, held by '${WHY[c.why]}'${c.flee > 0 ? ', hurrying' : ''}${c.passLane >= 0 ? `, going round something ${c.passSide.toFixed(1)} m aside` : ''}`);
     }
+    // Step 8.10: how often is somebody on their feet inside somebody else (closer than 0.35 m)? People at a bus stop are left out.
+    if (f % 15 === 0) for (const w of people.walkers) {
+      if (w.state === DOWN || w.stop >= 0 || w.state === BOARD || w.state === ALIGHT) continue;
+      uprights++;
+      for (const o of people.walkers) if (o !== w && o.state !== DOWN && o.stop < 0 && Math.abs(o.x - w.x) < 0.35 && Math.abs(o.y - w.y) < 0.35 && Math.hypot(o.x - w.x, o.y - w.y) < 0.35) { through++; break; }
+    }
     for (const w of people.walkers) {
       if (!Number.isFinite(w.x + w.y + w.z + w.heading)) nan++;
       if (w.fear > 0) running++;
@@ -151,6 +159,7 @@ for (const [name, px, py] of places) {
   console.log(`${''.padEnd(24)} going round: ${traffic.roundBus} times round a bus at its stop, ${traffic.roundOther} round something else`);
   console.log(`${''.padEnd(24)} lights: cars stood at red ${(100 * redFrames / n).toFixed(1)}% of the time, the longest wait ${maxRed.toFixed(0)} s`);
   // Step 8.8: a walker a traffic car runs into is pushed aside or knocked down. Every one of these is a fault of the traffic.
+  console.log(`${''.padEnd(24)} walkers inside one another ${(100 * through / Math.max(1, uprights)).toFixed(2)}% of the time${people.stepRound ? '' : ' (stepping round switched off)'}`);
   if (people.knocked > 0) console.log(`${''.padEnd(24)} knocked down by traffic cars: ${people.knocked}, of whom ${people.killed} did not get up`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} fright: a shot every ${PANIC} s; ${people.frightened} people set running, ${(100 * running / Math.max(1, wn)).toFixed(1)}% of walkers running at any time; ${people.fallen} fell, cars drove over a body ${over} times`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} drivers: ${fled} cars struck on the move sped off (${(100 * fleeing / Math.max(1, n)).toFixed(1)}% of cars hurrying at any time); ${drivers} left their cars standing in the road and ran`);

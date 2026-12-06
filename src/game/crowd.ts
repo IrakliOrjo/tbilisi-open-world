@@ -13,7 +13,7 @@
 // skin and hair. Two versions with fewer triangles are made from it at
 // start-up: one for people nearby, a much lighter one for those further off.
 import * as THREE from 'three/webgpu';
-import { attribute, floor, int, ivec2, mix, mod, normalLocal, normalize, positionLocal, step, textureLoad, transformNormalToView, uniformArray, varying, vec3, vec4 } from 'three/tsl';
+import { attribute, floor, int, ivec2, max, mix, mod, normalLocal, normalize, positionLocal, step, textureLoad, transformNormalToView, uniformArray, varying, vec3, vec4 } from 'three/tsl';
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
 import { STAND_IN, loadFigure } from './figure/load.ts';
 import type { Humanoid } from './figure/humanoid.ts';
@@ -231,7 +231,7 @@ export class Crowd {
     const near = make(lod(4200, 0.02)), far = make(lod(900, 0.1));
     console.info(`Crowd: ${bones.length} bones, ${rows} poses; the model has ${full.length / 3} triangles, drawn with ${near.index!.count / 3} nearby and ${far.index!.count / 3} further off.`);
     const hurt = hurtMotion ? baked[3] : null, fall = fallMotion ? baked[hurtMotion ? 4 : 3] : null;
-    return new Crowd(scene, near, far, crowdMaterial(picture), { idle: baked[0], walk: baked[1], jog: baked[2], hurt, fall }, { data, width, segments, hips, hipsAt });
+    return new Crowd(scene, near, far, crowdMaterial(picture, hipsAt.y), { idle: baked[0], walk: baked[1], jog: baked[2], hurt, fall }, { data, width, segments, hips, hipsAt });
   }
 
   /** Works out the pose of a walker: two rows of the picture and how much of the second. Left in rowA, rowB and mix. */
@@ -394,18 +394,33 @@ function bodyParts(h: Humanoid | null): (bone: THREE.Bone) => number {
 /**
  * Per person: ia = x, y, z, turn; ib = pose A, pose B, how much of B, looks.
  * The looks are one whole number: shirt (16 colours) + 16 × trousers (16) +
- * 256 × skin (4) + 1024 × hair (8) + 8192 × build (8 sizes) + 65536 × short sleeves.
+ * 256 × skin (4) + 1024 × hair (8) + 8192 × build (8 sizes) + 65536 × short sleeves
+ * + 131072 × shape (0 as the model is, 1 heavy, 2 slight: step 8.10).
+ * `hipsY` is how high the hips of the figure at rest are, for placing the belly.
  */
-function crowdMaterial(picture: THREE.DataTexture): THREE.MeshStandardNodeMaterial {
+function crowdMaterial(picture: THREE.DataTexture, hipsY: number): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.85 });
   const bone: Node = attribute('bone', 'vec2'), weight: Node = attribute('weight', 'float'), part: Node = attribute('part', 'float');
   const look: Node = ib.w.add(0.5).floor();
   const field = (from: number, size: number): Node => mod(floor(look.div(from)), size);
   const scale: Node = field(8192, 8).mul(0.022).add(0.9);
+  const is = (k: number): Node => step(k - 0.5, part).mul(step(part, k + 0.5));
+
+  // The two other shapes are the one model reshaped before it is bent into its pose: every corner is moved straight
+  // out from the body (or in), by an amount that depends on which part it belongs to. A heavy person is thicker all
+  // over, most of all round the middle, with a belly out in front (the figure faces -z); a slight one is narrower.
+  const shape: Node = field(131072, 4), heavy: Node = step(0.5, shape).mul(step(shape, 1.5)), slight: Node = step(1.5, shape).mul(step(shape, 2.5));
+  const outward: Node = vec3(normalLocal.x, 0, normalLocal.z);
+  const middle: Node = positionLocal.y.sub(hipsY + 0.14).div(0.21), belly: Node = max(0, middle.mul(middle).oneMinus()).mul(is(SHIRT).add(is(TROUSERS)));
+  const thick: Node = is(SHIRT).mul(0.03).add(is(TROUSERS).mul(0.024)).add(is(FOREARM).mul(0.01)).add(is(SKIN).add(is(HAIR)).mul(0.007));
+  const thin: Node = is(SHIRT).mul(0.016).add(is(TROUSERS).mul(0.012)).add(is(FOREARM).mul(0.004));
+  const shaped: Node = positionLocal
+    .add(outward.mul(heavy.mul(thick.add(belly.mul(0.03))).sub(slight.mul(thin))))
+    .add(vec3(0, 0, -1).mul(heavy.mul(belly).mul(max(0, normalLocal.z.negate())).mul(0.075)));
 
   // The body bent into a pose: each corner follows its two bones.
   const pose = (row: Node): [Node, Node] => {
-    const p: Node = vec4(positionLocal, 1);
+    const p: Node = vec4(shaped, 1);
     const one = (slot: Node): [Node, Node] => {
       const x: Node = int(slot.add(0.5)).mul(3);
       const r0: Node = textureLoad(picture, ivec2(x, row)), r1: Node = textureLoad(picture, ivec2(x.add(1), row)), r2: Node = textureLoad(picture, ivec2(x.add(2), row));
@@ -419,7 +434,6 @@ function crowdMaterial(picture: THREE.DataTexture): THREE.MeshStandardNodeMateri
   m.positionNode = ia.xyz.add(turned(at.mul(scale), ia.w));
   m.normalNode = transformNormalToView(normalize(varying(turned(facing, ia.w))));
 
-  const is = (k: number): Node => step(k - 0.5, part).mul(step(part, k + 0.5));
   const shirt: Node = (uniformArray(SHIRTS.map((c) => new THREE.Color(c))) as Node).element(int(field(1, 16)));
   const trousers: Node = (uniformArray(TROUSER_COLOURS.map((c) => new THREE.Color(c))) as Node).element(int(field(16, 16)));
   const skin: Node = (uniformArray(SKINS.map((c) => new THREE.Color(c))) as Node).element(int(field(256, 4)));
