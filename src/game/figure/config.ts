@@ -34,6 +34,7 @@ const FILLER = new Set(['loop', 'fwd', 'forward', 'anim', 'animation', 'inplace'
 interface Rule { any: string[]; also?: string[]; not?: string[] }
 const MOVING = ['back', 'backward', 'backwards', 'left', 'right', 'strafe', 'turn', 'crouch', 'crouching', 'sneak', 'injured', 'carry', 'carrying', 'drunk', 'swim', 'swimming'];
 const ARMED = ['sword', 'pistol', 'rifle', 'gun', 'torch', 'spell', 'fight', 'fighting', 'combat', 'aim', 'aiming', 'punch', 'talk', 'talking'];
+const GUN = ['pistol', 'gun', 'handgun'];
 const RULES: Record<StateName, Rule> = {
   idle: { any: ['idle', 'breathing', 'stand', 'standing'], not: [...MOVING, ...ARMED, 'sit', 'sitting', 'fall', 'falling', 'jump', 'walk', 'run', 'drive', 'driving', 'up', 'to'] },
   walk: { any: ['walk', 'walking'], not: [...MOVING, ...ARMED, 'jump', 'stop', 'start'] },
@@ -45,6 +46,19 @@ const RULES: Record<StateName, Rule> = {
   enterCar: { any: ['enter', 'entering'], also: ['car', 'vehicle', 'sit', 'sitting', 'seat'] },
   exitCar: { any: ['exit', 'exiting'], also: ['car', 'vehicle', 'sit', 'sitting', 'seat'] },
   drive: { any: ['drive', 'driving'] },
+  pistolIdle: { any: GUN, also: ['idle', 'hold', 'holding', 'ready'], not: ['aim', 'aiming', 'shoot', 'shooting', 'fire', 'reload', 'walk', 'run'] },
+  aim: { any: ['aim', 'aiming'], also: GUN, not: ['up', 'down', 'walk', 'run', 'shoot', 'shooting', 'fire'] },
+  aimUp: { any: ['aim', 'aiming'], also: ['up'] },
+  aimDown: { any: ['aim', 'aiming'], also: ['down'] },
+  shoot: { any: ['shoot', 'shooting', 'fire', 'firing'], also: GUN, not: ['walk', 'run'] },
+  reload: { any: ['reload', 'reloading'], not: ['rifle', 'shotgun'] },
+  guard: { any: ['punch', 'boxing', 'fight', 'fighting'], also: ['enter', 'idle', 'guard', 'stance', 'ready'] },
+  jab: { any: ['jab'] },
+  cross: { any: ['cross', 'hook'], not: ['walk', 'arms'] },
+  hitChest: { any: ['hit', 'hurt', 'damage', 'impact'], also: ['chest', 'body', 'torso', 'stomach'] },
+  hitHead: { any: ['hit', 'hurt', 'damage', 'impact'], also: ['head', 'face'] },
+  die: { any: ['death', 'die', 'dying', 'dead'] },
+  crouch: { any: ['crouch', 'crouching', 'cower'], also: ['idle', 'cower'], not: ['walk', 'fwd', 'forward'] },
 };
 
 /** Guesses which clip is meant for which state from the clips' names. */

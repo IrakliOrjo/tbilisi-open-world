@@ -41,6 +41,9 @@ function floorTexture(): THREE.Texture {
 const STATE_LABEL: Record<StateName, string> = {
   idle: 'Standing', walk: 'Walk', run: 'Run', sprint: 'Sprint', jump: 'Jump', fall: 'In the air', land: 'Landing',
   enterCar: 'Sitting down (car)', exitCar: 'Getting up (car)', drive: 'Driving',
+  pistolIdle: 'Pistol in hand', aim: 'Aiming', aimUp: 'Aiming up', aimDown: 'Aiming down', shoot: 'Firing', reload: 'Reloading',
+  guard: 'Fists up', jab: 'Punch (jab)', cross: 'Punch (cross)', hitChest: 'Hit in the chest', hitHead: 'Hit in the head',
+  die: 'Falling down', crouch: 'Crouching',
 };
 
 function showReport(figure: Figure): void {
@@ -153,7 +156,7 @@ async function start(): Promise<void> {
     ['Jump', () => { release(); if (state.grounded) { state.grounded = false; state.verticalSpeed = 4.6; air = 0; } }],
     ['Stay in the air', () => { release(); hover = true; state.grounded = false; state.verticalSpeed = -3; }],
   ];
-  for (const s of ['enterCar', 'drive', 'exitCar'] as const) {
+  for (const s of ['enterCar', 'drive', 'exitCar', 'pistolIdle', 'aim', 'aimUp', 'aimDown', 'shoot', 'reload', 'guard', 'jab', 'cross', 'hitChest', 'hitHead', 'die', 'crouch'] as const) {
     if (figure.animator.has(s)) moves.push([STATE_LABEL[s], () => { hover = false; state.grounded = true; setSpeed(0); held = s; figure.animator.hold(s); }]);
   }
   $('moves').replaceChildren(...moves.map(([label, run]) => { const b = el('button', label); b.onclick = run; return b; }));

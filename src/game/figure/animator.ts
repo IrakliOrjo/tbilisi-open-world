@@ -9,7 +9,13 @@
 import * as THREE from 'three/webgpu';
 import type { CharacterState } from '../character.ts';
 
-export const STATES = ['idle', 'walk', 'run', 'sprint', 'jump', 'fall', 'land', 'enterCar', 'exitCar', 'drive'] as const;
+export const STATES = [
+  'idle', 'walk', 'run', 'sprint', 'jump', 'fall', 'land', 'enterCar', 'exitCar', 'drive',
+  // Fighting (Phase 8).
+  'pistolIdle', 'aim', 'aimUp', 'aimDown', 'shoot', 'reload', 'guard', 'jab', 'cross', 'hitChest', 'hitHead', 'die', 'crouch',
+] as const;
+/** Played through once and held on the last pose, where the rest go round and round. */
+const ONCE = new Set<string>(['jump', 'land', 'enterCar', 'exitCar', 'shoot', 'reload', 'guard', 'jab', 'cross', 'hitChest', 'hitHead', 'die']);
 export type StateName = (typeof STATES)[number];
 
 export interface Motion {
@@ -53,8 +59,7 @@ export class Animator {
       const m = motions[name];
       if (!m) continue;
       const action = this.mixer.clipAction(m.clip);
-      const once = name === 'jump' || name === 'land' || name === 'enterCar' || name === 'exitCar';
-      if (once) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
+      if (ONCE.has(name)) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
       action.play();
       action.setEffectiveWeight(0);
       this.actions.set(name, action);

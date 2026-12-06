@@ -1,7 +1,7 @@
 // Step 5.1: download the stand-in character and its animations.
 // The figure and the clips are Quaternius's Universal Animation Library (CC0).
-// Of its 46 clips, the ones the game has a use for are kept.
-// Usage: node pipeline/fetch-character.ts
+// Of its 46 clips, the ones the game has a use for are kept (23 since step 8.1).
+// Usage: node pipeline/fetch-character.ts [--force] [--list]   (--list only prints the library's clips)
 // Output: public/characters/standin/{model.glb,character.json}
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -19,6 +19,11 @@ const KEEP = {
   idle: 'Idle_Loop', walk: 'Walk_Loop', run: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop',
   jump: 'Jump_Start', fall: 'Jump_Loop', land: 'Jump_Land',
   enterCar: 'Sitting_Enter', exitCar: 'Sitting_Exit', drive: 'Driving_Loop',
+  // Step 8.1: fighting. The three aiming clips are single poses, mixed by how high the pistol points.
+  pistolIdle: 'Pistol_Idle_Loop', aim: 'Pistol_Aim_Neutral', aimUp: 'Pistol_Aim_Up', aimDown: 'Pistol_Aim_Down',
+  shoot: 'Pistol_Shoot', reload: 'Pistol_Reload',
+  guard: 'Punch_Enter', jab: 'Punch_Jab', cross: 'Punch_Cross',
+  hitChest: 'Hit_Chest', hitHead: 'Hit_Head', die: 'Death01', crouch: 'Crouch_Idle_Loop',
 };
 
 /** Pulls one file out of a zip archive held in memory. */
@@ -44,7 +49,8 @@ function unzipOne(zip: Buffer, want: RegExp): { name: string; data: Buffer } {
 
 const dir = resolve(ROOT, 'public/characters/standin');
 const out = resolve(dir, 'model.glb');
-if (existsSync(out) && !process.argv.includes('--force')) {
+const listOnly = process.argv.includes('--list');
+if (existsSync(out) && !listOnly && !process.argv.includes('--force')) {
   console.log(`${out} is already there (use --force to download it again).`);
   process.exit(0);
 }
@@ -58,6 +64,15 @@ const io = new NodeIO();
 const doc = await io.readBinary(new Uint8Array(entry.data));
 const root = doc.getRoot();
 const wanted = new Set<string>(Object.values(KEEP));
+if (listOnly) {
+  // Every clip in the library, with its length and whether the game keeps it.
+  for (const a of root.listAnimations()) {
+    let length = 0;
+    for (const sampler of a.listSamplers()) length = Math.max(length, sampler.getInput()?.getMax([])[0] ?? 0);
+    console.log(`${wanted.has(a.getName()) ? 'kept' : '    '}  ${a.getName().padEnd(28)} ${length.toFixed(2)} s`);
+  }
+  process.exit(0);
+}
 const dropIfUnused = (a: Accessor | null): void => { if (a && a.listParents().every((p) => p === root)) a.dispose(); };
 let tracks = 0, still = 0;
 for (const animation of root.listAnimations()) {
