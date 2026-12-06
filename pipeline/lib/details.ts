@@ -236,9 +236,42 @@ export function buildZebra(s: Street, index: number, mesh: Mesh, H: Height): voi
   }
 }
 
-/** A simple bridge: road surface, slab sides and underside, low parapets. */
-export function buildBridge(s: Street, road: Mesh, concrete: Mesh): void {
+/**
+ * A simple bridge: road surface, slab sides and underside, low parapets, and piers where it stands well clear
+ * of the ground. `blocked` says where a pier may not stand (a road passes there).
+ */
+export function buildBridge(s: Street, road: Mesh, concrete: Mesh, H: (x: number, y: number) => number, blocked: (x: number, y: number, r: number) => boolean): void {
   const EDGE = 0.5, SLAB = 0.9, RAIL = 1.0, RAIL_W = 0.25;
+  // Piers: a wall across under a wide deck, a single column under a narrow one, about every 20 m.
+  const arc = [0];
+  for (let i = 1; i < s.line.length; i++) arc.push(arc[i - 1] + Math.hypot(s.line[i][0] - s.line[i - 1][0], s.line[i][1] - s.line[i - 1][1]));
+  const total = arc[arc.length - 1], width = s.halfL + s.halfR;
+  const acrossHalf = width > 7 ? width * 0.3 : 0.7, alongHalf = width > 7 ? 0.5 : 0.7;
+  const spans = Math.max(1, Math.round(total / 20));
+  const tryPier = (d: number): boolean => {
+    let i = 1;
+    while (i < arc.length - 1 && arc[i] < d) i++;
+    const t = (d - arc[i - 1]) / (arc[i] - arc[i - 1] || 1), a = s.line[i - 1], b = s.line[i];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len;
+    // Under the middle of the deck, which is not the mapped line when the two sides differ.
+    const off = (s.halfL - s.halfR) / 2;
+    const x = a[0] + (b[0] - a[0]) * t - dy * off, y = a[1] + (b[1] - a[1]) * t + dx * off;
+    const top = s.z[i - 1] + (s.z[i] - s.z[i - 1]) * t - SLAB, foot = H(x, y);
+    if (top - foot < 1.5) return true; // the deck is on the ground here: nothing to hold up
+    if (blocked(x, y, Math.max(acrossHalf, alongHalf) + 0.6)) return false;
+    const c = (u: number, v: number, h: number): [number, number, number] => [x + dx * u - dy * v, y + dy * u + dx * v, h];
+    const lo = foot - 1, U = alongHalf, V = acrossHalf;
+    concrete.quad(c(-U, -V, lo), c(U, -V, lo), c(U, -V, top), c(-U, -V, top), [dy, 0, dx]);
+    concrete.quad(c(-U, V, lo), c(U, V, lo), c(U, V, top), c(-U, V, top), [-dy, 0, -dx]);
+    concrete.quad(c(U, -V, lo), c(U, V, lo), c(U, V, top), c(U, -V, top), [dx, 0, -dy]);
+    concrete.quad(c(-U, -V, lo), c(-U, V, lo), c(-U, V, top), c(-U, -V, top), [-dx, 0, dy]);
+    return true;
+  };
+  for (let k = 1; k < spans; k++) {
+    const d = (total * k) / spans;
+    // A road in the way: the pier moves along the bridge to the nearest clear spot.
+    for (const shift of [0, 3, -3, 6, -6, 9, -9]) if (d + shift > 2 && d + shift < total - 2 && tryPier(d + shift)) break;
+  }
   const L = offsetLine(s.line, s.halfL), R = offsetLine(s.line, -s.halfR);
   const LO = offsetLine(s.line, s.halfL + EDGE), RO = offsetLine(s.line, -s.halfR - EDGE);
   const LI = offsetLine(s.line, s.halfL + EDGE - RAIL_W), RI = offsetLine(s.line, -s.halfR - EDGE + RAIL_W);

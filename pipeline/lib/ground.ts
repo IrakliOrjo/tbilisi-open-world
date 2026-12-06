@@ -49,8 +49,12 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
   // which each street sits above or below the data is carried over to the land around it: city
   // blocks follow their streets, and no bank or pit is left where the data had a bump.
   const shiftW = new Float32Array(cols * rows), shiftWR = new Float32Array(cols * rows), shiftK = new Float32Array(cols * rows);
+  // A street that runs onto a bridge shapes no ground beyond its end: the land falls away there and the deck carries on.
+  const bridgeEnds = new Set<number>();
+  for (const s of streets) if (s.bridge) { bridgeEnds.add(s.nodeIds[0]); bridgeEnds.add(s.nodeIds[s.nodeIds.length - 1]); }
   for (const s of streets) {
     if (s.kind === 'sidewalk' || s.bridge) continue; // sidewalks ride on their street; bridges leave the ground alone
+    const openStart = bridgeEnds.has(s.nodeIds[0]), openEnd = bridgeEnds.has(s.nodeIds[s.nodeIds.length - 1]);
     const drive = s.kind === 'drive';
     // Flat zone beyond the paved edge, and the distance over which the land blends back.
     const margin = drive ? 0.8 : 0.3;
@@ -62,7 +66,9 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
     for (let n = 1; n < s.line.length; n++) {
       const [ax, ay] = s.line[n - 1], [bx, by] = s.line[n];
       const za = s.z[n - 1], zb = s.z[n];
-      const ra = za - base.sample(ax, ay), rb = zb - base.sample(bx, by);
+      // Height added or dug away to make room under a bridge is the road's alone: the land around does not follow it.
+      const ra = za - (s.lift?.[n - 1] ?? 0) - base.sample(ax, ay), rb = zb - (s.lift?.[n] ?? 0) - base.sample(bx, by);
+      const first = openStart && n === 1, last = openEnd && n === s.line.length - 1;
       const ex = bx - ax, ey = by - ay, l2 = ex * ex + ey * ey;
       if (l2 < 1e-6) continue;
       const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach - originX) / GROUND_CELL));
@@ -73,7 +79,9 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
         const py = originY + j * GROUND_CELL;
         for (let i = i0; i <= i1; i++) {
           const px = originX + i * GROUND_CELL;
-          const t = Math.max(0, Math.min(1, ((px - ax) * ex + (py - ay) * ey) / l2));
+          const along = ((px - ax) * ex + (py - ay) * ey) / l2;
+          if ((first && along < 0) || (last && along > 1)) continue;
+          const t = Math.max(0, Math.min(1, along));
           const qx = ax + ex * t, qy = ay + ey * t;
           const d = Math.hypot(px - qx, py - qy);
           const left = ex * (py - ay) - ey * (px - ax) > 0;
@@ -94,7 +102,9 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
             const u = (d - flat) / blend;
             k = 1 - u * u * (3 - 2 * u);
           }
-          const w = k * k * k * k * priority;
+          // On the street itself its own height holds, whatever passes close by at another height
+          // (a ramp up to a flyover beside the road that stays down).
+          const w = (d > flat ? k * k * k * k : 1000) * priority;
           sumW[c] += w;
           sumWZ[c] += w * (za + (zb - za) * t);
           if (k > maxK[c]) maxK[c] = k;

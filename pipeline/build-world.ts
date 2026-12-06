@@ -70,7 +70,7 @@ const driving = streets.filter((s) => s.kind === 'drive'), walking = streets.fil
 const through = driving.filter((s) => s.cls !== 'service'), lanes = driving.filter((s) => s.cls === 'service');
 const streetNodes = solveElevations(through, (x, y) => base.hf.sample(x, y));
 const throughGround = buildGround(base.hf, through);
-for (const [id, z] of solveElevations(lanes, (x, y) => sampleRaster(throughGround, x, y), streetNodes)) streetNodes.set(id, z);
+for (const [id, z] of solveElevations(lanes, (x, y) => sampleRaster(throughGround, x, y), streetNodes, through)) streetNodes.set(id, z);
 const roadGround = buildGround(base.hf, driving);
 solveElevations(walking, (x, y) => sampleRaster(roadGround, x, y), streetNodes);
 const ground = buildGround(base.hf, streets);
@@ -406,6 +406,22 @@ const life = placeStreetLife({ osm, proj, streets, areas, footIndex, islands, H,
 // Café terraces written by hand: their awnings, tables and planters join the street furniture, their names the shop signs.
 const cafes = loadCafes(resolve(ROOT, 'districts', district.id, 'overrides/cafes.json'), footprints, proj, osmKey);
 life.furniture.push(...cafes.furniture);
+// Nothing tall stands under a bridge: a tree or a lamp there would come up through the deck.
+const decks = driving.filter((s) => s.bridge);
+const underDeck = (x: number, y: number): boolean => decks.some((s) => {
+  for (let i = 1; i < s.line.length; i++) {
+    const [ax, ay] = s.line[i - 1], ex = s.line[i][0] - ax, ey = s.line[i][1] - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+    if (Math.hypot(x - ax - ex * t, y - ay - ey * t) < Math.max(s.halfL, s.halfR) + 3 && s.z[i - 1] + (s.z[i] - s.z[i - 1]) * t - H(x, y) > 1) return true;
+  }
+  return false;
+});
+{
+  const trees = life.trees.length, lamps = life.lamps.length;
+  life.trees = life.trees.filter((t) => !underDeck(t.x, t.y));
+  life.lamps = life.lamps.filter((l) => !underDeck(l.x, l.y));
+  console.log(`under bridges: ${trees - life.trees.length} trees and ${lamps - life.lamps.length} lamps left out`);
+}
 for (const c of cafes.signs) signClaims.push({ ...c, h: c.h + H(c.x, c.y) });
 if (cafes.report.length) console.log(`cafés: ${cafes.report.join('; ')}`);
 const keyAt = (x: number, y: number): string => key(tileOf(x), tileOf(y));
@@ -570,6 +586,26 @@ const outDir = resolve(ROOT, 'public/world', district.id);
 rmSync(resolve(outDir, 'tiles'), { recursive: true, force: true });
 mkdirSync(resolve(outDir, 'tiles'), { recursive: true });
 
+/** Whether a spot lies on a carriageway (bridges aside), give or take `r` metres: no bridge pier may stand there. */
+const roadBoxes = driving.filter((s) => !s.bridge).map((s) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of s.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return { s, x0, y0, x1, y1 };
+});
+function onRoad(x: number, y: number, r: number): boolean {
+  for (const b of roadBoxes) {
+    const reach = Math.max(b.s.halfL, b.s.halfR) + r;
+    if (x < b.x0 - reach || x > b.x1 + reach || y < b.y0 - reach || y > b.y1 + reach) continue;
+    for (let i = 1; i < b.s.pts.length; i++) {
+      const [ax, ay] = b.s.pts[i - 1], ex = b.s.pts[i][0] - ax, ey = b.s.pts[i][1] - ay;
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+      const left = ex * (y - ay) - ey * (x - ax) > 0;
+      if (Math.hypot(x - ax - ex * t, y - ay - ey * t) < (left ? b.s.halfL : b.s.halfR) + r) return true;
+    }
+  }
+  return false;
+}
+
 const COVER_COLOR: Rgb[] = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0]];
 const midTile = (s: Street): string => {
   const p = s.line[Math.floor(s.line.length / 2)];
@@ -671,7 +707,7 @@ for (const [ix, iy] of nearTiles) {
   }
   for (const s of byMidTile.get(k) ?? []) {
     if (s.kind === 'steps') buildSteps(s, meshes.steps, meshes.ramp);
-    else buildBridge(s, meshes.asphalt, meshes.concrete);
+    else buildBridge(s, meshes.asphalt, meshes.concrete, H, onRoad);
   }
   for (const s of linesByTile.get(k) ?? []) buildLaneLines(s, lineGaps(s), meshes.marking, H);
   for (const z of zebrasByTile.get(k) ?? []) buildZebra(z.s, z.i, meshes.marking, H);

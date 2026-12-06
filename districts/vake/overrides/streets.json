@@ -1,8 +1,11 @@
 {
-  "comment": "Hand corrections to street widths, in metres. byName keys are English street names (name:en), byWay keys are OSM way ids. Fields: lanes, half (carriageway half-width), halfL, halfR, sidewalk, sidewalkL, sidewalkR (0 = none), trees (\"plane\" or \"broadleaf\" for an unbroken row of street trees of that kind, \"none\" for none). Left and right are relative to the direction the way is drawn in OSM.",
+  "comment": "Hand corrections to street widths, in metres. byName keys are English street names (name:en), byWay keys are OSM way ids. Fields: lanes, half (carriageway half-width), halfL, halfR, sidewalk, sidewalkL, sidewalkR (0 = none), trees (\"plane\" or \"broadleaf\" for an unbroken row of street trees of that kind, \"none\" for none). Left and right are relative to the direction the way is drawn in OSM. For a bridge, under: \"sink\" keeps the bridge where it is and digs the road beneath it down to make room (the default is to raise the bridge).",
   "byName": {
     "Otar Taktakishvili Street": {
       "trees": "plane"
+    },
+    "Rtuli's Bridge": {
+      "under": "sink"
     }
   },
   "byWay": {}

@@ -35,9 +35,13 @@ export interface Street {
   widthSource: 'override' | 'sidewalk lines' | 'lanes' | 'width tag' | 'class default';
   /** Street trees asked for in the corrections file (see StreetOverride.trees). */
   trees?: string;
+  /** A bridge that stays where it is while the road under it is dug down to make room (see StreetOverride.under). */
+  sinkUnder?: boolean;
   /** Densified line with solved heights. */
   line: Pt[];
   z: number[];
+  /** How far each point was moved up or down from the lie of the land to leave room between a bridge and the road under it. */
+  lift?: number[];
 }
 
 export interface StreetOverride {
@@ -52,6 +56,8 @@ export interface StreetOverride {
   sidewalkR?: number;
   /** Trees along both sidewalks: "plane" or "broadleaf" for an unbroken row of that kind, "none" for no trees. */
   trees?: string;
+  /** For a bridge: "sink" digs the road under it down to make room, where the bridge itself would otherwise be raised. */
+  under?: string;
 }
 interface OverrideFile { byName?: Record<string, StreetOverride>; byWay?: Record<string, StreetOverride> }
 
@@ -225,7 +231,7 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
             // The other half of a divided road: same name, running the opposite way, on the left.
             const o = driveIndex.ray(px, py, nx, ny, 30, (owner, ex, ey) => {
               const other = streets[owner];
-              return owner !== idx && other.oneway && other.name !== undefined && other.name === s.name && ex * ux + ey * uy < -0.8 * Math.hypot(ex, ey);
+              return owner !== idx && other.oneway && other.bridge === s.bridge && other.name !== undefined && other.name === s.name && ex * ux + ey * uy < -0.8 * Math.hypot(ex, ey);
             });
             if (!isNaN(o)) opposite.push(o);
           }
@@ -264,8 +270,9 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
     s.halfL = halfL;
     s.halfR = halfR;
 
-    const { trees, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
+    const { trees, under, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
     if (trees) s.trees = trees;
+    if (under === 'sink') s.sinkUnder = true;
     if (Object.keys(o).length) {
       s.widthSource = 'override';
       if (o.lanes) { s.lanes = o.lanes; s.lanesKnown = true; }
@@ -285,10 +292,11 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
  * network: each point is pulled toward the target height under it and toward
  * its neighbours along the street. `fixed` pins map nodes to known heights
  * (used to hang paths and stairs onto streets that were solved before them).
+ * `above` lists bridges solved earlier that these streets may pass under.
  * Returns the solved height of every map node used.
  */
 export function solveElevations(
-  streets: Street[], target: (x: number, y: number) => number, fixed?: Map<number, number>,
+  streets: Street[], target: (x: number, y: number) => number, fixed?: Map<number, number>, above?: Street[],
 ): Map<number, number> {
   const STEP: Record<StreetKind, number> = { drive: 12, foot: 8, steps: 2, sidewalk: 8 };
   // How far (metres) bumps are smoothed out along each kind of street.
@@ -348,6 +356,8 @@ export function solveElevations(
 
   // The two carriageways of a divided road are one street. Each is tied to the spot beside it on
   // the other, so the road does not tilt or step across its middle.
+  // (The springs along the streets alone, without those ties, are kept for the bridge heights further down.)
+  const along = adj.map((a) => a.slice());
   const TIE = 3000, CELL = 40;
   const halves = new Map<string, [number, number][]>(); // grid cell -> [street, segment]
   streets.forEach((s, si) => {
@@ -368,7 +378,8 @@ export function solveElevations(
       for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
         for (const [oi, i] of halves.get(`${gx},${gy}`) ?? []) {
           const o = streets[oi];
-          if (oi === si || o.name !== s.name) continue;
+          // A flyover and the road under it share a name but not a height.
+          if (oi === si || o.name !== s.name || o.bridge !== s.bridge) continue;
           const [ax, ay] = o.line[i - 1], [bx, by] = o.line[i];
           const ex = bx - ax, ey = by - ay;
           const t = Math.max(0, Math.min(1, ((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey || 1)));
@@ -386,27 +397,180 @@ export function solveElevations(
     });
   });
 
-  const z = Float64Array.from(want);
-  // Sweeps alternate direction and overshoot a little, which settles long smooth stretches far sooner.
-  const RELAX = 1.85;
-  for (let iter = 0; iter < 3000; iter++) {
-    let moved = 0;
-    for (let n = 0; n < z.length; n++) {
-      const i = iter % 2 ? z.length - 1 - n : n;
-      if (pinned[i]) continue;
-      let numer = mass[i] * want[i], denom = mass[i];
-      for (const [j, w] of adj[i]) { numer += w * z[j]; denom += w; }
-      if (denom <= 0) continue;
-      const step = (numer / denom - z[i]) * RELAX;
-      z[i] += step;
-      if (Math.abs(step) > moved) moved = Math.abs(step);
+  /** Settles `v` so each point balances the pull of its own target (`to`, with weight `m`) against its neighbours. */
+  const relax = (v: Float64Array, to: ArrayLike<number>, m: ArrayLike<number>, links: [number, number][][]): void => {
+    // Sweeps alternate direction and overshoot a little, which settles long smooth stretches far sooner.
+    const RELAX = 1.85;
+    for (let iter = 0; iter < 3000; iter++) {
+      let moved = 0;
+      for (let n = 0; n < v.length; n++) {
+        const i = iter % 2 ? v.length - 1 - n : n;
+        if (pinned[i]) continue;
+        let numer = m[i] * to[i], denom = m[i];
+        for (const [j, w] of links[i]) { numer += w * v[j]; denom += w; }
+        if (denom <= 0) continue;
+        const step = (numer / denom - v[i]) * RELAX;
+        v[i] += step;
+        if (Math.abs(step) > moved) moved = Math.abs(step);
+      }
+      if (moved < 0.0005) break;
     }
-    if (moved < 0.0005) break;
+  };
+  // First the lie of the land.
+  const natural = Float64Array.from(want);
+  relax(natural, want, mass, adj);
+
+  // Then room under the bridges. A bridge keeps clear of every road it crosses: where the land alone leaves
+  // too little room, the deck is held up over the road (or, for a bridge marked so, the road is dug down
+  // under it). What is solved here is only the height added to or taken from the lie of the land, `lift`:
+  // nothing where no bridge is near, and smooth along each street. It does not pass across the middle of a
+  // divided road, since a flyover's ramp rises beside the carriageway that stays on the ground.
+  // The deck is only kept from coming lower than it must: between the roads it crosses it runs straight,
+  // like a string pulled tight over them, and it comes down to its ends no steeper than RAMP. Whatever
+  // height is still left at an end goes into the road that leads up to it.
+  const crossings = findCrossings(streets, graphNodes, above ?? []);
+  const lift = new Float64Array(natural.length), liftTo = new Float64Array(natural.length), liftMass = Float64Array.from(mass);
+  const z = (n: number): number => natural[n] + lift[n];
+  const HOLD = 1e5, RAMP = 0.07;
+  const held = new Map<number, number>();
+  /** Where a held point would settle if it were let go. */
+  const free = (n: number): number => {
+    let numer = 0, denom = mass[n];
+    for (const [j, w] of along[n]) { numer += w * lift[j]; denom += w; }
+    return natural[n] + (denom > 0 ? numer / denom : lift[n]);
+  };
+  for (let round = 0; round < 40 && crossings.length; round++) {
+    let worst = 0, changed = false;
+    // The least height each point of a raised bridge may have, and the most each point of a sunk road may have.
+    const floor = new Map<number, number>(), ceiling = new Map<number, number>(), stay = new Set<number>();
+    for (const c of crossings) {
+      const deck = c.deckZ ?? z(c.deck[0]) + (z(c.deck[1]) - z(c.deck[0])) * c.deckT;
+      const road = z(c.road[0]) + (z(c.road[1]) - z(c.road[0])) * c.roadT;
+      const short = c.room - (deck - road);
+      if (!c.held && short <= 0) continue;
+      c.held = true;
+      worst = Math.max(worst, short);
+      for (const n of c.nodes) {
+        if (c.sink) ceiling.set(n, Math.min(ceiling.get(n) ?? Infinity, deck - c.room));
+        else floor.set(n, Math.max(floor.get(n) ?? -Infinity, road + c.room));
+      }
+      // The one that does not give way stays where the land put it, or the two would drag each other along.
+      if (c.sink) { if (c.deckZ === undefined) for (const n of c.deck) stay.add(n); } else for (const n of c.road) stay.add(n);
+    }
+    const next = new Map<number, number>();
+    for (const [n, h] of floor) if (held.has(n) ? free(n) <= h + 0.01 : z(n) < h + 0.005) next.set(n, h);
+    for (const [n, h] of ceiling) if (held.has(n) ? free(n) >= h - 0.01 : z(n) > h - 0.005) next.set(n, h);
+    // The ends of each raised bridge.
+    streets.forEach((s, si) => {
+      if (!s.bridge || s.sinkUnder) return;
+      const nodes = graphNodes[si];
+      if (!nodes.some((n) => floor.has(n))) return;
+      let arc = 0;
+      const at = nodes.map((_, i) => (i ? (arc += Math.hypot(s.line[i][0] - s.line[i - 1][0], s.line[i][1] - s.line[i - 1][1])) : 0));
+      for (const e of [0, nodes.length - 1]) {
+        let h = natural[nodes[e]];
+        nodes.forEach((n, i) => { const f = floor.get(n); if (f !== undefined) h = Math.max(h, f - RAMP * Math.abs(at[i] - at[e])); });
+        next.set(nodes[e], Math.max(next.get(nodes[e]) ?? -Infinity, h));
+      }
+    });
+    for (const n of stay) if (!next.has(n)) next.set(n, natural[n]);
+    for (const n of held.keys()) if (!next.has(n)) { liftTo[n] = 0; liftMass[n] = mass[n]; changed = true; }
+    for (const [n, h] of next) {
+      if (Math.abs((held.get(n) ?? Infinity) - h) > 0.005) changed = true;
+      liftTo[n] = h - natural[n];
+      liftMass[n] = HOLD;
+    }
+    held.clear();
+    for (const [n, h] of next) held.set(n, h);
+    if (worst < 0.03 && !changed) break;
+    relax(lift, liftTo, liftMass, along);
   }
-  streets.forEach((s, i) => { s.z = graphNodes[i].map((n) => z[n]); });
+  if (process.env.BRIDGE_DEBUG) for (const c of crossings) {
+    const at = (v: (n: number) => number, p: [number, number], t: number): number => v(p[0]) + (v(p[1]) - v(p[0])) * t;
+    const was = (n: number): number => natural[n];
+    console.log(`  bridge crossing${c.sink ? ' (road sunk)' : ''}: deck ${(c.deckZ ?? at(was, c.deck, c.deckT)).toFixed(1)} -> ${(c.deckZ ?? at(z, c.deck, c.deckT)).toFixed(1)}, road ${at(was, c.road, c.roadT).toFixed(1)} -> ${at(z, c.road, c.roadT).toFixed(1)}`);
+  }
+  streets.forEach((s, i) => {
+    s.z = graphNodes[i].map(z);
+    s.lift = graphNodes[i].map((n) => lift[n]);
+  });
   const solved = new Map<number, number>();
-  for (const [osmId, n] of nodeOf) solved.set(osmId, z[n]);
+  for (const [osmId, n] of nodeOf) solved.set(osmId, z(n));
   return solved;
+}
+
+/** Room between a road and the top of a bridge deck over it: headroom for a bus, and the slab. */
+export const CLEARANCE = 5.4;
+/** The same over a yard lane, which carries cars and vans but no buses. */
+const CLEARANCE_LANE = 3.6;
+
+interface Crossing {
+  /** The two points of the bridge either side of the crossing and how far between them it lies; `deckZ` instead when the bridge was solved earlier. */
+  deck: [number, number];
+  deckT: number;
+  deckZ?: number;
+  road: [number, number];
+  roadT: number;
+  /** Room to keep between the two. */
+  room: number;
+  /** The road gives way instead of the bridge. */
+  sink: boolean;
+  /** The points that are held: of the bridge, or of the road when it gives way. */
+  nodes: number[];
+  held: boolean;
+}
+
+/** Every place where a bridge passes over another street without meeting it. */
+function findCrossings(streets: Street[], graphNodes: number[][], above: Street[]): Crossing[] {
+  const out: Crossing[] = [];
+  const layer = (s: Street): number => (s.bridge ? Number(s.tags.layer) || 1 : 0);
+  const box = (s: Street): [number, number, number, number] => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of s.line) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    return [x0, y0, x1, y1];
+  };
+  const boxes = streets.map(box);
+  /** Points of a line within `reach` metres along it of the spot `t` of the way through segment `i`. */
+  const around = (line: Pt[], i: number, t: number, reach: number): number[] => {
+    const seg = (k: number): number => Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]);
+    const list = [i - 1, i];
+    for (let k = i - 1, d = seg(i) * t; k > 0 && (d += seg(k)) <= reach; k--) list.push(k - 1);
+    for (let k = i + 1, d = seg(i) * (1 - t); k < line.length && (d += seg(k)) <= reach; k++) list.push(k);
+    return list;
+  };
+  const bridges: { s: Street; nodes: number[] | null; box: [number, number, number, number] }[] = [];
+  streets.forEach((s, i) => { if (s.bridge && s.kind === 'drive') bridges.push({ s, nodes: graphNodes[i], box: boxes[i] }); });
+  for (const s of above) if (s.bridge && s.line.length) bridges.push({ s, nodes: null, box: box(s) });
+  for (const b of bridges) {
+    streets.forEach((o, oi) => {
+      const ob = boxes[oi], on = graphNodes[oi];
+      if (o === b.s || o.kind !== 'drive' || layer(o) >= layer(b.s)) return;
+      if (ob[0] > b.box[2] || ob[2] < b.box[0] || ob[1] > b.box[3] || ob[3] < b.box[1]) return;
+      for (let i = 1; i < b.s.line.length; i++) {
+        const [ax, ay] = b.s.line[i - 1], dx = b.s.line[i][0] - ax, dy = b.s.line[i][1] - ay;
+        for (let j = 1; j < o.line.length; j++) {
+          // Where the two meet at a shared point they are joined, not crossing.
+          if (b.nodes && (b.nodes[i - 1] === on[j - 1] || b.nodes[i - 1] === on[j] || b.nodes[i] === on[j - 1] || b.nodes[i] === on[j])) continue;
+          const [cx, cy] = o.line[j - 1], ex = o.line[j][0] - cx, ey = o.line[j][1] - cy;
+          const den = dx * ey - dy * ex;
+          if (Math.abs(den) < 1e-9) continue;
+          const t = ((cx - ax) * ey - (cy - ay) * ex) / den, u = ((cx - ax) * dy - (cy - ay) * dx) / den;
+          if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+          // The two overlap for longer the flatter the angle between them.
+          const sin = Math.max(0.3, Math.abs(den) / (Math.hypot(dx, dy) * Math.hypot(ex, ey)));
+          const reach = (Math.max(b.s.halfL, b.s.halfR) + Math.max(o.halfL, o.halfR) + 1) / sin;
+          const sink = !b.nodes || b.s.sinkUnder === true;
+          out.push({
+            deck: b.nodes ? [b.nodes[i - 1], b.nodes[i]] : [0, 0], deckT: t,
+            deckZ: b.nodes ? undefined : b.s.z[i - 1] + (b.s.z[i] - b.s.z[i - 1]) * t,
+            road: [on[j - 1], on[j]], roadT: u, sink, held: false, room: o.cls === 'service' ? CLEARANCE_LANE : CLEARANCE,
+            nodes: sink ? around(o.line, j, u, reach).map((k) => on[k]) : around(b.s.line, i, t, reach).map((k) => b.nodes![k]),
+          });
+        }
+      }
+    });
+  }
+  return out;
 }
 
 /** Shifts a line sideways (positive = left of travel) with mitred corners. */
