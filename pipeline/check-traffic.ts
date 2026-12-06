@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { BusService } from '../src/game/buses.ts';
 import { Nav } from '../src/game/nav.ts';
 import type { NavFile } from '../src/game/nav.ts';
-import { ALIGHT, DOWN, PeopleSim, WAIT } from '../src/game/peopleSim.ts';
+import { ALIGHT, BOARD, DOWN, PeopleSim, WAIT } from '../src/game/peopleSim.ts';
 import { TrafficSim } from '../src/game/trafficSim.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -84,7 +84,8 @@ for (const [name, px, py] of places) {
       for (const a of abandoned) for (let k = -1; k <= 1; k++) traffic.obstacles.push({ x: a.x + Math.sin(a.heading) * a.reach * k, y: a.y + Math.cos(a.heading) * a.reach * k, r: 1, vx: 0, vy: 0 });
     }
     // As in the game: nobody drives round something over the people a bus has let off on an island.
-    traffic.bystanders = people.walkers.filter((w) => w.state === ALIGHT).map((w) => ({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 }));
+    traffic.bystanders = people.walkers.filter((w) => w.state === ALIGHT || w.state === BOARD).map((w) => ({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 }));
+    traffic.crossers = people.inTheRoad();
     traffic.update(dt);
     people.update(dt);
     ms += performance.now() - t0;
@@ -125,6 +126,12 @@ for (const [name, px, py] of places) {
       for (const w of people.walkers) { if (w.crossing >= 0) on[w.crossing]++; if (w.waitingAt >= 0) waiting[w.waitingAt]++; }
       for (let c = 0; c < on.length; c++) if (on[c] !== traffic.crossingBusy[c] || waiting[c] !== traffic.crossingWaiting[c]) { miscounts++; if (process.env.SHOW && miscounts < 4) console.log(`    miscount f ${f} crossing ${c}: walkers on it ${on[c]}, counted ${traffic.crossingBusy[c]}; waiting ${waiting[c]}, counted ${traffic.crossingWaiting[c]}`); }
     }
+    if (process.env.SHOW && people.lastKnocked) {
+      const k = people.lastKnocked, w = k.who;
+      people.lastKnocked = null;
+      const c = traffic.cars.reduce((a, b) => (Math.hypot(a.x - w.x, a.y - w.y) < Math.hypot(b.x - w.x, b.y - w.y) ? a : b));
+      console.log(`    knocked at ${(f / 30).toFixed(0)} s: walker #${w.id} (was in state ${k.state}${driversIds.has(w.id) ? ', a driver who left a car' : ''}) ${Math.hypot(w.pushX, w.pushY).toFixed(1)} m off walkway ${w.path} (kind ${nav.pathKind[w.path]}, ${w.s.toFixed(1)} of ${nav.paths.length[w.path].toFixed(1)} m along, crossing ${nav.pathCrossing[w.path]}, signal ${nav.pathCrossing[w.path] >= 0 ? nav.crossingSignal[nav.pathCrossing[w.path]] : -1}); car #${c.id}${c.line ? ' (bus)' : ''} on lane ${c.lane}${nav.laneJunction[c.lane] >= 0 ? 'j' : ''} at ${k.speed.toFixed(1)} m/s, held by '${WHY[c.why]}'${c.flee > 0 ? ', hurrying' : ''}${c.passLane >= 0 ? `, going round something ${c.passSide.toFixed(1)} m aside` : ''}`);
+    }
     for (const w of people.walkers) {
       if (!Number.isFinite(w.x + w.y + w.z + w.heading)) nan++;
       if (w.fear > 0) running++;
@@ -143,6 +150,8 @@ for (const [name, px, py] of places) {
   console.log(`${name.padEnd(24)} cars ${traffic.cars.length}/${maxCars} mean ${(speedSum / n * 3.6).toFixed(1)} km/h · stuck>20s ${(100 * stuckFrames / n).toFixed(2)}% (max ${maxStuck.toFixed(0)} s, ${removedStuck} removed) · overlaps ${overlaps} · walkers ${people.walkers.length}, waiting ${(100 * waitSum / wn).toFixed(1)}%, crossing ${(100 * crossed / wn).toFixed(1)}% · hits ${hits} · crossing miscounts ${miscounts} · NaN ${nan} · ${(ms / frames).toFixed(3)} ms/frame ${top ? '· worst lanes ' + top : ''}`);
   console.log(`${''.padEnd(24)} going round: ${traffic.roundBus} times round a bus at its stop, ${traffic.roundOther} round something else`);
   console.log(`${''.padEnd(24)} lights: cars stood at red ${(100 * redFrames / n).toFixed(1)}% of the time, the longest wait ${maxRed.toFixed(0)} s`);
+  // Step 8.8: a walker a traffic car runs into is pushed aside or knocked down. Every one of these is a fault of the traffic.
+  if (people.knocked > 0) console.log(`${''.padEnd(24)} knocked down by traffic cars: ${people.knocked}, of whom ${people.killed} did not get up`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} fright: a shot every ${PANIC} s; ${people.frightened} people set running, ${(100 * running / Math.max(1, wn)).toFixed(1)}% of walkers running at any time; ${people.fallen} fell, cars drove over a body ${over} times`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} drivers: ${fled} cars struck on the move sped off (${(100 * fleeing / Math.max(1, n)).toFixed(1)}% of cars hurrying at any time); ${drivers} left their cars standing in the road and ran`);
   for (const t of traces) console.log(`${''.padEnd(24)} stood long: ${t}`);
@@ -190,7 +199,8 @@ for (const [name, cx, cy] of places) {
     buses.update(dt, px, py, 12, (x, y) => Math.hypot(x - px, y - py) > 60);
     traffic.populate(px, py, CARS, (x, y) => Math.hypot(x - px, y - py) > 60);
     people.populate(px, py, 60, 1, (x, y) => Math.hypot(x - px, y - py) > 40);
-    traffic.bystanders = people.walkers.filter((w) => w.state === ALIGHT).map((w) => ({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 }));
+    traffic.bystanders = people.walkers.filter((w) => w.state === ALIGHT || w.state === BOARD).map((w) => ({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 }));
+    traffic.crossers = people.inTheRoad();
     traffic.update(dt);
     people.update(dt);
     for (const c of traffic.cars) {

@@ -26,7 +26,7 @@ import type { Driving } from './driving.ts';
 import { randomStream } from './instancing.ts';
 import { BEAMS, nightAmount, setBeam } from './light.ts';
 import type { Nav } from './nav.ts';
-import { ALIGHT, DOWN, FLOORED, PeopleSim } from './peopleSim.ts';
+import { ALIGHT, BOARD, DOWN, FLOORED, PeopleSim } from './peopleSim.ts';
 import type { Hazard, Walker } from './peopleSim.ts';
 import type { Physics } from './physics.ts';
 import { TrafficSim } from './trafficSim.ts';
@@ -167,18 +167,20 @@ export class Population {
       if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
       else if (people.inRoad(w)) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0, brief: true });
       // Nor does a car going round something swing over the people a bus has let off on an island.
-      else if (w.state === ALIGHT) bystanders.push({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 });
+      else if (w.state === ALIGHT || w.state === BOARD) bystanders.push({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 });
     }
     for (const car of mine) {
       const o = car.object.position, v = car.body.linvel(), h = car.heading, reach = car.shape.halfLength - 0.9;
       for (let k = -1; k <= 1; k++) obstacles.push({ x: o.x + Math.sin(h) * reach * k, y: -o.z + Math.cos(h) * reach * k, r: 1, vx: v.x, vy: -v.z });
       const speed = car.speed;
-      if (car === driving.car && Math.abs(speed) > 1.5) hazards.push({ x: o.x, y: -o.z, heading: speed >= 0 ? h : h + Math.PI, speed: Math.abs(speed), halfLength: car.shape.halfLength, halfWidth: car.shape.halfWidth });
+      // (Not only the car at the wheel: one that has been rammed and is still sliding knocks people over too.)
+      if (Math.abs(speed) > 1.5) hazards.push({ x: o.x, y: -o.z, heading: speed >= 0 ? h : h + Math.PI, speed: Math.abs(speed), halfLength: car.shape.halfLength, halfWidth: car.shape.halfWidth });
     }
 
     if (traffic) {
       traffic.obstacles = obstacles;
       traffic.bystanders = bystanders;
+      traffic.crossers = people ? people.inTheRoad() : [];
       const hidden = unseen(150);
       this.buses?.update(dt, px, py, this.atmosphere.hours, (x, y) => hidden(x, y) && ready(x, y));
       traffic.populate(px, py, Math.round(CARS * carShare * this.options.traffic), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 10);

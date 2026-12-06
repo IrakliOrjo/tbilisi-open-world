@@ -36,6 +36,9 @@ const NARROWS = 3;
 const NEAR = 30, HEARD = 80, RUN = 4.3;
 /** A raised pistol frightens those it points at, this far and this wide (radians either side). */
 const POINTED = 16, POINTED_WIDE = 0.45;
+// Step 8.8. A car going slower than KNOCK (m/s, about 11 km/h) only pushes someone aside; from there up to KILL (about
+// 30 km/h) it knocks them down, and they get up again unless already hurt; faster than that, they stay down.
+const KNOCK = 3, KILL = 8.5;
 
 /** A car that people must get out of the way of (the one the player drives). Map metres; `heading` clockwise from north. */
 export interface Hazard { x: number; y: number; heading: number; speed: number; halfLength: number; halfWidth: number }
@@ -123,6 +126,11 @@ export class PeopleSim {
   /** How long falling to the ground takes, seconds (set from the motion); and how many people fists have floored. */
   fallTime = 1.6;
   floored = 0;
+  /** How many people cars have knocked down, and how many of those did not get up, for the checks. */
+  knocked = 0;
+  killed = 0;
+  /** The last of them, and how fast the car was going, for the checks. */
+  lastKnocked: { who: Walker; speed: number; state: number } | null = null;
   private readonly nav: Nav;
   private readonly traffic: TrafficSim | null;
   private readonly random: () => number;
@@ -336,6 +344,16 @@ export class PeopleSim {
     return false;
   }
 
+  /** The people who are out in the road right now, for the cars: walking over a crossing, or knocked down. */
+  inTheRoad(): { x: number; y: number; r: number; vx: number; vy: number }[] {
+    const out = [];
+    for (const w of this.walkers) {
+      if (w.state === FLOORED) out.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
+      else if (w.state === BOARD || ((w.state === WALK || w.state === HURT) && this.nav.pathCrossing[w.path] >= 0)) out.push({ x: w.x, y: w.y, r: 0.35, vx: 0, vy: 0 });
+    }
+    return out;
+  }
+
   /** Is this someone running back to their walkway from well off it: a driver who got out in the road? */
   inRoad(w: Walker): boolean {
     return w.fear > 0 && w.pushX * w.pushX + w.pushY * w.pushY > 1.4;
@@ -387,6 +405,42 @@ export class PeopleSim {
     }
     // Those close by back off; those a little further stop and look.
     this.alarm(x, y, 7, 18);
+  }
+
+  /**
+   * A car at (x, y), going `speed` m/s the way (sin, cos) points, has run into this walker (step 8.8).
+   * They are put beside it, and thrown some way on if it was going fast enough to knock them down.
+   */
+  private runInto(w: Walker, x: number, y: number, sin: number, cos: number, halfWidth: number, speed: number): void {
+    const ox = w.x - x, oy = w.y - y, across = ox * cos - oy * sin, side = across >= 0 ? 1 : -1;
+    const loose = w.state === BOARD || w.stop >= 0;
+    if (speed < KNOCK && loose) return;
+    const aside = Math.max(0, halfWidth + 0.45 - Math.abs(across)) * side, on = speed < KNOCK ? 0 : Math.min(3.5, speed * 0.3);
+    const mx = cos * aside + sin * on, my = -sin * aside + cos * on;
+    if (speed < KNOCK) { w.pushX += mx; w.pushY += my; w.hurry = 0.9; return; }
+    w.health -= speed >= KILL || w.state === FLOORED ? 2 : 1;
+    // Whoever was waiting for a bus or walking to its door has no walkway to run along afterwards.
+    if (loose && w.health > 0 && !this.ontoPath(w)) w.health = 0;
+    this.leaveStop(w);
+    if (w.health <= 0) this.leaveCrossing(w); else this.stopWaiting(w);
+    if (w.fear > 0) w.fear = 0; else this.frightened++;
+    w.dangerX = x; w.dangerY = y;
+    w.gaze = w.hurry = w.speed = 0;
+    w.since = 0;
+    w.pushX += mx; w.pushY += my;
+    w.x += mx; w.y += my;
+    this.knocked++;
+    this.lastKnocked = { who: w, speed, state: w.state };
+    if (w.health <= 0) {
+      w.state = DOWN;
+      this.fallen++;
+      this.killed++;
+    } else {
+      w.state = FLOORED;
+      w.rise = this.fallTime * 0.75;
+      w.timer = this.fallTime + 4 + this.random() * 4 + w.rise;
+    }
+    this.alarm(w.x, w.y, 9, 22);
   }
 
   /** A bullet fired from (x, y) has struck this walker in the given part of the body. */
@@ -516,6 +570,13 @@ export class PeopleSim {
     const held = (c: number, need: number): boolean => c >= 0 && ((nav.crossingSignal[c] >= 0 && this.redMan(c, need)) || t.carsTurn(c) || t.unsafe(c, need));
     const need = P.length[next] / w.pace + 0.5;
     if (held(nav.pathCrossing[next], need)) return true;
+    // Whatever the crossing says: not out under the wheels of a car that is about to drive over its first steps.
+    // (Some crossings end a little way into a lane that was never told about them.)
+    const from = nav.pathA[next] === this.ahead(w) ? 0 : P.length[next], way = from === 0 ? 1 : -1;
+    for (let k = 0.4; k < 3 && k < P.length[next]; k += 1.1) {
+      const p = P.at(next, from + way * k, this.spot);
+      if (this.passing(p.x, p.y, 0.45)) return true;
+    }
     const far = nav.pathA[next] === this.ahead(w) ? nav.pathB[next] : nav.pathA[next], on = nav.nodePaths[far];
     if (on.length > 1 && on.every((o) => nav.pathKind[o] === PATH_CROSSING)) for (const o of on) if (o !== next && held(nav.pathCrossing[o], need + P.length[o] / w.pace)) return true;
     return false;
@@ -617,6 +678,18 @@ export class PeopleSim {
         this.frightened--;
         this.frighten(w, w.dangerX, w.dangerY, 25 + this.random() * 10);
       }
+      // ---- run into by a car: the traffic's, or one the player drives or has sent sliding
+      if (t) for (const c of t.cars) {
+        if (c.v < 0.5 || Math.abs(c.x - w.x) > 8 || Math.abs(c.y - w.y) > 8) continue;
+        const ox = w.x - c.x, oy = w.y - c.y, sin = Math.sin(c.heading), cos = Math.cos(c.heading);
+        if (Math.abs(ox * sin + oy * cos) < c.halfLength + 0.2 && Math.abs(ox * cos - oy * sin) < c.halfWidth) { this.runInto(w, c.x, c.y, sin, cos, c.halfWidth, c.v); break; }
+      }
+      if (w.state === WALK || w.state === WAIT || w.state === STAND || w.state === BOARD || w.state === ALIGHT) for (const h of this.hazards) {
+        if (h.speed < KNOCK || Math.abs(h.x - w.x) > 8 || Math.abs(h.y - w.y) > 8) continue;
+        const ox = w.x - h.x, oy = w.y - h.y, sin = Math.sin(h.heading), cos = Math.cos(h.heading);
+        if (Math.abs(ox * sin + oy * cos) < h.halfLength + 0.2 && Math.abs(ox * cos - oy * sin) < h.halfWidth) { this.runInto(w, h.x, h.y, sin, cos, h.halfWidth, h.speed); break; }
+      }
+      if (w.state === DOWN || w.state === FLOORED) continue;
       // ---- fright
       if (threat && w.fear < 3 && w.state !== BOARD && w.state !== ALIGHT) {
         const ox = w.x - threat.x, oy = w.y - threat.y, d = Math.hypot(ox, oy);
@@ -679,7 +752,11 @@ export class PeopleSim {
         const sin = Math.sin(h.heading), cos = Math.cos(h.heading);
         const along = ox * sin + oy * cos, across = ox * cos - oy * sin, side = across >= 0 ? 1 : -1;
         const inside = Math.abs(along) < h.halfLength + 0.3 && Math.abs(across) < h.halfWidth + 0.3;
-        const inPath = h.speed > 1.5 && along > -h.halfLength && along < h.halfLength + 1.5 + h.speed * 0.9 && Math.abs(across) < h.halfWidth + 0.9;
+        // Someone facing the car sees it coming and is out of the way in time. Someone with their back to it hears it
+        // only when it is nearly on them, and at any speed that is too late for most.
+        const behind = Math.sin(w.heading) * sin + Math.cos(w.heading) * cos > 0.3;
+        const warning = behind ? h.speed * 0.12 : 1.5 + h.speed * 0.9;
+        const inPath = h.speed > 1.5 && along > -h.halfLength && along < h.halfLength + warning && Math.abs(across) < h.halfWidth + 0.9;
         if (!inside && !inPath) continue;
         // Sideways, off the line the car is taking; at once if it is already upon them.
         const move = inside ? h.halfWidth + 0.35 - Math.abs(across) : 3.6 * dt;

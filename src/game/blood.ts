@@ -43,7 +43,8 @@ export class Blood {
   update(walkers: readonly Walker[], crowd: Crowd, time: number, px: number, pz: number): void {
     let marks = 0, stains = 0;
     for (const w of walkers) {
-      if (w.wounds.length === 0 || Math.abs(w.x - px) > RANGE || Math.abs(-w.y - pz) > RANGE) continue;
+      // (Someone a car has knocked down for good carries no marks, but the stain spreads under them all the same.)
+      if ((w.wounds.length === 0 && w.state !== DOWN) || Math.abs(w.x - px) > RANGE || Math.abs(-w.y - pz) > RANGE) continue;
       for (let i = 0; i * 7 < w.wounds.length && marks < MARKS; i++) {
         crowd.woundAt(w, time, i, this.at, this.facing);
         this.at.addScaledVector(this.facing, 0.012);

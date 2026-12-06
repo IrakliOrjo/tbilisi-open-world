@@ -149,6 +149,11 @@ export class TrafficSim {
   obstacles: Obstacle[] = [];
   /** Set by the game each frame: people standing beside the lanes (on an island, off a bus) whom nobody drives round something over. */
   bystanders: Obstacle[] = [];
+  /**
+   * Set by the game each frame: people out in the road right now (walking over a crossing, or knocked down there).
+   * A car brakes for one in its way whatever its lane was told about that crossing, and never sets out to go round one.
+   */
+  crossers: Obstacle[] = [];
   private readonly nav: Nav;
   private readonly random: () => number;
   private readonly on: Car[][];
@@ -863,6 +868,17 @@ export class TrafficSim {
           if (Math.hypot(p.x - o.x, p.y - o.y) > reach) continue;
           // Something standing there (a car left in the road): further back, with room to pull out and go round.
           see(t - o.r * 0.6 - (passing || Math.hypot(o.vx, o.vy) > 0.5 ? 0 : PASS_ROOM), Math.max(0, o.vx * p.dx + o.vy * p.dy), 6);
+          break;
+        }
+      }
+      // Anyone on foot in the road ahead, close enough to matter.
+      for (const o of this.crossers) {
+        if (Math.abs(o.x - car.x) > 26 || Math.abs(o.y - car.y) > 26) continue;
+        const reach = car.halfWidth + o.r + 0.3, most = Math.min(look, 22);
+        for (let t = 0; t <= most; t += 1) {
+          const p = this.along(car, nose + t, this.probe);
+          if (Math.hypot(p.x - o.x, p.y - o.y) > reach) continue;
+          see(t - 1, 0, 5);
           break;
         }
       }
