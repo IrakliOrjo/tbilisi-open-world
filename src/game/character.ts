@@ -80,6 +80,12 @@ export class Character {
     this.syncVisual();
   }
 
+  /** A shove (a car has run into them): this much speed, m/s, which walking then wears off. */
+  push(vx: number, vz: number): void {
+    this.velocity.x += vx;
+    this.velocity.z += vz;
+  }
+
   /** A carried character (one getting into a car, or sitting in it) does not walk, fall or bump into things. */
   setCarried(carried: boolean): void {
     this.collider.setEnabled(!carried);

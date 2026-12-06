@@ -158,7 +158,7 @@ export class Population {
     const mine: Vehicle[] = driving.car ? [driving.car, ...driving.left] : driving.left;
     const obstacles: Obstacle[] = [], hazards: Hazard[] = [];
     const onFoot = driving.stage === 'foot';
-    if (onFoot) obstacles.push({ x: px, y: py, r: 0.45, vx: 0, vy: 0 });
+    if (onFoot) obstacles.push({ x: px, y: py, r: 0.45, vx: 0, vy: 0, soft: true });
     // Nobody drives over someone lying in the road.
     // Nor over a driver who has left a car in the road and is still running for the sidewalk.
     // They wait for such a driver; they do not set out to go round one, as they do round a body.
@@ -403,6 +403,26 @@ export class Population {
     people.hit(who, how.part, from.x, -from.z);
     if (who.wounds.length < 7 * 4) who.wounds.push(...how.wound);
     return best;
+  }
+
+  /**
+   * Is a moving car upon this spot (game space)? The traffic's, or a real one that is rolling with nobody at the wheel.
+   * The answer is how fast it is going and which way (step 8.9: the player is hit).
+   */
+  carUpon(x: number, z: number): { speed: number; dx: number; dz: number } | null {
+    // (The reach is a little more than the player's own width: the solid box of the car slides them off its corner as it arrives.)
+    const y = -z, reach = 0.5;
+    if (this.traffic) for (const c of this.traffic.cars) {
+      if (c.v < 1 || Math.abs(c.x - x) > 9 || Math.abs(c.y - y) > 9) continue;
+      const ox = x - c.x, oy = y - c.y, sin = Math.sin(c.heading), cos = Math.cos(c.heading);
+      if (Math.abs(ox * sin + oy * cos) < c.halfLength + reach && Math.abs(ox * cos - oy * sin) < c.halfWidth + reach) return { speed: c.v, dx: sin, dz: -cos };
+    }
+    for (const car of this.driving.left) {
+      const o = car.object.position, v = car.body.linvel(), speed = Math.hypot(v.x, v.z);
+      if (speed < 1 || Math.abs(o.x - x) > 9 || Math.abs(o.z - z) > 9) continue;
+      if (gap(x, z, o.x, o.z, car.heading, car.shape.halfWidth, car.shape.halfLength) < reach) return { speed, dx: v.x / speed, dz: v.z / speed };
+    }
+    return null;
   }
 
   /** A shot was fired here (game space): people near run, people further off stop and look. */

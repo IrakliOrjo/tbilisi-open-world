@@ -166,6 +166,26 @@ export class Driving {
     this.follow.handOver();
   }
 
+  /** Out of the car at once, with no motion: the player is about to be put somewhere else (step 8.9). The car stays where it is. */
+  bail(): void {
+    const car = this.car;
+    if (!car || this.stage === 'foot') return;
+    car.parked = true;
+    this.character.visual.object.visible = true;
+    this.figure?.animator.hold(null, 0);
+    this.character.setCarried(false);
+    this.left.push(car);
+    this.car = null;
+    this.lookIn = 0;
+    if (this.stage !== 'out') {
+      this.follow.distance = this.onFoot.distance;
+      this.follow.eye = this.onFoot.eye;
+      this.follow.handOver();
+    }
+    this.stage = 'foot';
+    this.tidy();
+  }
+
   /** The spot on the ground beside a door (`side` -1 left, 1 right), in the world. */
   private door(car: Vehicle, side: number): THREE.Vector3 {
     return car.object.localToWorld(this.b.set(side * (car.shape.halfWidth + 0.5), 0, car.shape.seat));

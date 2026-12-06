@@ -16,7 +16,7 @@ import type { Nav, Route, Spot } from './nav.ts';
 import { TURN_LEFT, TURN_STRAIGHT } from './nav.ts';
 
 /** Something on the road that is not traffic: the player, or a car the player drives or has left. Map metres. */
-export interface Obstacle { x: number; y: number; r: number; vx: number; vy: number; /** Someone who will be gone in a moment (a driver running from a car): cars wait for them and do not set out to go round. */ brief?: boolean }
+export interface Obstacle { x: number; y: number; r: number; vx: number; vy: number; /** Someone who will be gone in a moment (a driver running from a car): cars wait for them and do not set out to go round. */ brief?: boolean; /** The player on foot. A car brakes for them as hard as a car can, and no harder: step out right in front of one and it hits you (step 8.9). */ soft?: boolean }
 
 /** Half-length and half-width of the three car bodies, the bus and the minibus (see cars.ts). */
 const SIZE: [number, number][] = [[2.25, 0.9], [2.0, 0.88], [2.3, 0.94], [6, 1.27], [3.45, 1.02]];
@@ -739,7 +739,8 @@ export class TrafficSim {
       // ---- the nearest thing in the way: how far its near edge is from this car's nose, and how fast it moves away
       let gap = Infinity, lead = 0;
       let why = 0, by = 0;
-      const see = (g: number, v: number, what: number, who = 0): void => { if (g < gap) { gap = g; lead = v; why = what; by = who; } };
+      let soft = false;
+      const see = (g: number, v: number, what: number, who = 0, yielding = false): void => { if (g < gap) { gap = g; lead = v; why = what; by = who; soft = yielding; } };
       const passing = car.passLane === car.lane;
       if (car.passLane >= 0 && (!passing || car.s >= car.passTo)) { car.passLane = -1; car.passWhat = null; }
       if (passing) {
@@ -867,7 +868,7 @@ export class TrafficSim {
           const p = this.along(car, nose + t, this.probe);
           if (Math.hypot(p.x - o.x, p.y - o.y) > reach) continue;
           // Something standing there (a car left in the road): further back, with room to pull out and go round.
-          see(t - o.r * 0.6 - (passing || Math.hypot(o.vx, o.vy) > 0.5 ? 0 : PASS_ROOM), Math.max(0, o.vx * p.dx + o.vy * p.dy), 6);
+          see(t - o.r * 0.6 - (passing || Math.hypot(o.vx, o.vy) > 0.5 ? 0 : PASS_ROOM), Math.max(0, o.vx * p.dx + o.vy * p.dy), 6, 0, o.soft === true);
           break;
         }
       }
@@ -928,8 +929,9 @@ export class TrafficSim {
       car.braking = a < -0.7 || (car.v < 0.3 && gap < 6);
       car.v = Math.max(0, car.v + a * dt);
       // Whatever the pedals say, a car never drives into what is in front of it.
+      // (Except the player on foot, whom it can only brake for.)
       let step = car.v * dt;
-      if (gap < Infinity) {
+      if (gap < Infinity && !soft) {
         const room = Math.max(0, gap - 0.4);
         if (step > room) { step = room; car.v = Math.min(car.v, room / Math.max(dt, 1e-3)); }
       }

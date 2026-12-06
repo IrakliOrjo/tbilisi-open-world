@@ -11,6 +11,7 @@ import { Mannequin } from './game/mannequin.ts';
 import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
+import { Health } from './game/health.ts';
 import { Pistol } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
@@ -94,6 +95,8 @@ async function start(): Promise<void> {
   }
   pistol.flesh = (from, direction, reach) => population?.bullet(from, direction, reach) ?? null;
   const fists = new Fists(character, () => population?.people ?? null);
+  const health = new Health(character, driving, manifest.places, $('health-fill'), $('fade'));
+  health.car = (x, z) => population?.carUpon(x, z) ?? null;
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -134,6 +137,8 @@ async function start(): Promise<void> {
   if (params.has('x') && params.has('y')) place(Number(params.get('x')), Number(params.get('y')), Number(params.get('h') ?? 0));
   else place(manifest.spawn.x, manifest.spawn.y, manifest.spawn.heading);
 
+  health.restart = (v) => place(v.x, v.y, v.heading);
+
   // ---------------------------------------------------------------- input
   const held = new Set<string>();
   const input: MoveInput = { forward: 0, right: 0, run: false, jump: false };
@@ -143,6 +148,7 @@ async function start(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey) return;
     held.add(e.code);
+    if (health.out) return;
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
     if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
@@ -153,7 +159,7 @@ async function start(): Promise<void> {
     if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
     if (e.code === 'KeyH') {
       hudVisible = !hudVisible;
-      $('hud').hidden = $('help').hidden = $('aim').hidden = !hudVisible;
+      $('hud').hidden = $('help').hidden = $('aim').hidden = $('health').hidden = !hudVisible;
       ammoShown = '?';
     }
     const n = Number(e.key);
@@ -171,6 +177,7 @@ async function start(): Promise<void> {
   let dragging = false;
   canvas.addEventListener('mousedown', (e) => {
     const locked = document.pointerLockElement === canvas;
+    if (health.out) return;
     if (e.button === 2) pistol.wantAim = true;
     else if (e.button === 0 && locked && pistol.drawn) pistol.trigger(camera);
     else if (e.button === 0 && locked && driving.stage === 'foot') fists.punch();
@@ -215,7 +222,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -229,6 +236,8 @@ async function start(): Promise<void> {
     input.right = key('KeyD') - key('KeyA') + auto.right;
     input.run = held.has('ShiftLeft') || held.has('ShiftRight') || auto.run;
     input.jump = held.has('Space') || auto.jump;
+    // Down and out: nothing the player presses does anything until the game starts again.
+    if (health.out) { input.forward = input.right = 0; input.run = input.jump = false; pistol.wantAim = false; }
     follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
     const p = character.position;
@@ -244,6 +253,7 @@ async function start(): Promise<void> {
     driving.step(dt, input);
     pistol.update(dt, driving.stage === 'foot');
     fists.update(dt, driving.stage === 'foot');
+    health.update(dt);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';
     follow.update(dt, driving.focus, physics, inCar ? driving.car!.collider : character.collider, (x, z) => world.heightAt(x, z), inCar);
     // Aiming narrows the view a little.
