@@ -13,6 +13,7 @@ import { Physics } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
 import { Health } from './game/health.ts';
 import { Money } from './game/money.ts';
+import { Minimap } from './game/minimap.ts';
 import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
 import type { SaveData } from './game/save.ts';
 import { Actions, STORY_PLACES, storyPlace } from './game/spots.ts';
@@ -63,6 +64,9 @@ async function start(): Promise<void> {
   const world = await World.load(districtId, scene, physics, materials, anisotropy);
   const manifest = world.manifest;
   const atmosphere = new Atmosphere(scene, manifest.origin.lat);
+  // The minimap (step 10.3) draws the building outlines too: they come from the same file the E key reads.
+  const outlines = await fetch(`/world/${districtId}/${manifest.buildings}`).then((r) => r.json() as Promise<{ outer: number[] }[]>).then((b) => b.map((o) => o.outer), () => []);
+  const minimap = new Minimap($<HTMLCanvasElement>('minimap'), world.overview, outlines);
   if (params.has('t')) atmosphere.setTime(Number(params.get('t')));
   // F steps through normal, 4× and 10× speed, for looking over the map quickly. ?speed=6 sets any value.
   const SPEEDS = [1, 4, 10];
@@ -210,12 +214,14 @@ async function start(): Promise<void> {
       const b = $<HTMLButtonElement>('start-new');
       if (saved && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Start over? Press again'; return; }
       clearSave();
-      begin(newGame(spawn, params.has('t') ? atmosphere.hours : 15));
+      begin(freshGame(newGame(spawn, params.has('t') ? atmosphere.hours : 15)));
     };
     startEl.hidden = false;
     (saved ? cont : $('start-new')).focus();
   };
   // ?start=new or ?start=continue skips the start screen (for checks).
+  // The key help opens by itself the first time, for a new game.
+  const freshGame = (d: SaveData): SaveData => { $('help').hidden = false; return d; };
   const startParam = params.get('start');
   if (startParam === 'new') { clearSave(); begin(newGame(spawn, atmosphere.hours)); }
   else if (startParam === 'continue') begin(readSave() ?? newGame(spawn, atmosphere.hours));
@@ -251,9 +257,11 @@ async function start(): Promise<void> {
     if (e.code === 'KeyQ' && !e.repeat && driving.stage === 'foot') pistol.toggle();
     if (e.code === 'KeyR' && !e.repeat) pistol.reload();
     if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
-    if (e.code === 'KeyH') {
+    if (e.code === 'KeyH' && !e.repeat && hudVisible) $('help').hidden = !$('help').hidden;
+    if (e.code === 'KeyU' && !e.repeat) {
       hudVisible = !hudVisible;
-      $('hud').hidden = $('help').hidden = $('aim').hidden = $('health').hidden = $('money').hidden = !hudVisible;
+      for (const id of ['hud', 'aim', 'health', 'money', 'minimap', 'help-hint']) $(id).hidden = !hudVisible;
+      if (!hudVisible) $('help').hidden = true;
       ammoShown = '?';
     }
     const n = Number(e.key);
@@ -312,6 +320,9 @@ async function start(): Promise<void> {
     const named = [...new Set(credits.filter(Boolean))];
     if (named.length) $('credits').textContent += ` Animals: ${named.join('; ')}.`;
   }).catch(() => {});
+  // ?debug shows where you stand and how fast the picture is drawn.
+  const debug = params.has('debug');
+  $('spot').hidden = $('perf').hidden = !debug;
   const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
   const promptEl = $('prompt'), speedEl = $('speed'), promptKey = $('prompt-key'), promptText = $('prompt-text');
   const actKey = $('act-key'), actText = $('act-text');
@@ -326,7 +337,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -365,6 +376,7 @@ async function start(): Promise<void> {
     if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
     atmosphere.update(camera);
     world.life.update(camera.position);
+    if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
     renderer.render(scene, camera);
 
     const waiting = world.groundState(p.x, p.z) === 'pending';
@@ -412,10 +424,10 @@ async function start(): Promise<void> {
       const s = world.streets.nearest(p.x, -p.z);
       streetEl.textContent = s?.name ?? '';
       streetEnEl.textContent = s?.nameEn ?? '';
-      spotEl.textContent = `x ${Math.round(p.x)}, y ${Math.round(-p.z)} · facing ${Math.round((((follow.heading * 180) / Math.PI) % 360 + 360) % 360)}°`;
+      if (debug) spotEl.textContent = `x ${Math.round(p.x)}, y ${Math.round(-p.z)} · facing ${Math.round((((follow.heading * 180) / Math.PI) % 360 + 360) % 360)}°`;
       const info = renderer.info.render;
       const hh = Math.floor(atmosphere.hours), mm = String(Math.round((atmosphere.hours - hh) * 60)).padStart(2, '0');
-      perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.buses} buses, ${population.counts.walkers} people, ${population.counts.dogs} dogs` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
+      if (debug) perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.buses} buses, ${population.counts.walkers} people, ${population.counts.dogs} dogs` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
     }
   });
 }

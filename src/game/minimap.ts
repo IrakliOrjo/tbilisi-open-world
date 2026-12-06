@@ -1,0 +1,275 @@
+// Step 10.3: a round map at the bottom left. It is drawn from the street and
+// land-use data the world is built from, plus the building outlines, and turns
+// with the camera so that what is ahead on screen is up on the map. An arrow
+// in the middle is the player; a mark on the rim shows north. Step 10.4 adds
+// markers and the route line through `blips` and `route`.
+import type { Overview } from './types.ts';
+
+/** Size of the squares the map is cut into, so only the nearby ones are drawn each frame. Metres. */
+const CELL = 250;
+/** How many pixels a metre takes up on foot, and at speed in a car. */
+const SCALE_FOOT = 0.6, SCALE_FAST = 0.3;
+/**
+ * Each square is painted once into a picture at this many pixels a metre, and the pictures are then only turned and
+ * placed each frame: painting every street anew cost 1.3–3.2 ms a frame. PAD metres of overlap hide the joins.
+ */
+const RES = 1.25, PAD = 2;
+/** At most this many squares are kept painted (about 100 KB each). */
+const KEEP = 64;
+
+const COLOURS = {
+  ground: '#3a424c',
+  green: '#3f5a40',
+  wood: '#35503a',
+  water: '#3d6a8c',
+  pitch: '#4b6a48',
+  paved: '#4a525d',
+  building: '#5b6573',
+  foot: '#727d89',
+  road: '#c9ced5',
+  main: '#eef0f2',
+};
+
+const AREA_FILL: Record<string, string> = {
+  green: COLOURS.green, park: COLOURS.green, play: COLOURS.green, cemetery: COLOURS.green,
+  wood: COLOURS.wood, water: COLOURS.water, pitch: COLOURS.pitch,
+  parking: COLOURS.paved, plaza: COLOURS.paved, construction: COLOURS.paved,
+};
+const MAIN = new Set(['primary', 'secondary', 'trunk', 'primary_link', 'secondary_link', 'trunk_link']);
+
+interface Cell {
+  areas: Map<string, Path2D>;
+  buildings: Path2D;
+  foot: Path2D;
+  /** Roads by drawn width (metres), minor and main apart. */
+  roads: Map<number, Path2D>;
+  mains: Map<number, Path2D>;
+}
+
+/** Something to show on the map: a dot, or a letter in a disc. Map metres. */
+export interface Blip { x: number; y: number; colour: string; letter?: string; /** Pinned to the rim when off the map. */ edge?: boolean }
+
+export class Minimap {
+  /** Markers to show (step 10.4). */
+  readonly blips: Blip[] = [];
+  /** The route to follow, flat [x, y, …] map metres, or null. */
+  route: number[] | null = null;
+  routeColour = '#f2c14e';
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly cells = new Map<string, Cell>();
+  private readonly pictures = new Map<string, HTMLCanvasElement>();
+  private scale = SCALE_FOOT;
+  private size = 0;
+  private dpr = 1;
+
+  constructor(canvas: HTMLCanvasElement, overview: Overview, buildings: number[][]) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d')!;
+    const cell = (i: number, j: number): Cell => {
+      const key = `${i}_${j}`;
+      let c = this.cells.get(key);
+      if (!c) this.cells.set(key, (c = { areas: new Map(), buildings: new Path2D(), foot: new Path2D(), roads: new Map(), mains: new Map() }));
+      return c;
+    };
+    /** Every cell a box of points touches. */
+    const each = (pts: ArrayLike<number>, f: (c: Cell) => void): void => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < pts.length; k += 2) {
+        x0 = Math.min(x0, pts[k]); x1 = Math.max(x1, pts[k]);
+        y0 = Math.min(y0, pts[k + 1]); y1 = Math.max(y1, pts[k + 1]);
+      }
+      // A wide road whose middle line is in the next square still spills into this one.
+      const m = 16;
+      for (let i = Math.floor((x0 - m) / CELL); i <= Math.floor((x1 + m) / CELL); i++) for (let j = Math.floor((y0 - m) / CELL); j <= Math.floor((y1 + m) / CELL); j++) f(cell(i, j));
+    };
+    const ring = (path: Path2D, pts: ArrayLike<number>): void => {
+      path.moveTo(pts[0], pts[1]);
+      for (let k = 2; k < pts.length; k += 2) path.lineTo(pts[k], pts[k + 1]);
+      path.closePath();
+    };
+    const line = (path: Path2D, pts: ArrayLike<number>): void => {
+      path.moveTo(pts[0], pts[1]);
+      for (let k = 2; k < pts.length; k += 2) path.lineTo(pts[k], pts[k + 1]);
+    };
+    for (const a of overview.areas) {
+      const fill = AREA_FILL[a.kind];
+      if (!fill) continue;
+      each(a.outer, (c) => {
+        let p = c.areas.get(fill);
+        if (!p) c.areas.set(fill, (p = new Path2D()));
+        ring(p, a.outer);
+        for (const h of a.holes ?? []) ring(p, h);
+      });
+    }
+    for (const b of buildings) each(b, (c) => ring(c.buildings, b));
+    for (const s of overview.streets) {
+      if (s.kind !== 'drive') { if (!s.dirt) each(s.pts, (c) => line(c.foot, s.pts)); continue; }
+      // Widths are rounded to whole metres so roads of one width share a path.
+      const w = Math.max(4, Math.round(s.hl + s.hr));
+      const main = MAIN.has(s.cls);
+      each(s.pts, (c) => {
+        const set = main ? c.mains : c.roads;
+        let p = set.get(w);
+        if (!p) set.set(w, (p = new Path2D()));
+        line(p, s.pts);
+      });
+    }
+  }
+
+  /**
+   * Draws the map around (x, y) map metres. `view` is the camera's bearing (clockwise from north, radians),
+   * `facing` the player's or the car's; `speed` in m/s zooms out at the wheel.
+   */
+  draw(x: number, y: number, view: number, facing: number, speed: number): void {
+    const css = this.canvas.clientWidth;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (css !== this.size || dpr !== this.dpr) {
+      this.size = css;
+      this.dpr = dpr;
+      this.canvas.width = this.canvas.height = Math.round(css * dpr);
+    }
+    if (!css) return;
+    const want = SCALE_FOOT + (SCALE_FAST - SCALE_FOOT) * Math.min(1, Math.max(0, (speed - 4) / 18));
+    this.scale += (want - this.scale) * 0.05;
+    const ctx = this.ctx, r = css / 2, s = this.scale;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, css, css);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(r, r, r, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = COLOURS.ground;
+    ctx.fillRect(0, 0, css, css);
+
+    // Map metres to pixels: the player in the middle, the view straight up, north wherever it falls.
+    ctx.translate(r, r);
+    ctx.rotate(-view);
+    ctx.scale(s, -s);
+    ctx.translate(-x, -y);
+    const reach = r / s, i0 = Math.floor((x - reach) / CELL), i1 = Math.floor((x + reach) / CELL), j0 = Math.floor((y - reach) / CELL), j1 = Math.floor((y + reach) / CELL);
+    for (let i = i0; i <= i1; i++) {
+      for (let j = j0; j <= j1; j++) {
+        const pic = this.picture(i, j);
+        if (!pic) continue;
+        // The picture's top left is the square's north-west corner; its rows run south.
+        ctx.save();
+        ctx.translate(i * CELL - PAD, (j + 1) * CELL + PAD);
+        ctx.scale(1 / RES, -1 / RES);
+        ctx.drawImage(pic, 0, 0);
+        ctx.restore();
+      }
+    }
+
+    // The route (step 10.4), over the streets.
+    if (this.route && this.route.length >= 4) {
+      const pts = this.route;
+      ctx.beginPath();
+      ctx.moveTo(pts[0], pts[1]);
+      for (let k = 2; k < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.lineWidth = 7 / s;
+      ctx.stroke();
+      ctx.strokeStyle = this.routeColour;
+      ctx.lineWidth = 4 / s;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Markers: on the map where they fit, else (if asked) held at the rim in their direction.
+    const cos = Math.cos(-view), sin = Math.sin(-view);
+    for (const b of this.blips) {
+      const mx = (b.x - x) * s, my = -(b.y - y) * s;
+      let px = mx * cos - my * sin, py = mx * sin + my * cos;
+      const d = Math.hypot(px, py), edge = r - 9;
+      if (d > edge) {
+        if (!b.edge) continue;
+        px *= edge / d; py *= edge / d;
+      }
+      this.disc(r + px, r + py, b.letter ? 7.5 : 5, b.colour, b.letter);
+    }
+
+    // North: a letter on the rim.
+    const nx = r + Math.sin(-view) * (r - 9), ny = r - Math.cos(-view) * (r - 9);
+    this.disc(nx, ny, 7.5, '#1c2733', 'N');
+
+    // The player: an arrow pointing the way they face, against a view that is always up.
+    ctx.save();
+    ctx.translate(r, r);
+    ctx.rotate(facing - view);
+    ctx.beginPath();
+    ctx.moveTo(0, -9);
+    ctx.lineTo(6.5, 6.5);
+    ctx.lineTo(0, 3);
+    ctx.lineTo(-6.5, 6.5);
+    ctx.closePath();
+    // Orange, so it shows on a white road as well as between the blocks.
+    ctx.fillStyle = '#ff7a2f';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // A thin rim.
+    ctx.beginPath();
+    ctx.arc(r, r, r - 1, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  /** The painted picture of one square, made the first time it is asked for. Null where the map has nothing. */
+  private picture(i: number, j: number): HTMLCanvasElement | null {
+    const key = `${i}_${j}`;
+    const kept = this.pictures.get(key);
+    if (kept) {
+      // Most recently used last, so the oldest is the first to go.
+      this.pictures.delete(key);
+      this.pictures.set(key, kept);
+      return kept;
+    }
+    const c = this.cells.get(key);
+    if (!c) return null;
+    const pic = document.createElement('canvas');
+    pic.width = pic.height = Math.ceil((CELL + 2 * PAD) * RES);
+    const ctx = pic.getContext('2d')!;
+    ctx.fillStyle = COLOURS.ground;
+    ctx.fillRect(0, 0, pic.width, pic.height);
+    ctx.setTransform(RES, 0, 0, -RES, -(i * CELL - PAD) * RES, ((j + 1) * CELL + PAD) * RES);
+    for (const [fill, p] of c.areas) { ctx.fillStyle = fill; ctx.fill(p, 'evenodd'); }
+    ctx.fillStyle = COLOURS.building;
+    ctx.fill(c.buildings);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = COLOURS.foot;
+    ctx.lineWidth = 1.2;
+    ctx.stroke(c.foot);
+    // Roads are drawn at least five metres wide, so a lane stays readable when the map zooms out at speed.
+    ctx.strokeStyle = COLOURS.road;
+    for (const [w, p] of c.roads) { ctx.lineWidth = Math.max(w, 5); ctx.stroke(p); }
+    ctx.strokeStyle = COLOURS.main;
+    for (const [w, p] of c.mains) { ctx.lineWidth = Math.max(w, 8); ctx.stroke(p); }
+    this.pictures.set(key, pic);
+    while (this.pictures.size > KEEP) this.pictures.delete(this.pictures.keys().next().value!);
+    return pic;
+  }
+
+  private disc(x: number, y: number, radius: number, colour: string, letter?: string): void {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = colour;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    if (letter) {
+      ctx.fillStyle = '#fff';
+      ctx.font = '700 10px "Helvetica Neue", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(letter, x, y + 0.5);
+    }
+  }
+}

@@ -123,6 +123,8 @@ export class World {
   readonly manifest: Manifest;
   readonly heights: Heightfield;
   readonly streets: StreetFinder;
+  /** Streets and land use for the whole district, as drawn on the far ground (and on the minimap). */
+  readonly overview: Overview;
   /** Trees, lamps, parked cars and signs. */
   readonly life: StreetLife;
   /** Lanes and walkways for traffic and pedestrians; null when the world was built without them. */
@@ -153,6 +155,7 @@ export class World {
     this.scene = scene;
     this.physics = physics;
     this.materials = materials;
+    this.overview = overview;
     this.streets = new StreetFinder(overview.streets);
     const half = manifest.tileSize / 2;
     for (const t of manifest.tiles) {

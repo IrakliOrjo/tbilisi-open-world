@@ -12,21 +12,23 @@
       <div class="title"><span id="district"></span></div>
       <div id="street" class="where"></div>
       <div id="street-en" class="dim"></div>
-      <div id="spot" class="mono dim"></div>
-      <div id="perf" class="mono dim"></div>
+      <div id="spot" class="mono dim" hidden></div>
+      <div id="perf" class="mono dim" hidden></div>
     </div>
-    <div id="help" class="panel">
+    <div id="help" class="panel" hidden>
       <div class="row"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · <kbd>Space</kbd> jump</div>
       <div class="row"><kbd>G</kbd> get into the car beside you (a traffic car too, once it has stopped), or out of it · driving: <kbd>W</kbd> go, <kbd>S</kbd> brake and reverse, <kbd>A</kbd><kbd>D</kbd> steer, <kbd>Space</kbd> handbrake</div>
       <div class="row"><kbd>Q</kbd> pistol out or away · hold the right mouse button to aim · left button fires · <kbd>R</kbd> reload from the rounds you carry (shown after the slash) · pistol away: left button punches</div>
       <div class="row">The green bar is your health: cars, hard crashes and long falls take from it; at nothing you start again nearby</div>
       <div class="row">Click, then move the mouse to look · wheel to zoom · <kbd>Esc</kbd> frees the mouse</div>
-      <div class="row"><kbd>[</kbd><kbd>]</kbd> time of day · <kbd>F</kbd> fast travel (×4, ×10) · <kbd>H</kbd> hide panels</div>
+      <div class="row"><kbd>[</kbd><kbd>]</kbd> time of day · <kbd>F</kbd> fast travel (×4, ×10) · <kbd>H</kbd> this help on or off · <kbd>U</kbd> hide everything on screen</div>
       <div class="row"><kbd>E</kbd> what is the building at the dot? (also copies it, to paste into a note)</div>
       <div class="row" id="views"></div>
       <div class="row dim">Tools: <a href="/tools/map.html">2D map</a> · <a href="/tools/greybox.html">grey-box viewer</a> · <a href="/tools/character.html">character check</a></div>
     </div>
     <div id="credits"></div>
+    <canvas id="minimap"></canvas>
+    <div id="help-hint" class="dim"><kbd>H</kbd> help</div>
     <div id="aim"></div>
     <div id="ammo" class="panel mono" hidden></div>
     <div id="money"></div>
