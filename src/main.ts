@@ -15,6 +15,8 @@ import { Health } from './game/health.ts';
 import { Pistol } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
+import { ANIMALS, listAnimals } from './game/animal.ts';
+import type { AnimalConfig } from './game/animal.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const msg = $('msg');
@@ -69,7 +71,7 @@ async function start(): Promise<void> {
   const pistol = new Pistol(scene, physics, character, follow);
   // People and traffic. ?traffic=0&people=0 turns them off; other numbers scale them (0.5 half, 2 double).
   const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
-  const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people') }) : null;
+  const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people'), dogs: amount('dogs') }) : null;
   pistol.onShot = (shot) => {
     // A car of the traffic that is struck speeds off, or its driver runs for it; the others near the shot hurry away.
     if (shot.hit) population?.carShot(shot.hit.collider, shot.from.x, shot.from.z);
@@ -209,6 +211,12 @@ async function start(): Promise<void> {
   // ---------------------------------------------------------------- HUD
   $('district').textContent = `${manifest.district.name.ka} · ${manifest.district.name.en}`;
   $('credits').textContent = `${manifest.credits} Textures: Poly Haven (CC0).`;
+  // Models made on Meshy's free plan are CC BY 4.0: each animal's maker is named here (see public/animals/<id>/animal.json).
+  listAnimals().then(async (list) => {
+    const credits = await Promise.all(Object.values(list).flat().map(async (id) => ((await (await fetch(`${ANIMALS}/${id}/animal.json`)).json()) as AnimalConfig).credit));
+    const named = [...new Set(credits.filter(Boolean))];
+    if (named.length) $('credits').textContent += ` Animals: ${named.join('; ')}.`;
+  }).catch(() => {});
   const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
   const promptEl = $('prompt'), speedEl = $('speed'), promptKey = $('prompt-key'), promptText = $('prompt-text');
   let promptShown = '', ammoShown = '';
@@ -305,7 +313,7 @@ async function start(): Promise<void> {
       spotEl.textContent = `x ${Math.round(p.x)}, y ${Math.round(-p.z)} · facing ${Math.round((((follow.heading * 180) / Math.PI) % 360 + 360) % 360)}°`;
       const info = renderer.info.render;
       const hh = Math.floor(atmosphere.hours), mm = String(Math.round((atmosphere.hours - hh) * 60)).padStart(2, '0');
-      perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.buses} buses, ${population.counts.walkers} people` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
+      perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.buses} buses, ${population.counts.walkers} people, ${population.counts.dogs} dogs` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
     }
   });
 }

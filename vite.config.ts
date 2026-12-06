@@ -12,6 +12,7 @@ export default defineConfig({
         map: resolve(import.meta.dirname, 'tools/map.html'),
         bench: resolve(import.meta.dirname, 'tools/bench.html'),
         character: resolve(import.meta.dirname, 'tools/character.html'),
+        animal: resolve(import.meta.dirname, 'tools/animal.html'),
       },
     },
   },

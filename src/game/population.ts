@@ -20,15 +20,18 @@ import { Blood } from './blood.ts';
 import { CAR_SHAPES, CAR_SIZE, Cars } from './cars.ts';
 import type { CarParts } from './cars.ts';
 import type { Character } from './character.ts';
+import { listAnimals } from './animal.ts';
 import { Crowd } from './crowd.ts';
 import { gap } from './driving.ts';
 import type { Driving } from './driving.ts';
 import { randomStream } from './instancing.ts';
 import { BEAMS, nightAmount, setBeam } from './light.ts';
 import type { Nav } from './nav.ts';
+import { Pack } from './pack.ts';
 import { ALIGHT, BOARD, DOWN, FLOORED, PeopleSim } from './peopleSim.ts';
 import type { Hazard, Walker } from './peopleSim.ts';
 import type { Physics } from './physics.ts';
+import { Strays } from './strays.ts';
 import { TrafficSim } from './trafficSim.ts';
 import type { Car, Obstacle } from './trafficSim.ts';
 import { Vehicle } from './vehicle.ts';
@@ -38,10 +41,14 @@ export interface PopulationOptions {
   /** How much traffic and how many people, against the usual amount: 0 for none, 1 as designed, 2 for twice as much. */
   traffic: number;
   people: number;
+  /** Stray dogs, the same way. */
+  dogs: number;
 }
 
 /** Cars and walkers around the player at the busiest hour. */
 const CARS = 40, WALKERS = 70;
+/** Stray dogs around the player, at any hour. */
+const DOGS = 12;
 /** The nearest cars are solid; the rest are only drawn. */
 const SOLID = 10, SOLID_RANGE = 45;
 /** Cars and people this near have their height taken from the real ground under them. */
@@ -77,6 +84,9 @@ export class Population {
   /** The traffic lights that are drawn (step 7.5). */
   readonly lights: SignalHeads | null;
   crowd: Crowd | null = null;
+  /** The stray dogs (pets), and their drawing once the dog model has been loaded. */
+  readonly strays: Strays | null;
+  pack: Pack | null = null;
   /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
   pistolRaised: number | null = null;
   private readonly blood: Blood;
@@ -118,6 +128,9 @@ export class Population {
     const random = randomStream(Math.floor(Math.random() * 1e9));
     this.traffic = options.traffic > 0 ? new TrafficSim(nav, random) : null;
     this.people = options.people > 0 ? new PeopleSim(nav, this.traffic, random) : null;
+    this.strays = options.dogs > 0 ? new Strays(nav, random) : null;
+    // People step round the dogs sitting on the walkways (the list is the dogs' own, kept up to date).
+    if (this.people && this.strays) this.people.others = this.strays.dogs;
     this.buses = this.traffic && nav.routes.length ? new BusService(nav, this.traffic, random) : null;
     if (this.buses) world.life.cars.addBuses(scene, this.buses.signs);
     this.lights = this.traffic ? new SignalHeads(scene, nav) : null;
@@ -129,6 +142,11 @@ export class Population {
     }
     // People appear once their poses have been worked out.
     this.blood = new Blood(scene, physics);
+    if (this.strays) {
+      listAnimals()
+        .then((list) => (list.dog?.length ? Pack.create(scene, list.dog[0]) : null))
+        .then((pack) => { this.pack = pack; }, (e) => console.warn('No dogs: the dog model could not be made ready.', e));
+    }
     if (this.people) Crowd.create(scene).then((crowd) => { this.crowd = crowd; if (this.people) { this.people.stagger = crowd.stagger; this.people.fallTime = crowd.fallTime; } }, (e) => console.warn('No pedestrians: the crowd could not be made.', e));
   }
 
@@ -204,6 +222,16 @@ export class Population {
       this.stand(people.walkers, px, py);
       this.crowd?.draw(people.walkers, camera, this.time);
       if (this.crowd) this.blood.update(people.walkers, this.crowd, this.time, p.x, p.z);
+    }
+    const strays = this.strays;
+    if (strays && this.pack) {
+      strays.player = onFoot ? { x: px, y: py } : null;
+      strays.dangers = hazards;
+      const hidden = unseen(80);
+      strays.populate(px, py, Math.round(DOGS * this.options.dogs), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 6);
+      strays.update(dt);
+      this.sit(px, py);
+      this.pack.draw(strays.dogs, camera, this.time);
     }
     this.first = false;
   }
@@ -434,6 +462,7 @@ export class Population {
   shot(x: number, z: number): void {
     this.people?.alarm(x, -z);
     this.traffic?.alarm(x, -z);
+    this.strays?.alarm(x, -z);
   }
 
   /** The real ground can be a hand's breadth off the map file's height (a kerb, a bridge deck): nearby cars are set on it. */
@@ -455,6 +484,15 @@ export class Population {
       if ((w.id + this.tick) % 2 || Math.abs(w.x - px) > GROUNDED || Math.abs(w.y - py) > GROUNDED) continue;
       const hit = this.physics.raycast(w.x, w.z + w.lift + 1.2, -w.y, 0, -1, 0, 3, undefined, true);
       if (hit !== null) w.lift += (1.2 - hit) * 0.5;
+    }
+  }
+
+  /** Sets the nearby dogs on the real ground: a walkway's height can be a kerb's height off it. */
+  private sit(px: number, py: number): void {
+    for (const d of this.strays!.dogs) {
+      if ((d.id + this.tick) % 4 || Math.abs(d.x - px) > GROUNDED || Math.abs(d.y - py) > GROUNDED) continue;
+      const hit = this.physics.raycast(d.x, d.z + 1.2, -d.y, 0, -1, 0, 3, undefined, true);
+      if (hit !== null) d.z += (1.2 - hit) * 0.5;
     }
   }
 
@@ -514,8 +552,8 @@ export class Population {
   }
 
   /** For the line of figures on screen. */
-  get counts(): { cars: number; walkers: number; buses: number } {
+  get counts(): { cars: number; walkers: number; buses: number; dogs: number } {
     const buses = this.traffic?.cars.reduce((n, c) => n + (c.line ? 1 : 0), 0) ?? 0;
-    return { cars: (this.traffic?.cars.length ?? 0) - buses, walkers: this.people?.walkers.length ?? 0, buses };
+    return { cars: (this.traffic?.cars.length ?? 0) - buses, walkers: this.people?.walkers.length ?? 0, buses, dogs: this.pack ? (this.strays?.dogs.length ?? 0) : 0 };
   }
 }

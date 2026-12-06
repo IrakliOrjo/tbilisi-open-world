@@ -158,6 +158,8 @@ export class Nav {
   private readonly laneCells = new Map<string, { line: number; s: number; weight: number }[]>();
   private readonly pathCells = new Map<string, { line: number; s: number; weight: number }[]>();
   private readonly crossingCells = new Map<string, { line: number; s: number; weight: number }[]>();
+  /** A point every metre along every lane, by 4 m square: made the first time `fromLanes` is asked. */
+  private laneMarks: Map<string, number[]> | null = null;
 
   constructor(file: NavFile, points: Float32Array) {
     const L = file.lanes, P = file.paths;
@@ -399,6 +401,28 @@ export class Nav {
    * ones more often than an even spread would give. Null when the try lands
    * nowhere; the caller tries again next time.
    */
+  /** How far a point (map metres) is from the middle of the nearest lane on its level, up to `within` (returned when none is nearer). */
+  fromLanes(x: number, y: number, z: number, within: number): number {
+    let marks = this.laneMarks;
+    if (!marks) {
+      marks = this.laneMarks = new Map();
+      const L = this.lanes, at: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
+      for (let l = 0; l < L.count; l++) for (let s = 0; s <= L.length[l]; s += 1) {
+        const p = L.at(l, s, at), key = `${Math.floor(p.x / 4)},${Math.floor(p.y / 4)}`;
+        let list = marks.get(key);
+        if (!list) marks.set(key, (list = []));
+        list.push(p.x, p.y, p.z);
+      }
+    }
+    let best = within;
+    const reach = Math.ceil(within / 4);
+    for (let a = Math.floor(x / 4) - reach; a <= Math.floor(x / 4) + reach; a++) for (let b = Math.floor(y / 4) - reach; b <= Math.floor(y / 4) + reach; b++) {
+      const list = marks.get(`${a},${b}`);
+      if (list) for (let i = 0; i < list.length; i += 3) if (Math.abs(list[i + 2] - z) < 3) best = Math.min(best, Math.hypot(list[i] - x, list[i + 1] - y));
+    }
+    return best;
+  }
+
   randomSpot(lanes: boolean, x: number, y: number, near: number, far: number, random: () => number, out: Spot): { line: number; s: number } | null {
     const cells = lanes ? this.laneCells : this.pathCells, lines = lanes ? this.lanes : this.paths;
     const angle = random() * Math.PI * 2, r = near + random() * (far - near);

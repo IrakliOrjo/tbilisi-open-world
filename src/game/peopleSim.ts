@@ -122,6 +122,8 @@ export class PeopleSim {
   threat: { x: number; y: number; heading: number } | null = null;
   /** Do people step round each other (step 8.10)? Switched off only by the checks, to compare. */
   stepRound = true;
+  /** Set by the game each frame: things that sit still on the walkways (the stray dogs), stepped round like someone standing. Map metres. */
+  others: readonly { x: number; y: number; z: number }[] = [];
   /** How many people have been set running, for the checks. */
   frightened = 0;
   /** How many people have fallen, for the checks; and how long the stagger after a hit lasts, seconds. */
@@ -678,6 +680,17 @@ export class PeopleSim {
       const way = facing < -0.3 ? (right > 0.12 ? -1 : 1) : right >= 0 ? -1 : 1;
       // (Measured from where they stand now, which already has the step so far in it.)
       to = Math.max(-0.9, Math.min(0.9, w.dodge + way * Math.max(0, 0.62 - way * -right) * (facing < -0.3 ? 0.6 : 1)));
+      found = true;
+    }
+    // A dog sitting at the side of the way is gone round on its freer side, as someone standing would be.
+    for (const o of this.others) {
+      const ox = o.x - w.x, oy = o.y - w.y;
+      if (Math.abs(ox) > 2.6 || Math.abs(oy) > 2.6 || Math.abs(o.z - w.z) > 1.5) continue;
+      const ahead = ox * sin + oy * cos, right = ox * cos - oy * sin;
+      if (ahead < 0.05 || ahead >= near || Math.abs(right) > 0.62) continue;
+      near = ahead;
+      const way = right >= 0 ? -1 : 1;
+      to = Math.max(-0.9, Math.min(0.9, w.dodge + way * Math.max(0, 0.62 - way * -right)));
       found = true;
     }
     const d = to - w.dodge, most = (found ? 1.6 : 0.5) * dt;

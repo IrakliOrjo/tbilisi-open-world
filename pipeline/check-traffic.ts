@@ -7,6 +7,8 @@
 // PANIC=20 fires a shot beside one of the walkers every 20 simulated seconds, so that the people round it run (step 8.4)
 // and the drivers near it speed off; the nearest car is struck as well, and if it is standing its driver leaves it in the road (step 8.7).
 // CALM=1 with PANIC leaves the drivers out of it, to compare. SHOW=1 lists every overlap, walker hit and miscounted crossing.
+// Stray dogs (pets) sit on the walkways as in the game: it reports how often a walker is inside one, and any dog put down
+// near a lane, where cars would run through it. DOGS=0 leaves them out.
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +16,7 @@ import { BusService } from '../src/game/buses.ts';
 import { Nav } from '../src/game/nav.ts';
 import type { NavFile } from '../src/game/nav.ts';
 import { ALIGHT, BOARD, DOWN, PeopleSim, WAIT } from '../src/game/peopleSim.ts';
+import { Strays } from '../src/game/strays.ts';
 import { TrafficSim } from '../src/game/trafficSim.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,9 +28,12 @@ let seed = Number(process.env.SEED ?? 7);
 const random = (): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const places = manifest.places.map((p): [string, number, number] => [p.name, p.x, p.y]);
 const PANIC = Number(process.env.PANIC ?? 0);
-const minutes = Number(process.argv[2] ?? 10), CARS = Number(process.argv[3] ?? 45), PEOPLE = Number(process.argv[4] ?? 80);
+const minutes = Number(process.argv[2] ?? 10), CARS = Number(process.argv[3] ?? 45), PEOPLE = Number(process.argv[4] ?? 80), DOGS = Number(process.env.DOGS ?? 12);
 for (const [name, px, py] of places) {
-  const traffic = new TrafficSim(nav, random), people = new PeopleSim(nav, traffic, random), buses = new BusService(nav, traffic, random);
+  const traffic = new TrafficSim(nav, random), people = new PeopleSim(nav, traffic, random), buses = new BusService(nav, traffic, random), strays = new Strays(nav, random);
+  people.others = strays.dogs;
+  let dogsPut = 0, dogsInRoad = 0, nearestLane = Infinity, intoDogs = 0, dogLooks = 0;
+  const dogsSeen = new Set<number>();
   if (process.env.NOSTEP) people.stepRound = false;
   let through = 0, uprights = 0;
   buses.update(0, px, py, 12, () => true);
@@ -59,6 +65,7 @@ for (const [name, px, py] of places) {
       // Beside somebody, wherever they are: the middle of the place soon has nobody left to frighten.
       const w = people.walkers[Math.floor(random() * people.walkers.length)];
       people.alarm(w.x + 2, w.y);
+      strays.alarm(w.x + 2, w.y);
       // Every other time that walker is hit as well (step 8.5): in the body, so they fall, or in a leg. The cars go
       // round whoever lies in the road; a body is taken away after a minute, as it is in the game once out of sight.
       if (Math.floor(f / Math.round(PANIC * 30)) % 2 === 0) people.hit(w, random() < 0.6 ? 'torso' : 'leg', w.x + 2, w.y);
@@ -88,9 +95,19 @@ for (const [name, px, py] of places) {
     // As in the game: nobody drives round something over the people a bus has let off on an island.
     traffic.bystanders = people.walkers.filter((w) => w.state === ALIGHT || w.state === BOARD).map((w) => ({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 }));
     traffic.crossers = people.inTheRoad();
+    strays.populate(px, py, DOGS, (x, y) => Math.hypot(x - px, y - py) > 40);
+    strays.update(dt);
     traffic.update(dt);
     people.update(dt);
     ms += performance.now() - t0;
+    for (const d of strays.dogs) if (!dogsSeen.has(d.id)) {
+      dogsSeen.add(d.id);
+      dogsPut++;
+      const lane = nav.fromLanes(d.x, d.y, d.z, 50);
+      nearestLane = Math.min(nearestLane, lane);
+      // Half a lane is about 1.6 m, and a car's side mirror reaches a little past it.
+      if (lane < 2.2) { dogsInRoad++; if (process.env.SHOW) console.log(`    dog #${d.id} put down ${lane.toFixed(1)} m from the middle of a lane, at ${d.x.toFixed(0)}, ${d.y.toFixed(0)}`); }
+    }
     for (const c of traffic.cars) if (c.arrived) halts++;
     maxCars = Math.max(maxCars, traffic.cars.length);
     if (f % 15) continue;
@@ -139,6 +156,9 @@ for (const [name, px, py] of places) {
       if (w.state === DOWN || w.stop >= 0 || w.state === BOARD || w.state === ALIGHT) continue;
       uprights++;
       for (const o of people.walkers) if (o !== w && o.state !== DOWN && o.stop < 0 && Math.abs(o.x - w.x) < 0.35 && Math.abs(o.y - w.y) < 0.35 && Math.hypot(o.x - w.x, o.y - w.y) < 0.35) { through++; break; }
+      // A sitting dog is about 0.3 m across: a walker's middle nearer than 0.35 m to it is walking through it.
+      dogLooks++;
+      for (const d of strays.dogs) if (Math.abs(d.z - w.z) < 1.5 && Math.hypot(d.x - w.x, d.y - w.y) < 0.35) { intoDogs++; break; }
     }
     for (const w of people.walkers) {
       if (!Number.isFinite(w.x + w.y + w.z + w.heading)) nan++;
@@ -160,6 +180,7 @@ for (const [name, px, py] of places) {
   console.log(`${''.padEnd(24)} lights: cars stood at red ${(100 * redFrames / n).toFixed(1)}% of the time, the longest wait ${maxRed.toFixed(0)} s`);
   // Step 8.8: a walker a traffic car runs into is pushed aside or knocked down. Every one of these is a fault of the traffic.
   console.log(`${''.padEnd(24)} walkers inside one another ${(100 * through / Math.max(1, uprights)).toFixed(2)}% of the time${people.stepRound ? '' : ' (stepping round switched off)'}`);
+  if (DOGS > 0) console.log(`${''.padEnd(24)} dogs: ${dogsPut} put down, ${strays.dogs.length} at the end · in the road ${dogsInRoad} (nearest ${nearestLane.toFixed(1)} m from a lane's middle) · walkers inside a dog ${(100 * intoDogs / Math.max(1, dogLooks)).toFixed(2)}% of the time · frightened ${strays.frightened}, gone after it ${strays.left}`);
   if (people.knocked > 0) console.log(`${''.padEnd(24)} knocked down by traffic cars: ${people.knocked}, of whom ${people.killed} did not get up`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} fright: a shot every ${PANIC} s; ${people.frightened} people set running, ${(100 * running / Math.max(1, wn)).toFixed(1)}% of walkers running at any time; ${people.fallen} fell, cars drove over a body ${over} times`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} drivers: ${fled} cars struck on the move sped off (${(100 * fleeing / Math.max(1, n)).toFixed(1)}% of cars hurrying at any time); ${drivers} left their cars standing in the road and ran`);
