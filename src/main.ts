@@ -10,6 +10,7 @@ import { Inspector } from './game/inspect.ts';
 import { Mannequin } from './game/mannequin.ts';
 import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
+import { Pistol } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
 
@@ -63,6 +64,7 @@ async function start(): Promise<void> {
   const follow = new FollowCamera(camera);
   follow.eye = character.eyeHeight;
   const driving = new Driving(scene, physics, world, character, follow);
+  const pistol = new Pistol(scene, physics, character, follow);
   // People and traffic. ?traffic=0&people=0 turns them off; other numbers scale them (0.5 half, 2 double).
   const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people') }) : null;
@@ -120,10 +122,13 @@ async function start(): Promise<void> {
     if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
     if (e.code === 'KeyE' && !e.repeat) void identify();
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
+    if (e.code === 'KeyQ' && !e.repeat && driving.stage === 'foot') pistol.toggle();
+    if (e.code === 'KeyR' && !e.repeat) pistol.reload();
     if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
     if (e.code === 'KeyH') {
       hudVisible = !hudVisible;
       $('hud').hidden = $('help').hidden = $('aim').hidden = !hudVisible;
+      ammoShown = '?';
     }
     const n = Number(e.key);
     if (n >= 1 && n <= manifest.places.length) {
@@ -132,13 +137,23 @@ async function start(): Promise<void> {
     }
   });
   window.addEventListener('keyup', (e) => held.delete(e.code));
-  window.addEventListener('blur', () => held.clear());
+  window.addEventListener('blur', () => { held.clear(); pistol.wantAim = false; });
   canvas.addEventListener('click', () => {
     if (document.pointerLockElement !== canvas) void canvas.requestPointerLock();
   });
+  // The left button fires and the right one aims, once the mouse belongs to the game; before that, dragging looks around.
   let dragging = false;
-  canvas.addEventListener('mousedown', () => (dragging = true));
-  window.addEventListener('mouseup', () => (dragging = false));
+  canvas.addEventListener('mousedown', (e) => {
+    const locked = document.pointerLockElement === canvas;
+    if (e.button === 2) pistol.wantAim = true;
+    else if (e.button === 0 && locked && pistol.drawn) pistol.trigger(camera);
+    else if (e.button === 0) dragging = true;
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 2) pistol.wantAim = false;
+    else dragging = false;
+  });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('mousemove', (e) => {
     if (document.pointerLockElement === canvas || dragging) follow.rotate(e.movementX * 0.0026, e.movementY * 0.0026);
   });
@@ -162,7 +177,9 @@ async function start(): Promise<void> {
   $('credits').textContent = `${manifest.credits} Textures: Poly Haven (CC0).`;
   const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
   const promptEl = $('prompt'), speedEl = $('speed'), promptKey = $('prompt-key'), promptText = $('prompt-text');
-  let promptShown = '';
+  let promptShown = '', ammoShown = '';
+  const ammoEl = $('ammo'), aimEl = $('aim');
+  const FOV = camera.fov;
   $('views').replaceChildren(...manifest.places.map((v, i) => {
     const b = document.createElement('button');
     b.textContent = `${i + 1} ${v.name}`;
@@ -171,7 +188,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -197,8 +214,12 @@ async function start(): Promise<void> {
     population?.update(dt, camera);
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
+    pistol.update(dt, driving.stage === 'foot');
     const inCar = driving.stage === 'driving' || driving.stage === 'in';
     follow.update(dt, driving.focus, physics, inCar ? driving.car!.collider : character.collider, (x, z) => world.heightAt(x, z), inCar);
+    // Aiming narrows the view a little.
+    const fov = FOV - 13 * follow.aim;
+    if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
     atmosphere.update(camera);
     world.life.update(camera.position);
     renderer.render(scene, camera);
@@ -217,6 +238,16 @@ async function start(): Promise<void> {
       speedEl.hidden = !speed;
       promptKey.hidden = promptText.hidden = !offer;
       promptText.textContent = offer;
+    }
+
+    // The crosshair and the rounds left, while the pistol is out.
+    const ammo = !pistol.drawn || !hudVisible ? '' : pistol.reloading ? 'reloading' : `${pistol.rounds} / ${pistol.magazine}`;
+    if (ammo !== ammoShown) {
+      ammoShown = ammo;
+      ammoEl.hidden = !ammo;
+      ammoEl.textContent = ammo;
+      ammoEl.classList.toggle('empty', pistol.rounds === 0 && !pistol.reloading);
+      aimEl.classList.toggle('cross', pistol.drawn);
     }
 
     frames++;

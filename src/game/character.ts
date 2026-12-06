@@ -41,6 +41,8 @@ export class Character {
   facing = 0;
   /** Multiplies walking and running speed: above 1 is for getting around the map quickly while checking it. */
   speedScale = 1;
+  /** While set (radians clockwise from north), the character faces this way whichever way it walks, and does not run: it is aiming. */
+  aimHeading: number | null = null;
   readonly state: CharacterState = { speed: 0, running: false, grounded: true, verticalSpeed: 0 };
   readonly visual: CharacterVisual;
   /** Height of the eyes above the feet, for the camera to look at. */
@@ -106,7 +108,8 @@ export class Character {
     let wx = sin * input.forward + cos * input.right, wz = -cos * input.forward + sin * input.right;
     const wl = Math.hypot(wx, wz);
     const moving = wl > 0.01;
-    const top = (input.run ? RUN : WALK) * this.speedScale;
+    const run = input.run && this.aimHeading === null;
+    const top = (run ? RUN : WALK) * this.speedScale;
     if (moving) { wx = (wx / wl) * top; wz = (wz / wl) * top; } else { wx = wz = 0; }
     const blend = Math.min(1, (ACCEL * this.speedScale * dt) / Math.max(1, top));
     v.x += (wx - v.x) * blend;
@@ -142,7 +145,10 @@ export class Character {
     }
     this.body.setNextKinematicTranslation({ x: p.x, y: p.y + this.center, z: p.z });
 
-    if (moving && ground !== 'pending') {
+    if (this.aimHeading !== null) {
+      const d = this.aimHeading - this.facing;
+      this.facing += Math.atan2(Math.sin(d), Math.cos(d)) * Math.min(1, 20 * dt);
+    } else if (moving && ground !== 'pending') {
       const want = Math.atan2(wx, -wz);
       let d = want - this.facing;
       d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -150,7 +156,7 @@ export class Character {
     }
     const s = this.state;
     s.speed = Math.hypot(v.x, v.z);
-    s.running = input.run && moving;
+    s.running = run && moving;
     s.grounded = grounded;
     s.verticalSpeed = v.y;
     this.visual.update(dt, s);

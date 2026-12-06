@@ -12,6 +12,10 @@ export class FollowCamera {
   distance = 4.6;
   /** Height above the character's feet that the camera looks at. */
   eye = 1.55;
+  /** Set while the player aims: the camera comes in close over the right shoulder. */
+  aiming = false;
+  /** How far the camera has moved to the aiming view, 0–1. */
+  aim = 0;
   private current = 4.6;
   private readonly target = new THREE.Vector3();
   /** Seconds since the player last turned the camera by hand. */
@@ -58,7 +62,9 @@ export class FollowCamera {
   update(dt: number, feet: THREE.Vector3, physics: Physics, exclude: Collider, floorAt: (x: number, z: number) => number, throughProps = false): void {
     this.untouched += dt;
     this.eyeNow += (this.eye - this.eyeNow) * Math.min(1, 6 * dt);
-    this.target.set(feet.x, feet.y + this.eyeNow, feet.z);
+    this.aim += ((this.aiming ? 1 : 0) - this.aim) * Math.min(1, 12 * dt);
+    const side = 0.6 * this.aim;
+    this.target.set(feet.x + Math.cos(this.heading) * side, feet.y + this.eyeNow + 0.08 * this.aim, feet.z + Math.sin(this.heading) * side);
     if (this.handover) {
       this.offset.add(this.last).sub(this.target);
       this.handover = false;
@@ -69,13 +75,19 @@ export class FollowCamera {
     const ch = Math.cos(this.heading), sh = Math.sin(this.heading), ct = Math.cos(this.tilt), st = Math.sin(this.tilt);
     // Direction from the target back to the camera.
     const dx = -sh * ct, dy = st, dz = ch * ct;
-    const hit = physics.raycast(this.target.x, this.target.y, this.target.z, dx, dy, dz, this.distance + 0.3, exclude, throughProps);
-    const allowed = hit === null ? this.distance : Math.max(0.5, hit - 0.3);
+    const distance = this.distance + (Math.min(this.distance, 2) - this.distance) * this.aim;
+    const hit = physics.raycast(this.target.x, this.target.y, this.target.z, dx, dy, dz, distance + 0.3, exclude, throughProps);
+    const allowed = hit === null ? distance : Math.max(0.5, hit - 0.3);
     // Pull in at once, ease back out.
     this.current = allowed < this.current ? allowed : this.current + (allowed - this.current) * Math.min(1, 4 * dt);
     const c = this.camera.position;
     c.set(this.target.x + dx * this.current, this.target.y + dy * this.current, this.target.z + dz * this.current);
     c.y = Math.max(c.y, floorAt(c.x, c.z) + 0.25);
     this.camera.lookAt(this.target);
+  }
+
+  /** How far the camera sits from what it looks at just now. */
+  get reach(): number {
+    return this.current;
   }
 }

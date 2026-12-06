@@ -1,0 +1,267 @@
+// Step 8.2: the pistol. Drawing it, aiming over the shoulder, firing, the
+// marks the bullets leave and the magazine. What a bullet does to people and
+// to traffic comes in later steps; they listen through `onShot`.
+import * as THREE from 'three/webgpu';
+import type { Character } from './character.ts';
+import { Figure } from './figure/load.ts';
+import type { FollowCamera } from './followCamera.ts';
+import type { Collider, Physics } from './physics.ts';
+
+const MAGAZINE = 12;
+/** Seconds between two shots: as fast as a finger pulls a trigger. */
+const BETWEEN_SHOTS = 0.16;
+const RANGE = 400;
+const MARKS = 256;
+/** How far a shot may stray, radians: aimed, and fired without raising the pistol to the eye first. */
+const SPREAD_AIMED = 0.002, SPREAD_HIP = 0.02;
+
+export interface Shot {
+  /** Where the bullet left the pistol and where it stopped. */
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  /** The way it flew. */
+  direction: THREE.Vector3;
+  /** What it struck, if anything within range. */
+  hit: { collider: Collider; normal: THREE.Vector3 } | null;
+}
+
+/** A plain pistol with no maker's marks: a slide and a grip. Its barrel points along -z, the grip hangs down. */
+function pistolModel(): THREE.Group {
+  const g = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.45, metalness: 0.5 });
+  const grip = new THREE.MeshStandardMaterial({ color: 0x241f1b, roughness: 0.8, metalness: 0 });
+  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.027, 0.033, 0.185), steel);
+  slide.position.set(0, 0.018, -0.045);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.016, 0.12), steel);
+  frame.position.set(0, -0.004, -0.03);
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.105, 0.042), grip);
+  handle.position.set(0, -0.058, 0.03);
+  handle.rotation.x = 0.24;
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.006, 0.05), steel);
+  guard.position.set(0, -0.04, -0.03);
+  g.add(slide, frame, handle, guard);
+  g.traverse((o) => { o.castShadow = true; });
+  return g;
+}
+
+export class Pistol {
+  /** In the hand, as opposed to put away. */
+  drawn = false;
+  /** Rounds left in the magazine. */
+  rounds = MAGAZINE;
+  readonly magazine = MAGAZINE;
+  /** The player is holding the aim button. */
+  wantAim = false;
+  /** Called for every shot fired, after its mark is made. */
+  onShot: ((shot: Shot) => void) | null = null;
+  /** Shots fired since the game began. */
+  fired = 0;
+
+  private readonly model = pistolModel();
+  private readonly figure: Figure | null;
+  private cooldown = 0;
+  private reloadLeft = 0;
+  /** Seconds the pistol stays raised after a shot fired without aiming. */
+  private raised = 0;
+
+  private readonly marks: THREE.InstancedMesh;
+  private nextMark = 0;
+  /** Marks on things that move (cars): where they sit on the body they were made on. */
+  private readonly riding = new Map<number, { body: number; local: THREE.Matrix4 }>();
+  private readonly tracer: THREE.Mesh;
+  private readonly flash: THREE.Mesh;
+  private tracerLeft = 0;
+
+  private readonly physics: Physics;
+  private readonly character: Character;
+  private readonly follow: FollowCamera;
+
+  constructor(scene: THREE.Scene, physics: Physics, character: Character, follow: FollowCamera) {
+    this.physics = physics;
+    this.character = character;
+    this.follow = follow;
+    this.figure = character.visual instanceof Figure ? character.visual : null;
+    this.model.visible = false;
+    scene.add(this.model);
+
+    const dark = new THREE.MeshBasicMaterial({ color: 0x0c0c0d, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    this.marks = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 10), dark, MARKS);
+    this.marks.count = 0;
+    this.marks.frustumCulled = false;
+    scene.add(this.marks);
+
+    const bright = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.4, 1.2), transparent: true, opacity: 0.7, depthWrite: false });
+    this.tracer = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), bright);
+    this.flash = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), bright);
+    this.tracer.visible = this.flash.visible = false;
+    this.tracer.frustumCulled = false;
+    scene.add(this.tracer, this.flash);
+  }
+
+  get reloading(): boolean {
+    return this.reloadLeft > 0;
+  }
+
+  /** Raised to the eye: the aim button is held, or a shot was just fired from the hip. */
+  get aiming(): boolean {
+    return this.drawn && (this.wantAim || this.raised > 0);
+  }
+
+  /** Draws the pistol, or puts it away. */
+  toggle(): void {
+    this.drawn = !this.drawn;
+    if (!this.drawn) this.putAway();
+  }
+
+  putAway(): void {
+    this.drawn = false;
+    this.raised = 0;
+    this.reloadLeft = 0;
+  }
+
+  reload(): void {
+    if (!this.drawn || this.reloadLeft > 0 || this.rounds === MAGAZINE) return;
+    this.reloadLeft = this.figure?.animator.reload() ?? 1.2;
+  }
+
+  /** The trigger is pulled. `camera` is the view the player aims through. */
+  trigger(camera: THREE.Camera): void {
+    if (!this.drawn || this.cooldown > 0 || this.reloadLeft > 0) return;
+    if (this.rounds === 0) { this.reload(); return; }
+    this.rounds--;
+    this.fired++;
+    this.cooldown = BETWEEN_SHOTS;
+    this.raised = 0.7;
+    this.figure?.animator.fire();
+
+    // The bullet goes where the middle of the screen points, starting level with the character so that
+    // nothing between the camera and the character's back can stop it.
+    const dir = camera.getWorldDirection(new THREE.Vector3());
+    const spread = this.wantAim ? SPREAD_AIMED : SPREAD_HIP;
+    const up = new THREE.Vector3(0, 1, 0), right = new THREE.Vector3().crossVectors(dir, up).normalize();
+    up.crossVectors(right, dir);
+    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
+    dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
+    const origin = camera.position.clone().addScaledVector(dir, this.follow.reach);
+    const hit = this.physics.raycastHit(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, RANGE, this.character.collider);
+    const to = origin.clone().addScaledVector(dir, hit ? hit.distance : RANGE);
+    const normal = hit ? new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z) : null;
+    if (hit && normal) this.mark(to, normal, hit.collider);
+
+    // The streak and the flash, seen for a moment.
+    const from = this.muzzle();
+    const length = from.distanceTo(to);
+    // The streak starts a little way out, so it does not fill the view of a camera just behind the pistol.
+    const start = from.clone().lerp(to, Math.min(0.5, 1.5 / Math.max(length, 0.01)));
+    this.tracer.position.copy(start).lerp(to, 0.5);
+    this.tracer.lookAt(to);
+    this.tracer.scale.set(0.007, 0.007, start.distanceTo(to));
+    this.flash.position.copy(from);
+    this.tracer.visible = this.flash.visible = true;
+    this.tracerLeft = 0.04;
+
+    // The kick.
+    this.follow.rotate((Math.random() - 0.5) * 0.006, -0.011);
+    this.onShot?.({ from, to, direction: dir, hit: hit && normal ? { collider: hit.collider, normal } : null });
+  }
+
+  /** Each frame, after the character has moved. `onFoot` is false in a car or getting into one. */
+  update(dt: number, onFoot: boolean): void {
+    if (!onFoot && this.drawn) this.putAway();
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    this.raised = Math.max(0, this.raised - dt);
+    if (this.reloadLeft > 0) {
+      this.reloadLeft -= dt;
+      if (this.reloadLeft <= 0) { this.reloadLeft = 0; this.rounds = MAGAZINE; }
+    }
+    const aiming = this.aiming;
+    this.follow.aiming = this.drawn && this.wantAim;
+    this.character.aimHeading = aiming ? this.follow.heading : null;
+    const animator = this.figure?.animator;
+    if (animator) {
+      animator.armed = this.drawn;
+      animator.aiming = aiming;
+      // The camera looks down on the character from above its eye line: tilt up is aim down.
+      animator.pitch = Math.max(-1, Math.min(1, -(this.follow.tilt - 0.08) / 0.8));
+    }
+    this.hold();
+
+    if (this.tracerLeft > 0) {
+      this.tracerLeft -= dt;
+      if (this.tracerLeft <= 0) this.tracer.visible = this.flash.visible = false;
+    }
+    // Marks on cars go where the cars go.
+    if (this.riding.size > 0) {
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+      for (const [index, mark] of this.riding) {
+        const body = this.physics.world.getRigidBody(mark.body);
+        if (!body) { this.marks.setMatrixAt(index, m.makeScale(0, 0, 0)); this.riding.delete(index); continue; }
+        const t = body.translation(), r = body.rotation();
+        m.compose(p.set(t.x, t.y, t.z), q.set(r.x, r.y, r.z, r.w), one).multiply(mark.local);
+        this.marks.setMatrixAt(index, m);
+      }
+      this.marks.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /** Where the bullet leaves the barrel. */
+  private muzzle(): THREE.Vector3 {
+    if (this.model.visible) return this.model.localToWorld(new THREE.Vector3(0, 0.018, -0.15));
+    const p = this.character.position, f = this.character.facing;
+    return new THREE.Vector3(p.x + Math.sin(f) * 0.5, p.y + this.character.eyeHeight * 0.85, p.z - Math.cos(f) * 0.5);
+  }
+
+  /** Puts the pistol in the character's right hand. */
+  private hold(): void {
+    const hand = this.figure?.rig.humanoid?.right;
+    this.model.visible = this.drawn && !!hand;
+    if (!this.model.visible || !hand) return;
+    this.figure!.object.updateMatrixWorld(true);
+    const at = (b: THREE.Object3D): THREE.Vector3 => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
+    const wrist = at(hand.hand);
+    const first = hand.fingers.index?.[0] ?? hand.fingers.middle?.[0], last = hand.fingers.little?.[0] ?? hand.fingers.ring?.[0];
+    let forward: THREE.Vector3, down: THREE.Vector3;
+    if (first && last && first !== last) {
+      // The knuckles: the barrel runs the way the hand does, the grip down across the palm.
+      const a = at(first), b = at(last);
+      down = b.clone().sub(a).normalize();
+      forward = a.add(b).multiplyScalar(0.5).sub(wrist).normalize();
+    } else {
+      forward = wrist.clone().sub(at(hand.lowerArm)).normalize();
+      down = new THREE.Vector3(0, -1, 0);
+    }
+    // Aimed, the barrel points where the shot will go, whatever the wrist is doing.
+    const k = this.follow.aim;
+    if (k > 0.01) {
+      const ch = Math.cos(this.follow.heading), sh = Math.sin(this.follow.heading), ct = Math.cos(this.follow.tilt), st = Math.sin(this.follow.tilt);
+      forward.lerp(new THREE.Vector3(sh * ct, -st, -ch * ct), k).normalize();
+    }
+    down.addScaledVector(forward, -down.dot(forward)).normalize();
+    const z = forward.clone().negate(), y = down.clone().negate(), x = new THREE.Vector3().crossVectors(y, z);
+    this.model.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    // The web of the thumb sits at the top of the grip.
+    this.model.position.copy(wrist).addScaledVector(forward, 0.07).addScaledVector(y, 0.025).addScaledVector(x, -0.03);
+    this.model.updateMatrixWorld(true);
+  }
+
+  private mark(at: THREE.Vector3, normal: THREE.Vector3, collider: Collider): void {
+    const index = this.nextMark;
+    this.nextMark = (this.nextMark + 1) % MARKS;
+    this.marks.count = Math.max(this.marks.count, index + 1);
+    this.riding.delete(index);
+    const size = 0.028 + Math.random() * 0.014;
+    const m = new THREE.Matrix4().compose(
+      at.clone().addScaledVector(normal, 0.006),
+      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal),
+      new THREE.Vector3(size, size, size),
+    );
+    const body = collider.parent();
+    if (body && !body.isFixed()) {
+      const t = body.translation(), r = body.rotation();
+      const inverse = new THREE.Matrix4().compose(new THREE.Vector3(t.x, t.y, t.z), new THREE.Quaternion(r.x, r.y, r.z, r.w), new THREE.Vector3(1, 1, 1)).invert();
+      this.riding.set(index, { body: body.handle, local: inverse.multiply(m) });
+    }
+    this.marks.setMatrixAt(index, m);
+    this.marks.instanceMatrix.needsUpdate = true;
+  }
+}

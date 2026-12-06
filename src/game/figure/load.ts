@@ -288,7 +288,13 @@ export async function loadFigure(id: string): Promise<Figure> {
   dress(rig.model);
   const bones = rig.humanoid ? [...namedBones(rig.humanoid)].map(([part, b]): [string, string] => [part, fileName(b)]) : null;
   const capsule = { radius: cfg.capsule?.radius ?? 0.3, height: cfg.capsule?.height ?? Math.min(2.1, Math.max(1.2, rig.height * 0.97)) };
-  return new Figure(rig, new Animator(rig.object, motions), {
+  // The bones from the waist up, for motions that take only the arms (holding and aiming a pistol).
+  let upper: Set<string> | undefined;
+  if (rig.humanoid) {
+    upper = new Set();
+    rig.humanoid.spine[0]?.traverse((o) => upper!.add(o.name));
+  }
+  return new Figure(rig, new Animator(rig.object, motions, upper), {
     id, name: cfg.name ?? id, model: cfg.model, height: rig.height, scale: rig.scale, triangles: rig.triangles,
     bones, boneCount: listBones(rig.model).size, states: report, missing: STATES.filter((s) => !motions[s]), notes,
   }, capsule);

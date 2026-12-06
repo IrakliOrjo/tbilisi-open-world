@@ -17,6 +17,9 @@ export const STATES = [
 /** Played through once and held on the last pose, where the rest go round and round. */
 const ONCE = new Set<string>(['jump', 'land', 'enterCar', 'exitCar', 'shoot', 'reload', 'guard', 'jab', 'cross', 'hitChest', 'hitHead', 'die']);
 export type StateName = (typeof STATES)[number];
+/** Played on the body from the waist up only, over whatever the legs are doing. */
+const UPPER = ['pistolIdle', 'aim', 'aimUp', 'aimDown', 'shoot', 'reload'] as const;
+type UpperName = (typeof UPPER)[number];
 
 export interface Motion {
   clip: THREE.AnimationClip;
@@ -51,10 +54,34 @@ export class Animator {
   private landLength = 0;
   private held: StateName | null = null;
   private heldFade = 0.25;
+  /** Pistol in hand (the arms carry it while the legs stand, walk or run). */
+  armed = false;
+  /** Pistol raised to the eye. */
+  aiming = false;
+  /** How high the pistol points: -1 straight down, 0 level, 1 straight up. */
+  pitch = 0;
+  private readonly upper = new Map<UpperName, THREE.AnimationAction>();
+  private armedNow = 0;
+  private aimNow = 0;
+  private shotLeft = 0;
+  private reloadLeft = 0;
+  private reloadLength = 0;
 
-  constructor(root: THREE.Object3D, motions: Motions) {
+  /** `upperBones` names the bones from the waist up; without it the pistol motions cannot be laid over walking. */
+  constructor(root: THREE.Object3D, motions: Motions, upperBones?: Set<string>) {
     this.mixer = new THREE.AnimationMixer(root);
     this.motions = motions;
+    if (upperBones) for (const name of UPPER) {
+      const m = motions[name];
+      if (!m) continue;
+      const tracks = m.clip.tracks.filter((t) => upperBones.has(THREE.PropertyBinding.parseTrackName(t.name).nodeName));
+      if (tracks.length === 0) continue;
+      const action = this.mixer.clipAction(new THREE.AnimationClip(`${m.clip.name} (arms)`, m.clip.duration, tracks));
+      if (ONCE.has(name)) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
+      action.play();
+      action.setEffectiveWeight(0);
+      this.upper.set(name, action);
+    }
     for (const name of STATES) {
       const m = motions[name];
       if (!m) continue;
@@ -97,6 +124,28 @@ export class Animator {
       this.actions.get(name)!.reset().play();
       this.enter('held');
     } else if (this.mode === 'held') this.enter('ground');
+  }
+
+  /** Whether the pistol motions can be played over walking. */
+  get canArm(): boolean {
+    return this.upper.has('aim') || this.upper.has('pistolIdle');
+  }
+
+  /** The kick of a shot. */
+  fire(): void {
+    const a = this.upper.get('shoot');
+    if (!a) return;
+    a.reset().play();
+    this.shotLeft = Math.min(0.3, a.getClip().duration);
+  }
+
+  /** Plays the reload; returns how long it takes, in seconds. */
+  reload(): number {
+    const a = this.upper.get('reload');
+    if (!a) return 1.2;
+    a.reset().play();
+    this.reloadLength = this.reloadLeft = a.getClip().duration;
+    return this.reloadLength;
   }
 
   update(dt: number, s: CharacterState): void {
@@ -156,7 +205,44 @@ export class Animator {
     const k = 1 - Math.exp(-rate * dt);
     for (const [action, w] of this.weight) this.weight.set(action, w + ((this.want.get(action) ?? 0) - w) * k);
     this.apply();
+    this.arms(dt);
     this.mixer.update(dt);
+  }
+
+  /** The pistol: how much of the body above the waist each of its motions gets. */
+  private arms(dt: number): void {
+    if (this.upper.size === 0) return;
+    const on = this.mode !== 'held';
+    this.armedNow += ((this.armed && on ? 1 : 0) - this.armedNow) * Math.min(1, 10 * dt);
+    this.aimNow += ((this.aiming && on ? 1 : 0) - this.aimNow) * Math.min(1, 14 * dt);
+    this.shotLeft = Math.max(0, this.shotLeft - dt);
+    this.reloadLeft = Math.max(0, this.reloadLeft - dt);
+    const share = new Map<UpperName, number>();
+    let left = 1;
+    const give = (name: UpperName, part: number): void => {
+      if (!this.upper.has(name) || part <= 0) return;
+      share.set(name, (share.get(name) ?? 0) + left * part);
+      left *= 1 - part;
+    };
+    if (this.reloadLeft > 0) give('reload', smooth((this.reloadLength - this.reloadLeft) / 0.15) * smooth(this.reloadLeft / 0.2));
+    // The shot clip is drawn for a level pistol: pointing high or low it gets less, or the arms would jump level.
+    if (this.shotLeft > 0) give('shoot', smooth(this.shotLeft / 0.12) * (1 - 0.7 * Math.abs(this.pitch)));
+    const rest = left, up = Math.max(0, this.pitch), down = Math.max(0, -this.pitch);
+    const tilt = (name: UpperName, part: number): void => {
+      if (part <= 0) return;
+      const to = this.upper.has(name) ? name : 'aim';
+      if (this.upper.has(to)) share.set(to, (share.get(to) ?? 0) + rest * this.aimNow * part);
+    };
+    if (this.upper.has('aim')) {
+      tilt('aimUp', up);
+      tilt('aimDown', down);
+      tilt('aim', 1 - up - down);
+      left = rest * (1 - this.aimNow);
+    }
+    if (this.upper.has('pistolIdle')) share.set('pistolIdle', left);
+    // The mixer shares each bone out by weight. For the arms to take nearly all of theirs, they outweigh the rest.
+    const all = 0.97 * this.armedNow, scale = all < 1e-3 ? 0 : all / (1 - all);
+    for (const [name, action] of this.upper) action.setEffectiveWeight(scale * (share.get(name) ?? 0));
   }
 
   /** In words, what is playing: "walk 70% + run 30%". */
