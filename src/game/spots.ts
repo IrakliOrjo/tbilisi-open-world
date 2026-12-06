@@ -7,12 +7,13 @@ export interface StoryPlace { id: string; name: string; x: number; y: number; he
 /**
  * Picked on 7 Dec 2026 from the map, for the user to look over (number keys 7–9 jump there):
  * the courtyard is the treed yard off Abashidze with a row of iron garages on its west side; Tako's garage is
- * the yard behind Abashidze reached by the lane from the east; Vano parks on the road along the top edge of Vake Park.
+ * the yard behind Abashidze reached by the lane from the east; Vano parks at the end of Dariali Lane, where it meets
+ * the park. (The road along the top of the park was the first choice, but no lane a car can take leads to it.)
  */
 export const STORY_PLACES: StoryPlace[] = [
   { id: 'courtyard', name: 'Courtyard bench', x: -2960, y: 1646, heading: 270 },
   { id: 'tako', name: "Tako's garage", x: -2728, y: 1640, heading: 270 },
-  { id: 'vano', name: "Vano's car boot", x: -4100, y: 1591, heading: 270 },
+  { id: 'vano', name: "Vano's car boot", x: -4012, y: 1657, heading: 180 },
 ];
 
 export function storyPlace(id: string): StoryPlace {

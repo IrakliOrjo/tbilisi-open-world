@@ -14,6 +14,8 @@ import { Fists } from './game/fists.ts';
 import { Health } from './game/health.ts';
 import { Money } from './game/money.ts';
 import { Minimap } from './game/minimap.ts';
+import { Markers } from './game/markers.ts';
+import { Router } from './game/route.ts';
 import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
 import type { SaveData } from './game/save.ts';
 import { Actions, STORY_PLACES, storyPlace } from './game/spots.ts';
@@ -67,6 +69,9 @@ async function start(): Promise<void> {
   // The minimap (step 10.3) draws the building outlines too: they come from the same file the E key reads.
   const outlines = await fetch(`/world/${districtId}/${manifest.buildings}`).then((r) => r.json() as Promise<{ outer: number[] }[]>).then((b) => b.map((o) => o.outer), () => []);
   const minimap = new Minimap($<HTMLCanvasElement>('minimap'), world.overview, outlines);
+  // Markers and the line along the streets to one of them (step 10.4).
+  const router = world.nav ? new Router(world.nav) : null;
+  const markers = new Markers(scene, minimap, router, (x, z) => world.heightAt(x, z));
   if (params.has('t')) atmosphere.setTime(Number(params.get('t')));
   // F steps through normal, 4× and 10× speed, for looking over the map quickly. ?speed=6 sets any value.
   const SPEEDS = [1, 4, 10];
@@ -229,6 +234,19 @@ async function start(): Promise<void> {
   // The time of day and the rounds change without a payment: looked at every two seconds.
   window.setInterval(keep, 2000);
 
+  // ?test=money: a marker near the start pays 100 ₾, then the line leads to Vano (the check for Phase 10).
+  if (params.get('test') === 'money') {
+    const vano = storyPlace('vano');
+    const s = manifest.spawn, h = (s.heading * Math.PI) / 180;
+    const test = markers.add({ x: s.x + Math.sin(h) * 25, y: s.y + Math.cos(h) * 25, colour: '#5ad16a', letter: '₾',
+      onReach: () => {
+        money.pay(100, 'test marker');
+        markers.remove(test);
+        markers.lead(markers.list.find((m) => m.letter === 'V') ?? markers.add({ x: vano.x, y: vano.y, colour: '#f2c14e', letter: 'V' }));
+      } });
+    markers.lead(test);
+  }
+
   // ---------------------------------------------------------------- things to do with E
   const actions = new Actions();
   const bench = storyPlace('courtyard');
@@ -337,7 +355,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, markers, router, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -376,6 +394,7 @@ async function start(): Promise<void> {
     if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
     atmosphere.update(camera);
     world.life.update(camera.position);
+    markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);
     if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
     renderer.render(scene, camera);
 
