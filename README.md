@@ -22,7 +22,7 @@ npm run dev              # http://localhost:5173
 
 ## Put it online
 
-The game is hosted on Cloudflare Pages (project `tbilisi-open-world`). `npm run deploy` builds what is
+The game is hosted on Cloudflare (Workers static assets, `wrangler.jsonc`). `npm run deploy` builds what is
 committed on `main` and publishes it as the live site; `npm run deploy -- <branch>` publishes a branch as
 a preview at its own address. Uncommitted work never goes online. The world, textures and stand-in
 character are taken from this checkout's `public/`, so run the pipeline first if it changed.

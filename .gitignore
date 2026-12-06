@@ -8,3 +8,5 @@ public/world/
 public/textures/
 # The stand-in character is downloaded (npm run fetch:character).
 public/characters/standin/
+# Wrangler (npm run deploy) keeps its working files here.
+.wrangler/
