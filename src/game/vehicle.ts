@@ -68,6 +68,10 @@ export class Vehicle {
   steering = 0;
   /** True while nobody is driving: the brakes are on. */
   parked = true;
+  /** A car of the traffic whose driver has left it and which the player has never driven: it is cleared away once out of sight. */
+  abandoned = false;
+  /** The drawn parts, as they were handed in. */
+  readonly parts: VehicleParts;
   private readonly physics: Physics;
   private readonly controller: RAPIER.DynamicRayCastVehicleController;
   private readonly wheels: THREE.Object3D[];
@@ -85,6 +89,7 @@ export class Vehicle {
   /** Stands the car on the ground at (x, y, z), with its nose towards `heading` (radians clockwise from north) and lifted by `pitch`. */
   constructor(physics: Physics, parts: VehicleParts, shape: CarShape, bodyType: number, x: number, y: number, z: number, heading: number, pitch = 0) {
     this.physics = physics;
+    this.parts = parts;
     this.shape = shape;
     this.kind = bodyType;
     const T = TUNING;

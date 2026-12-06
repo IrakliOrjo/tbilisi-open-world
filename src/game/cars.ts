@@ -438,13 +438,26 @@ function carMaterial(plates: THREE.Texture, live = false, columns = PLATE_COLUMN
   return lit(m, color);
 }
 
+/**
+ * The wheels of the cars in traffic, each one a copy that rolls and steers by itself (step 8.7).
+ * Per wheel: ia = x, y, z of its middle, the car's turn; ib = the car's tilt, how far the wheel has rolled, how far it is steered.
+ */
+function wheelPoolMaterial(): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.8 });
+  const place = (v: Node): Node => turned(tipped(turned(tipped(v, ib.y), ib.z), ib.x), ia.w);
+  m.positionNode = ia.xyz.add(place(positionLocal).mul(step(farness(), RANGE)));
+  m.normalNode = transformNormalToView(normalize(varying(place(normalLocal))));
+  m.colorNode = paint.rgb;
+  return lit(m, paint.rgb);
+}
+
 /** A parked car, as the map file lists it. `y` is map north; `id` tells it from every other car. */
 export interface ParkedCar { id: string; x: number; y: number; ground: number; heading: number; pitch: number; body: number; paint: number; plate: number }
 /** The drawn parts of a car that is driven: the body, then the wheels front-left, front-right, rear-left, rear-right. */
 export interface CarParts { body: THREE.Mesh; wheels: THREE.Mesh[] }
 
 /** A car in traffic, as it is drawn. `y` is map north. */
-export interface MovingCar { x: number; y: number; z: number; heading: number; pitch: number; body: number; paint: number; plate: number; braking: boolean }
+export interface MovingCar { x: number; y: number; z: number; heading: number; pitch: number; body: number; paint: number; plate: number; braking: boolean; /** Metres driven, and how far the front wheels are turned (radians, right positive). */ rolled: number; steer: number }
 
 const EULER = new THREE.Euler();
 
@@ -452,6 +465,8 @@ export class Cars {
   private readonly pools: Pool[];
   /** Cars in traffic: few, and all of them move every frame, so they are kept apart from the parked thousands. */
   private readonly moving: Pool[];
+  /** Their wheels, one pool for each kind of car. (Buses keep the wheels that are part of their bodies.) */
+  private readonly movingWheels: Pool[];
   private readonly tiles = new Map<string, number[]>();
   /** Parked cars that have been driven away: they are no longer drawn where they stood. */
   private readonly gone = new Set<string>();
@@ -469,11 +484,14 @@ export class Cars {
     const models = BODIES.map((b) => carModel(b));
     this.pools = models.map((model) => new Pool(model, material, 1400, true));
     for (const model of models) this.addShape(model);
-    this.moving = models.map((model) => new Pool(model, material, 96, true));
-    for (const p of [...this.pools, ...this.moving]) scene.add(p.mesh);
     this.liveMaterial = carMaterial(plates, true);
     this.liveBodies = BODIES.map((b) => carModel(b, false));
     this.wheels = BODIES.map(wheelModel);
+    // Cars in traffic are drawn without wheels, and their wheels apart, so that they turn.
+    this.moving = this.liveBodies.map((model) => new Pool(model, material, 96, true));
+    const wheelMaterial = wheelPoolMaterial();
+    this.movingWheels = this.wheels.map((model) => new Pool(model, wheelMaterial, 96 * 4, true));
+    for (const p of [...this.pools, ...this.moving, ...this.movingWheels]) scene.add(p.mesh);
     this.wheelMaterial = lit(new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.8, colorNode: paint.rgb }), paint.rgb);
   }
 
@@ -546,6 +564,14 @@ export class Cars {
     return { body: mesh, wheels };
   }
 
+  /** Turns the lamps of a car made by `makeLive` on or off, and its brake lights. */
+  setLamps(parts: CarParts, on: boolean, braking: boolean): void {
+    const ib = (parts.body.geometry as THREE.BufferGeometry).getAttribute('ib') as THREE.InstancedBufferAttribute, lamps = (on ? 1 : 0) + (braking ? 2 : 0);
+    if (ib.getW(0) === lamps) return;
+    ib.setW(0, lamps);
+    ib.needsUpdate = true;
+  }
+
   private addShape(model: THREE.BufferGeometry): void {
     const mesh = new THREE.Mesh(model, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     mesh.matrixAutoUpdate = false;
@@ -589,8 +615,24 @@ export class Cars {
   /** Draws the cars in traffic where they are this frame. `lift` is added to each car's height; `lights` turns their lamps on. */
   drawMoving(cars: readonly MovingCar[], lift: (car: MovingCar) => number, lights: boolean): void {
     for (const p of this.moving) p.clear();
-    for (const c of cars) this.moving[c.body]?.add(c.x, c.z + lift(c), -c.y, -c.heading, c.pitch, c.paint, c.plate, (lights ? 1 : 0) + (c.braking ? 2 : 0));
+    for (const p of this.movingWheels) p.clear();
+    for (const c of cars) {
+      const y = c.z + lift(c);
+      this.moving[c.body]?.add(c.x, y, -c.y, -c.heading, c.pitch, c.paint, c.plate, (lights ? 1 : 0) + (c.braking ? 2 : 0));
+      const wheels = this.movingWheels[c.body], shape = CAR_SHAPES[c.body];
+      if (!wheels || !shape) continue;
+      const sp = Math.sin(c.pitch), cp = Math.cos(c.pitch), st = Math.sin(-c.heading), ct = Math.cos(-c.heading), spin = -c.rolled / shape.wheel;
+      for (let k = 0; k < 2; k++) {
+        // Where the middle of each wheel is: tipped with the car, then turned with it.
+        const az = shape.axles[k], ty = shape.wheel * cp - az * sp, tz = shape.wheel * sp + az * cp;
+        for (const side of [-1, 1]) {
+          const tx = side * shape.track;
+          wheels.add(c.x + tx * ct + tz * st, y + ty, -c.y + tz * ct - tx * st, -c.heading, c.pitch, spin, k === 0 ? -c.steer : 0, 0);
+        }
+      }
+    }
     for (const p of this.moving) p.commit();
+    for (const p of this.movingWheels) p.commit();
   }
 
   get shown(): number {

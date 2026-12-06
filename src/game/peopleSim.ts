@@ -223,6 +223,13 @@ export class PeopleSim {
     w.crossing = w.waitingAt = -1;
   }
 
+  /** No longer waiting at the kerb for the cars to stop. */
+  private stopWaiting(w: Walker): void {
+    if (this.traffic && w.waitingAt >= 0) this.traffic.crossingWaiting[w.waitingAt]--;
+    w.waitingAt = -1;
+    if (w.state === WAIT) w.state = WALK;
+  }
+
   /** People waiting at the bus stops near a point; those at stops left far behind go. `share` 0–1 is how busy the hour is. */
   private stops(x: number, y: number, range: number, share: number, hidden: (x: number, y: number) => boolean): void {
     const stops = this.nav.stops;
@@ -288,6 +295,52 @@ export class PeopleSim {
     this.turnAway(w);
   }
 
+  /**
+   * The driver of a car gets out and runs from the danger at (fromX, fromY) (step 8.7). `doors` are the spots
+   * beside the car where they could get out (map x, y); `z` is the height there. They take the door nearer the
+   * nearest walkway, make for that walkway and keep to the walkways from there. With `careful` they do not step
+   * out while a car is driving past the door. Null when they cannot get out now (ask again in a moment), or when
+   * there is no walkway within reach: the driver is then not shown at all.
+   */
+  driver(doors: readonly (readonly [number, number])[], z: number, fromX: number, fromY: number, careful: boolean): Walker | null {
+    let path: { line: number; s: number; d: number } | null = null, x = 0, y = 0;
+    for (const [dx, dy] of doors) {
+      const p = this.nav.nearestPath(dx, dy, 28, this.peek);
+      if (p && this.nav.pathKind[p.line] !== PATH_CROSSING && (!path || p.d < path.d)) { path = p; x = dx; y = dy; }
+    }
+    if (!path) return null;
+    // (Only a car that would brush the open door keeps them in. Once out they stand by their car until the cars
+    // beside it have stopped for them or gone by: see `update`.)
+    if (careful && this.passing(x, y, 0.5)) return null;
+    const w = this.spawn(path.line, path.s);
+    w.pushX = x - w.x;
+    w.pushY = y - w.y;
+    w.x = x;
+    w.y = y;
+    w.z = z;
+    w.speed = 0;
+    w.moving = 0;
+    this.frighten(w, fromX, fromY, 22 + this.random() * 10);
+    return w;
+  }
+
+  /** Is a car on the move about to drive past this spot, or driving past it now, with less than `margin` metres between its side and the spot? */
+  private passing(x: number, y: number, margin: number): boolean {
+    if (!this.traffic) return false;
+    for (const c of this.traffic.cars) {
+      if (c.v < 0.3 || Math.abs(c.x - x) > 30 || Math.abs(c.y - y) > 30) continue;
+      const ox = x - c.x, oy = y - c.y, sin = Math.sin(c.heading), cos = Math.cos(c.heading);
+      const along = ox * sin + oy * cos, across = ox * cos - oy * sin;
+      if (along > -c.halfLength - 1 && along < c.halfLength + 2 + c.v * 1.5 && Math.abs(across) < c.halfWidth + margin) return true;
+    }
+    return false;
+  }
+
+  /** Is this someone running back to their walkway from well off it: a driver who got out in the road? */
+  inRoad(w: Walker): boolean {
+    return w.fear > 0 && w.pushX * w.pushX + w.pushY * w.pushY > 1.4;
+  }
+
   /** Someone standing at a bus stop, or walking to a bus door, is put on the nearest walkway. False when there is none near. */
   private ontoPath(w: Walker): boolean {
     const path = this.nav.nearestPath(w.x, w.y, 12, this.peek);
@@ -314,7 +367,7 @@ export class PeopleSim {
     if (w.state === DOWN || w.state === FLOORED) return;
     const loose = w.state === BOARD || w.stop >= 0;
     if (loose && !this.ontoPath(w)) return;
-    this.leaveCrossing(w);
+    this.stopWaiting(w);
     if (w.fear > 0) w.fear = 0; else this.frightened++;
     w.dangerX = x; w.dangerY = y;
     w.gaze = w.hurry = w.speed = 0;
@@ -345,7 +398,8 @@ export class PeopleSim {
     const loose = w.state === BOARD || w.stop >= 0;
     if (loose && w.health > 0 && !this.ontoPath(w)) w.health = 0;
     this.leaveStop(w);
-    this.leaveCrossing(w);
+    // Someone hit while walking over a crossing is still on it for the cars, until they fall: then they are a body in the road.
+    if (w.health <= 0) this.leaveCrossing(w); else this.stopWaiting(w);
     if (w.fear > 0) w.fear = 0; else this.frightened++;
     w.dangerX = x; w.dangerY = y;
     w.gaze = w.hurry = w.speed = 0;
@@ -557,6 +611,9 @@ export class PeopleSim {
         if ((w.timer -= dt) > 0) continue;
         // Over the shock: away from whoever fired, as fast as they still can.
         w.state = WALK;
+        // (Hit while still on the island a bus let them off at, they were not yet counted as crossing: the cars must know.)
+        const c = nav.pathCrossing[w.path];
+        if (t && c >= 0 && w.crossing < 0) { w.crossing = c; t.crossingBusy[c]++; }
         this.frightened--;
         this.frighten(w, w.dangerX, w.dangerY, 25 + this.random() * 10);
       }
@@ -641,9 +698,16 @@ export class PeopleSim {
         }
         if (d < 1.5 && -(ox * Math.sin(w.heading) + oy * Math.cos(w.heading)) > 0.3) slow = 0.35;
       }
+      // A driver out in the road lets a car that is driving past go by before running on across its way.
+      if (this.inRoad(w) && this.passing(w.x, w.y, 1.7)) {
+        w.speed = 0;
+        w.moving += (0 - w.moving) * Math.min(1, 8 * dt);
+        continue;
+      }
       if (!shoved && (w.pushX !== 0 || w.pushY !== 0)) {
         // Back to the walkway at a stroll.
-        const d = Math.hypot(w.pushX, w.pushY), back = Math.min(d, (d > 1.5 ? 1.2 : 0.7) * dt);
+        // (Someone running from danger comes back to it at a run: a driver who has left a car in the road.)
+        const d = Math.hypot(w.pushX, w.pushY), back = Math.min(d, (w.fear > 0 && d > 1.5 ? 3.2 : d > 1.5 ? 1.2 : 0.7) * dt);
         w.pushX -= (w.pushX / d) * back;
         w.pushY -= (w.pushY / d) * back;
       }

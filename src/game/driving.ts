@@ -20,13 +20,13 @@ export type Stage = 'foot' | 'in' | 'driving' | 'out';
 const REACH = 1.6;
 /** Getting out is only possible below this speed, m/s. */
 const EXIT_SPEED = 2.5;
-/** Cars the player has driven and left are kept, up to this many. */
-const KEPT = 6;
+/** Cars the player has driven and left, and cars of the traffic that were knocked out of it or left by their drivers, are kept, up to this many. */
+const KEPT = 12;
 const CAMERA = { distance: 7.6, eye: 1.45 };
 const smooth = (v: number): number => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
 
 /** Distance from a point to the outline of a car seen from above. */
-function gap(px: number, pz: number, cx: number, cz: number, heading: number, halfWidth: number, halfLength: number): number {
+export function gap(px: number, pz: number, cx: number, cz: number, heading: number, halfWidth: number, halfLength: number): number {
   const dx = px - cx, dz = pz - cz, s = Math.sin(heading), c = Math.cos(heading);
   // Along the car (towards its nose) and across it (towards its right side).
   const along = dx * s - dz * c, across = dx * c + dz * s;
@@ -41,6 +41,11 @@ export class Driving {
   readonly left: Vehicle[] = [];
   /** True when a car is within reach on foot, or the car is slow enough to get out of. */
   canToggle = false;
+  /**
+   * Set by the game (step 8.7): is a car of the traffic standing within `reach` of the point `p`? With `make` it is
+   * taken out of the traffic and handed over as a real car, its driver getting out.
+   */
+  traffic: ((p: THREE.Vector3, reach: number, make: boolean) => Vehicle | boolean) | null = null;
   private readonly scene: THREE.Scene;
   private readonly physics: Physics;
   private readonly world: World;
@@ -96,6 +101,8 @@ export class Driving {
       if (g < bestGap && Math.abs(o.y - p.y) < 2 && car.upright > 0.5) { best = car; bestGap = g; }
     }
     if (best) return best;
+    const stopped = this.traffic?.(p, REACH, make);
+    if (stopped) return stopped;
     const cars = this.world.life.cars, parked = cars.nearest(p.x, p.z, REACH + 2.4);
     if (!parked || Math.abs(parked.ground - p.y) > 2) return null;
     const shape = CAR_SHAPES[parked.body] ?? CAR_SHAPES[0];
@@ -115,6 +122,7 @@ export class Driving {
     if (i >= 0) this.left.splice(i, 1);
     this.car = car;
     car.parked = true;
+    car.abandoned = false;
     car.setMoving(true);
     const c = this.character, p = c.position;
     c.setCarried(true);
@@ -250,6 +258,21 @@ export class Driving {
     const o = car.object.position;
     this.safe[0] = o.x; this.safe[1] = o.y; this.safe[2] = o.z; this.safe[3] = car.heading;
     this.safeIn = 0.5;
+  }
+
+  /** A car that has just stopped being part of the traffic: from now on it is one of the real cars standing about. */
+  adopt(car: Vehicle): void {
+    this.scene.add(car.object);
+    this.left.push(car);
+    this.tidy();
+  }
+
+  /** Takes away for good a car that was left standing. */
+  discard(car: Vehicle): void {
+    const i = this.left.indexOf(car);
+    if (i < 0) return;
+    this.left.splice(i, 1);
+    car.dispose();
   }
 
   /** Keeps only the nearest few of the cars left behind. */

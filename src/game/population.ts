@@ -6,25 +6,32 @@
 // appear only where nobody is looking, and those left far behind are
 // dropped), given something solid to bump into, and handed to the code that
 // draws them.
+//
+// Step 8.7: a car of the traffic is a picture moved along a lane. When the
+// player rams it, shoots it while it stands, or gets into it, it is swapped on
+// the spot for a real car that the physics engine moves (the same kind as the
+// car the player drives), and its driver gets out and runs.
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
 import type { Atmosphere } from './atmosphere.ts';
 import { BusService } from './buses.ts';
 import { SignalHeads } from './signalHeads.ts';
 import { Blood } from './blood.ts';
-import { CAR_SIZE, Cars } from './cars.ts';
+import { CAR_SHAPES, CAR_SIZE, Cars } from './cars.ts';
+import type { CarParts } from './cars.ts';
 import type { Character } from './character.ts';
 import { Crowd } from './crowd.ts';
+import { gap } from './driving.ts';
 import type { Driving } from './driving.ts';
 import { randomStream } from './instancing.ts';
-import { nightAmount } from './light.ts';
+import { BEAMS, nightAmount, setBeam } from './light.ts';
 import type { Nav } from './nav.ts';
-import { DOWN, FLOORED, PeopleSim } from './peopleSim.ts';
+import { ALIGHT, DOWN, FLOORED, PeopleSim } from './peopleSim.ts';
 import type { Hazard, Walker } from './peopleSim.ts';
 import type { Physics } from './physics.ts';
 import { TrafficSim } from './trafficSim.ts';
 import type { Car, Obstacle } from './trafficSim.ts';
-import type { Vehicle } from './vehicle.ts';
+import { Vehicle } from './vehicle.ts';
 import type { World } from './world.ts';
 
 export interface PopulationOptions {
@@ -39,6 +46,18 @@ const CARS = 40, WALKERS = 70;
 const SOLID = 10, SOLID_RANGE = 45;
 /** Cars and people this near have their height taken from the real ground under them. */
 const GROUNDED = 60;
+/** The player's car makes a car of the traffic real when it is closing on it faster than this, m/s (a nudge in a queue does not). */
+const RAM = 2.5;
+/** A traffic car slower than this can be taken, m/s. */
+const TAKE_SPEED = 2;
+/** How high above the road a car's headlamps are, metres. */
+const LAMP_HEIGHT = 0.65;
+
+/** The four corners of a car seen from above (game x and z), for `apart`. */
+function corners(x: number, z: number, heading: number, halfLength: number, halfWidth: number): [number, number][] {
+  const s = Math.sin(heading), c = Math.cos(heading);
+  return [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, b]): [number, number] => [x + s * halfLength * a + c * halfWidth * b, z - c * halfLength * a + s * halfWidth * b]);
+}
 
 /** How busy the streets are at an hour of the day, 0–1: [traffic, people]. */
 function busy(hours: number): [number, number] {
@@ -63,6 +82,17 @@ export class Population {
   private readonly blood: Blood;
   /** Called when the solid box of a car in traffic is taken from it (the car has gone too far off): what was stuck to the box must go. */
   solidFreed: ((body: number) => void) | null = null;
+  /** Called when a car in traffic is made real: what was stuck to its solid box (the first body) now belongs to the real car (the second). */
+  solidMoved: ((from: number, to: number) => void) | null = null;
+  /** For the checks: how many cars of the traffic have been made real, and how many drivers have got out and run. */
+  madeReal = 0;
+  driversOut = 0;
+  /**
+   * Cars taken out of the traffic whose drivers are still inside: each gets out once the car has come to rest and
+   * nothing is driving past the door. `at` is the time it was hit; `from` is what the driver runs from (map x, y; the player when null).
+   */
+  private readonly shaken: { car: Vehicle; at: number; from: [number, number] | null }[] = [];
+  private readonly spot = new THREE.Vector3();
   private readonly world: World;
   private readonly physics: Physics;
   private readonly character: Character;
@@ -130,7 +160,15 @@ export class Population {
     const onFoot = driving.stage === 'foot';
     if (onFoot) obstacles.push({ x: px, y: py, r: 0.45, vx: 0, vy: 0 });
     // Nobody drives over someone lying in the road.
-    if (people) for (const w of people.walkers) if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
+    // Nor over a driver who has left a car in the road and is still running for the sidewalk.
+    // They wait for such a driver; they do not set out to go round one, as they do round a body.
+    const bystanders: Obstacle[] = [];
+    if (people) for (const w of people.walkers) {
+      if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
+      else if (people.inRoad(w)) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0, brief: true });
+      // Nor does a car going round something swing over the people a bus has let off on an island.
+      else if (w.state === ALIGHT) bystanders.push({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 });
+    }
     for (const car of mine) {
       const o = car.object.position, v = car.body.linvel(), h = car.heading, reach = car.shape.halfLength - 0.9;
       for (let k = -1; k <= 1; k++) obstacles.push({ x: o.x + Math.sin(h) * reach * k, y: -o.z + Math.cos(h) * reach * k, r: 1, vx: v.x, vy: -v.z });
@@ -140,6 +178,7 @@ export class Population {
 
     if (traffic) {
       traffic.obstacles = obstacles;
+      traffic.bystanders = bystanders;
       const hidden = unseen(150);
       this.buses?.update(dt, px, py, this.atmosphere.hours, (x, y) => hidden(x, y) && ready(x, y));
       traffic.populate(px, py, Math.round(CARS * carShare * this.options.traffic), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 10);
@@ -147,9 +186,12 @@ export class Population {
       this.lights?.update(traffic.time);
       this.ground(traffic.cars, px, py);
       this.solid(traffic.cars, px, py, p.y);
+      this.rams();
       if (onFoot) this.shove(traffic.cars);
       this.world.life.cars.drawMoving(traffic.cars, (c) => this.carLift.get(c as Car) ?? 0, (nightAmount.value as number) > 0.3);
     }
+    this.afterwards(unseen(150), px, py);
+    this.headlamps(p);
     if (people) {
       people.player = onFoot ? { x: px, y: py } : null;
       people.hazards = hazards;
@@ -162,6 +204,172 @@ export class Population {
       if (this.crowd) this.blood.update(people.walkers, this.crowd, this.time, p.x, p.z);
     }
     this.first = false;
+  }
+
+  // ---------------------------------------------------------------- step 8.7: cars of the traffic made real
+
+  /**
+   * Takes a car out of the traffic and stands a real one in its place, moving as it was: from here on the
+   * physics engine moves it, and it can be pushed, spun, shot at and driven. Buses stay what they are (null).
+   */
+  private makeReal(car: Car): Vehicle | null {
+    const traffic = this.traffic, shape = CAR_SHAPES[car.body];
+    if (!traffic || !car.alive || !shape) return null;
+    const cars = this.world.life.cars, sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    const real = new Vehicle(this.physics, cars.makeLive(car.body, car.paint, car.plate), shape, car.body,
+      car.x, car.z + (this.carLift.get(car) ?? 0) + 0.02, -car.y, car.heading, car.pitch);
+    real.body.setLinvel({ x: sin * car.v, y: Math.sin(car.pitch) * car.v, z: -cos * car.v }, true);
+    real.abandoned = true;
+    // Its solid box goes; the bullet marks on it stay with the car.
+    const s = this.solids.find((x) => x.car === car);
+    if (s) {
+      this.solidMoved?.(s.body.handle, real.body.handle);
+      s.car = null;
+      s.body.setTranslation({ x: 0, y: -1000, z: 0 }, false);
+    }
+    traffic.remove(car);
+    this.carLift.delete(car);
+    this.driving.adopt(real);
+    this.madeReal++;
+    return real;
+  }
+
+  /**
+   * The driver of a car that has been made real gets out and runs from (fromX, fromY) (map metres): by the driver's
+   * door on the left, or by the other one when `keepOff` (the player, game space) is standing at that door.
+   */
+  private driverOut(car: Vehicle, fromX: number, fromY: number, keepOff: THREE.Vector3 | null = null): boolean {
+    if (!this.people) return false;
+    const mine = keepOff ? Math.sign(car.object.worldToLocal(this.spot.copy(keepOff)).x) : 0, doors: [number, number][] = [];
+    let z = 0;
+    for (const side of [-1, 1]) {
+      if (side === mine) continue;
+      const door = car.object.localToWorld(this.spot.set(side * (car.shape.halfWidth + 0.55), 0, car.shape.seat));
+      doors.push([door.x, -door.z]);
+      z = door.y;
+    }
+    // With the player at the other door the driver does not wait for a gap in the traffic.
+    if (!this.people.driver(doors, z, fromX, fromY, keepOff === null)) return false;
+    this.driversOut++;
+    return true;
+  }
+
+  /**
+   * A bullet fired from (x, z) has struck this solid box. If it stands for a car of the traffic, the car speeds
+   * away when it is on the move; when it is standing or crawling the driver gets out and runs, and the car is left.
+   */
+  carShot(box: RAPIER.Collider, x: number, z: number): void {
+    const s = this.solids.find((q) => q.car && q.collider && q.collider.handle === box.handle);
+    if (!s || !s.car || !this.traffic || this.traffic.struck(s.car)) return;
+    const real = this.makeReal(s.car);
+    if (real) this.shaken.push({ car: real, at: this.time, from: [x, -z] });
+  }
+
+  /**
+   * Is a car of the traffic standing (or all but) within `reach` of the point `p` (game space)? With `make` it
+   * becomes a real car for the player to get into, and its driver gets out on the other side and runs.
+   */
+  takeable(p: THREE.Vector3, reach: number, make: boolean): Vehicle | boolean {
+    if (!this.traffic) return false;
+    let best: Car | null = null, bestGap = reach;
+    for (const car of this.traffic.cars) {
+      if (car.v > TAKE_SPEED || !CAR_SHAPES[car.body] || Math.abs(car.x - p.x) > 8 || Math.abs(car.y + p.z) > 8 || Math.abs(car.z + (this.carLift.get(car) ?? 0) - p.y) > 2) continue;
+      const g = gap(p.x, p.z, car.x, -car.y, car.heading, car.halfWidth, car.halfLength);
+      if (g < bestGap) { best = car; bestGap = g; }
+    }
+    if (!best) return false;
+    if (!make) return true;
+    const real = this.makeReal(best);
+    if (!real) return false;
+    // The driver gets out by the other door from the one the player stands at.
+    this.driverOut(real, p.x, -p.z, p);
+    return real;
+  }
+
+  /**
+   * The player's car, or a real car that has been sent rolling, is about to run into a car of the traffic: that
+   * car is made real a moment before they touch, so the two meet as two real cars and both are thrown about.
+   */
+  private rams(): void {
+    const d = this.driving, movers: Vehicle[] = [];
+    if (d.car && d.stage === 'driving') movers.push(d.car);
+    for (const v of d.left) if (v.moving && !v.body.isSleeping()) movers.push(v);
+    if (!movers.length) return;
+    for (const s of this.solids) {
+      const car = s.car;
+      if (!car || !CAR_SHAPES[car.body]) continue;
+      const cvx = Math.sin(car.heading) * car.v, cvz = -Math.cos(car.heading) * car.v, cz = -car.y;
+      for (const m of movers) {
+        const o = m.object.position, lv = m.body.linvel();
+        if (Math.hypot(lv.x, lv.z) < 1.5 || Math.abs(car.z - o.y) > 2.5) continue;
+        const dx = car.x - o.x, dz = cz - o.z, far = Math.hypot(dx, dz);
+        if (far > car.halfLength + m.shape.halfLength + 4 || far < 1e-3) continue;
+        const closing = ((lv.x - cvx) * dx + (lv.z - cvz) * dz) / far;
+        if (closing < RAM) continue;
+        // How far apart the two outlines are: the nearest any corner of one comes to the other.
+        const h = m.heading;
+        let apart = Infinity;
+        for (const [x, z] of corners(car.x, cz, car.heading, car.halfLength, car.halfWidth)) apart = Math.min(apart, gap(x, z, o.x, o.z, h, m.shape.halfWidth, m.shape.halfLength));
+        for (const [x, z] of corners(o.x, o.z, h, m.shape.halfLength, m.shape.halfWidth)) apart = Math.min(apart, gap(x, z, car.x, cz, car.heading, car.halfWidth, car.halfLength));
+        if (apart > 0.25 + closing * 0.12) continue;
+        const real = this.makeReal(car);
+        if (real) this.shaken.push({ car: real, at: this.time, from: null });
+        break;
+      }
+    }
+  }
+
+  /**
+   * What follows: the driver of a car that was rammed gets out once it has come to rest, and a car nobody has
+   * driven since its driver left is cleared away when the player is far off and not looking, as bodies are.
+   */
+  private afterwards(hidden: (x: number, y: number) => boolean, px: number, py: number): void {
+    const d = this.driving;
+    for (let i = this.shaken.length - 1; i >= 0; i--) {
+      const { car, at, from } = this.shaken[i];
+      const gone = !d.left.includes(car);
+      if (!gone && Math.abs(car.speed) > 1.2 && this.time - at < 5) continue;
+      // (Not when the player has already got in, nor when the car has ended on its side or roof.)
+      const out = gone || !car.abandoned || car.upright < 0.5 || this.driverOut(car, from ? from[0] : px, from ? from[1] : py);
+      // With cars streaming past the door, the driver sits tight a few seconds more, then is given up on.
+      if (out || this.time - at > 9) this.shaken.splice(i, 1);
+    }
+    for (let i = d.left.length - 1; i >= 0; i--) {
+      const car = d.left[i], o = car.object.position, far = Math.hypot(o.x - px, o.z + py);
+      if (car.abandoned && (far > 165 || (far > 60 && hidden(o.x, -o.z))) && !this.shaken.some((q) => q.car === car)) d.discard(car);
+    }
+  }
+
+  /** At night the cars nearest the player light the road ahead of them, the driven car first; and its lamps are lit. */
+  private headlamps(p: THREE.Vector3): void {
+    const night = nightAmount.value as number, strength = Math.min(1, Math.max(0, (night - 0.3) / 0.25));
+    const d = this.driving, cars = this.world.life.cars, driven = d.stage === 'driving' ? d.car : null;
+    for (const car of d.left) cars.setLamps(car.parts as CarParts, false, false);
+    if (d.car) cars.setLamps(d.car.parts as CarParts, driven !== null && night > 0.3, false);
+    let n = 0;
+    if (strength > 0 && driven) {
+      const f = this.forward.set(0, 0, -1).applyQuaternion(driven.object.quaternion), o = driven.object.position;
+      const up = this.spot.set(0, 1, 0).applyQuaternion(driven.object.quaternion), l = driven.shape.halfLength;
+      setBeam(n++, o.x + f.x * l + up.x * LAMP_HEIGHT, o.y + f.y * l + up.y * LAMP_HEIGHT, o.z + f.z * l + up.z * LAMP_HEIGHT, f.x, f.y - 0.02, f.z, strength * 1.15);
+    }
+    if (strength > 0 && this.traffic) {
+      // The few nearest: kept in order of distance as they are found.
+      const near: { car: Car; d: number }[] = [];
+      for (const car of this.traffic.cars) {
+        const far = Math.hypot(car.x - p.x, car.y + p.z);
+        if (far > 140 || (near.length >= BEAMS - n && far >= near[near.length - 1].d)) continue;
+        let k = near.length;
+        while (k > 0 && near[k - 1].d > far) k--;
+        near.splice(k, 0, { car, d: far });
+        if (near.length > BEAMS - n) near.pop();
+      }
+      for (const { car } of near) {
+        const sin = Math.sin(car.heading), cos = Math.cos(car.heading), cp = Math.cos(car.pitch), sp = Math.sin(car.pitch), l = car.halfLength;
+        const y = car.z + (this.carLift.get(car) ?? 0) + LAMP_HEIGHT + sp * l;
+        setBeam(n++, car.x + sin * cp * l, y, -car.y - cos * cp * l, sin * cp, sp - 0.02, -cos * cp, strength);
+      }
+    }
+    for (; n < BEAMS; n++) setBeam(n, 0, -1e4, 0, 0, 0, -1, 0);
   }
 
   /** The car in traffic a solid box stands for: its kind and where it is drawn. Null for any other box. */
@@ -198,6 +406,7 @@ export class Population {
   /** A shot was fired here (game space): people near run, people further off stop and look. */
   shot(x: number, z: number): void {
     this.people?.alarm(x, -z);
+    this.traffic?.alarm(x, -z);
   }
 
   /** The real ground can be a hand's breadth off the map file's height (a kerb, a bridge deck): nearby cars are set on it. */

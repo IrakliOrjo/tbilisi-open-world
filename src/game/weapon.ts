@@ -280,6 +280,22 @@ export class Pistol {
     }
   }
 
+  /** The marks that ride on one body are handed to another that now stands in the same place (a car of the traffic made real). */
+  rebase(from: number, to: number): void {
+    const a = this.physics.world.getRigidBody(from), b = this.physics.world.getRigidBody(to);
+    if (!a || !b) return;
+    const pose = (body: typeof a): THREE.Matrix4 => {
+      const t = body.translation(), r = body.rotation();
+      return new THREE.Matrix4().compose(new THREE.Vector3(t.x, t.y, t.z), new THREE.Quaternion(r.x, r.y, r.z, r.w), new THREE.Vector3(1, 1, 1));
+    };
+    const was = pose(a), into = pose(b).invert();
+    for (const mark of this.riding.values()) {
+      if (mark.body !== from) continue;
+      mark.local.premultiply(was).premultiply(into);
+      mark.body = to;
+    }
+  }
+
   private mark(at: THREE.Vector3, normal: THREE.Vector3, collider: Collider): void {
     const index = this.nextMark;
     this.nextMark = (this.nextMark + 1) % MARKS;

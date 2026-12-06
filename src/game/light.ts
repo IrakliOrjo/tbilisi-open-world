@@ -6,7 +6,7 @@
 // that light to itself, so streets, walls, cars and trees all sit in pools of
 // lamp light for the cost of one texture read.
 import * as THREE from 'three/webgpu';
-import { abs, max, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl';
+import { abs, dot, float, max, mix, normalWorldGeometry, positionWorld, smoothstep, sqrt, texture, uniform, uniformArray, vec2, vec3 } from 'three/tsl';
 import type { PlacedIndex } from './types.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
@@ -41,9 +41,44 @@ export function lampGlow(albedo: Node): Node {
   return vec3(albedo).mul(LAMP_COLOR).mul(s.r.mul(reach).mul(edge).mul(facing).mul(nightAmount).mul(1.5));
 }
 
+// ---- headlamps (step 8.7)
+//
+// The cars nearest the camera each throw a pool of light on the road ahead of them. Like the street lamps this is
+// worked out by every material for itself, from a short list of where the lamps are and which way they point.
+
+/** How many cars' headlamps light the road at once. */
+export const BEAMS = 6;
+/** Where each pair of headlamps is (x, y, z) and how bright (0 when unused); the way it points. */
+const beamAt = Array.from({ length: BEAMS }, () => new THREE.Vector4(0, -1e4, 0, 0));
+const beamTo = Array.from({ length: BEAMS }, () => new THREE.Vector4(0, 0, -1, 0));
+const beamAtNode: Node = uniformArray(beamAt), beamToNode: Node = uniformArray(beamTo);
+const BEAM_COLOR = vec3(1, 0.94, 0.82);
+
+/** Sets headlamp `i`: the middle of the car's nose in the world, the way the car points (a unit vector), and how bright (1 is full). */
+export function setBeam(i: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, strength: number): void {
+  if (i < 0 || i >= BEAMS) return;
+  beamAt[i].set(x, y, z, strength);
+  beamTo[i].set(dx, dy, dz, 0);
+}
+
+/** The headlamp light a surface of this colour gives back. */
+function beamGlow(albedo: Node): Node {
+  let sum: Node = float(0);
+  for (let i = 0; i < BEAMS; i++) {
+    const at: Node = beamAtNode.element(i), to: Node = beamToNode.element(i);
+    const v: Node = positionWorld.sub(at.xyz), along: Node = dot(v, to.xyz);
+    // How far off the middle of the beam, sideways and (counted more than double: dipped lamps) up or down.
+    const aside: Node = v.x.mul(to.z).sub(v.z.mul(to.x)), up: Node = v.y.sub(along.mul(to.y)).mul(2.4);
+    const off: Node = sqrt(aside.mul(aside).add(up.mul(up))).div(along.mul(0.42).add(0.9));
+    const far: Node = along.div(12);
+    sum = sum.add(at.w.mul(smoothstep(1, 0.25, off)).mul(smoothstep(-0.2, 1.2, along)).div(far.mul(far).add(1)));
+  }
+  return vec3(albedo).mul(BEAM_COLOR).mul(sum.mul(1.5));
+}
+
 /** Makes a material answer to lamp light. `albedo` is the colour it shows by day. */
 export function lit<T extends THREE.MeshStandardNodeMaterial>(material: T, albedo: Node): T {
-  const glow = lampGlow(albedo);
+  const glow = lampGlow(albedo).add(beamGlow(albedo));
   material.emissiveNode = material.emissiveNode ? (material.emissiveNode as Node).add(glow) : glow;
   return material;
 }

@@ -69,7 +69,11 @@ async function start(): Promise<void> {
   // People and traffic. ?traffic=0&people=0 turns them off; other numbers scale them (0.5 half, 2 double).
   const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people') }) : null;
-  pistol.onShot = (shot) => population?.shot(shot.from.x, shot.from.z);
+  pistol.onShot = (shot) => {
+    // A car of the traffic that is struck speeds off, or its driver runs for it; the others near the shot hurry away.
+    if (shot.hit) population?.carShot(shot.hit.collider, shot.from.x, shot.from.z);
+    population?.shot(shot.from.x, shot.from.z);
+  };
   // Bullets land on a car as it is drawn, not on the plain box that makes it solid.
   const placed = new THREE.Matrix4();
   pistol.surface = (collider, from, direction, reach) => {
@@ -83,7 +87,11 @@ async function start(): Promise<void> {
     }
     return world.life.cars.strike(kind, placed, from, direction, reach);
   };
-  if (population) population.solidFreed = (body) => pistol.dropMarks(body);
+  if (population) {
+    population.solidFreed = (body) => pistol.dropMarks(body);
+    population.solidMoved = (from, to) => pistol.rebase(from, to);
+    driving.traffic = (p, reach, make) => population.takeable(p, reach, make);
+  }
   pistol.flesh = (from, direction, reach) => population?.bullet(from, direction, reach) ?? null;
   const fists = new Fists(character, () => population?.people ?? null);
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);

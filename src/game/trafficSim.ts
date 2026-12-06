@@ -16,7 +16,7 @@ import type { Nav, Route, Spot } from './nav.ts';
 import { TURN_LEFT, TURN_STRAIGHT } from './nav.ts';
 
 /** Something on the road that is not traffic: the player, or a car the player drives or has left. Map metres. */
-export interface Obstacle { x: number; y: number; r: number; vx: number; vy: number }
+export interface Obstacle { x: number; y: number; r: number; vx: number; vy: number; /** Someone who will be gone in a moment (a driver running from a car): cars wait for them and do not set out to go round. */ brief?: boolean }
 
 /** Half-length and half-width of the three car bodies, the bus and the minibus (see cars.ts). */
 const SIZE: [number, number][] = [[2.25, 0.9], [2.0, 0.88], [2.3, 0.94], [6, 1.27], [3.45, 1.02]];
@@ -43,6 +43,8 @@ const PASS_SPEED = 5.5, PASS_BACK = 12, PASS_LOOK = 0.4;
 const RUN_OUT = 250;
 /** Cars stop this much further back from a bus at its stop or a car left in the road than from a car in a queue: room to pull out. Seconds to swing the nose out when there is none. */
 const PASS_ROOM = 4, PASS_SWING = 1.2;
+/** A driver getting away from gunfire (step 8.7): how far over the limit, how much harder on the accelerator, and for how many seconds. */
+const FLEE_SPEED = 1.4, FLEE_PULL = 1.8, FLEE_TIME = 12;
 
 export class Car {
   id = 0;
@@ -110,6 +112,11 @@ export class Car {
   /** Stopped by a red light this step (before anything else in its way). */
   red = false;
   alive = true;
+  /** Metres driven, for the turning of the wheels; and how far the front wheels are turned, radians, positive to the right. */
+  rolled = 0;
+  steer = 0;
+  /** Seconds left of getting away from a shot: faster than the limit, though still by the rules of the road. */
+  flee = 0;
   // ---- buses only
   /** The line a bus is running, until it reaches the end of it. */
   line: Route | null = null;
@@ -140,6 +147,8 @@ export class TrafficSim {
   readonly crossingTurn: Float32Array;
   /** Set by the game each frame. */
   obstacles: Obstacle[] = [];
+  /** Set by the game each frame: people standing beside the lanes (on an island, off a bus) whom nobody drives round something over. */
+  bystanders: Obstacle[] = [];
   private readonly nav: Nav;
   private readonly random: () => number;
   private readonly on: Car[][];
@@ -437,6 +446,7 @@ export class TrafficSim {
       }
     }
     for (const o of this.obstacles) for (let k = 0; k < line.length; k += 2) if (Math.hypot(o.x - line[k], o.y - line[k + 1]) < o.r + car.halfWidth + 0.3) return false;
+    for (const o of this.bystanders) for (let k = 0; k < line.length; k += 2) if (Math.hypot(o.x - line[k], o.y - line[k + 1]) < o.r + car.halfWidth + 0.3) return false;
     if (oncoming) {
       // Nobody may be coming along the oncoming lane, or about to turn into it, who would get to where this car
       // is out of its lane before it is back: first, how far along that lane the far end of the way round is.
@@ -500,6 +510,15 @@ export class TrafficSim {
     tries.sort((a, b) => Math.abs(a[0]) + (a[1] ? 2 : 0) - Math.abs(b[0]) - (b[1] ? 2 : 0));
     for (const [side, oncoming] of tries) {
       if (Math.abs(side) > 4.4) continue;
+      // Not over people standing beside the lane, anywhere along the way round.
+      if (this.bystanders.length) {
+        let over = false;
+        for (let t = car.s; t <= Math.min(to, len) && !over; t += 1.5) {
+          const p = nav.lanes.at(lane, t, this.probe), x = p.x - p.dy * side, y = p.y + p.dx * side;
+          for (const o of this.bystanders) if (Math.hypot(o.x - x, o.y - y) < o.r + car.halfWidth + 0.4) { over = true; break; }
+        }
+        if (over) continue;
+      }
       // Into a lane going the same way the car only needs room to move over: after that it follows what is ahead there.
       if (!this.wayRound(car, car.s - 3, oncoming ? to + 4 : full + car.halfLength + 2, side, oncoming, time)) continue;
       car.passLane = lane;
@@ -525,6 +544,25 @@ export class TrafficSim {
     const dx = f.x - r.x, dy = f.y - r.y;
     if (dx * dx + dy * dy > 0.01) car.heading = Math.atan2(dx, dy);
     car.pitch = Math.atan2(f.z - r.z, half * 2);
+    // The front wheels point along the road where they are; the body points from the back axle to the front one.
+    const off = Math.atan2(f.dx, f.dy) - car.heading;
+    car.steer = Math.max(-0.6, Math.min(0.6, 2 * Math.atan2(Math.sin(off), Math.cos(off))));
+  }
+
+  /** A shot was fired at this spot: drivers near it who are on the move put their foot down. Those standing in a queue can only sit there. */
+  alarm(x: number, y: number, range = 30): void {
+    for (const car of this.cars) if (car.v > 2 && Math.hypot(car.x - x, car.y - y) < range) car.flee = Math.max(car.flee, FLEE_TIME * (0.6 + this.random() * 0.4));
+  }
+
+  /**
+   * A bullet has struck this car. True: it is on the move and speeds away. False: it stands hemmed in, or is
+   * crawling, and the driver would rather run for it; the game then takes the car out of the traffic (`remove`).
+   * A bus only ever drives on.
+   */
+  struck(car: Car): boolean {
+    if (car.v <= 2 && !car.line && car.body < BODY_BUS) return false;
+    car.flee = FLEE_TIME;
+    return true;
   }
 
   /**
@@ -681,12 +719,15 @@ export class TrafficSim {
       car.red = false;
 
       // ---- the speed wanted on an empty road: the limit, less for bends here and in the lanes ahead (a bus takes bends slower)
-      const big = car.body >= BODY_BUS, lean = big ? 0.78 : 1, push = PULL[car.body];
-      let want = Math.min(nav.bendSpeedAt(car.lane, car.s) * lean, nav.laneSpeed[car.lane] * car.keen);
+      const big = car.body >= BODY_BUS, hurry = car.flee > 0, lean = (big ? 0.78 : 1) * (hurry ? 1.1 : 1), push = PULL[car.body] * (hurry ? FLEE_PULL : 1);
+      if (hurry) car.flee = Math.max(0, car.flee - dt);
+      // In a hurry the straights are taken well over the limit; the bends only a little faster than usual.
+      const over = (lane: number, v: number): number => (hurry && v > nav.laneSpeed[lane] - 0.01 ? v * FLEE_SPEED : v * lean);
+      let want = Math.min(over(car.lane, nav.bendSpeedAt(car.lane, car.s)), nav.laneSpeed[car.lane] * car.keen * (hurry ? FLEE_SPEED : 1));
       let ahead = len - car.s;
       for (let k = 0; k < 2 && k < car.route.length; k++) {
-        const e = nav.entrySpeed(car.route[k]) * lean;
-        want = Math.min(want, Math.sqrt(e * e + 2 * 1.6 * Math.max(0, ahead)));
+        const e = over(car.route[k], nav.entrySpeed(car.route[k]));
+        want = Math.min(want, Math.sqrt(e * e + 2 * (hurry ? 2.6 : 1.6) * Math.max(0, ahead)));
         ahead += L.length[car.route[k]];
       }
 
@@ -807,7 +848,9 @@ export class TrafficSim {
         // Nose to nose, the one with less room stops and the other clears the way. Not with a car that is out of
         // its lane going round something: both stop for that.
         const back = this.inWay(j, c, car);
-        if (!round && (back < t || (back === t && c.id < car.id))) continue;
+        // (Unless the other is standing there for people, the player or its bus stop: it will not be clearing the way.)
+        const staying = c.v < 0.5 && (c.why === 5 || c.why === 6 || c.why === 7);
+        if (!round && !staying && (back < t || (back === t && c.id < car.id))) continue;
         see(t - 0.3, Math.max(0, c.v * Math.cos(c.heading - car.heading)), 4, c.id);
       }
       // The player, and the cars the player has driven.
@@ -833,7 +876,7 @@ export class TrafficSim {
         } else if (why === 6 && car.stuck > 2.5) {
           let rear = Infinity, front = -Infinity, left = -Infinity, right = Infinity;
           for (const o of this.obstacles) {
-            if (Math.hypot(o.vx, o.vy) > 0.5 || Math.hypot(o.x - car.x, o.y - car.y) > 34) continue;
+            if (o.brief || Math.hypot(o.vx, o.vy) > 0.5 || Math.hypot(o.x - car.x, o.y - car.y) > 34) continue;
             // Where it stands along the lane, and to which side of the lane's middle.
             let best = Infinity, at = 0, lat = 0;
             for (let t = car.s; t <= Math.min(len, car.s + 32); t += 1) {
@@ -888,6 +931,7 @@ export class TrafficSim {
 
       // ---- moving on, lane to lane
       car.s += step;
+      car.rolled += step;
       while (car.s > L.length[car.lane] && car.route.length > 0) {
         const list = this.on[car.lane];
         list.splice(list.indexOf(car), 1);
