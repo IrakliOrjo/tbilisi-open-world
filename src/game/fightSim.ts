@@ -21,7 +21,8 @@
 // is fighting the player or him, but not for anyone more than thirty metres
 // from the player. The game can send him somewhere (`goal`: a car door) and
 // seat him (`riding`), where nobody can reach him. Punched down he gets up
-// again after a while; shot down he stays down.
+// again after a while; shot down he stays down. He carries a pistol, which
+// he draws only on someone armed.
 //
 // Positions are map metres (x east, y north) and headings are radians
 // clockwise from north, as in peopleSim.ts.
@@ -359,7 +360,9 @@ export class FightSim {
       return;
     }
     const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy), toward = Math.atan2(dx, dy);
-    if (f.armed) { this.gun(f, dt, f.target!, d, toward); return; }
+    // A friend draws only on someone armed; against fists he uses his own (step 12.3).
+    if (f.armed && (f.side === 'foe' || (f.target !== 'player' && f.target!.armed))) { this.gun(f, dt, f.target!, d, toward); return; }
+    f.drawn = false;
 
     if (f.state === SWING) {
       f.face = toward;

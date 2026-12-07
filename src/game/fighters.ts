@@ -184,7 +184,7 @@ export class Fighters {
         const name = f.motion as StateName;
         if (a.has(name)) { a.hold(name, name === 'guard' ? 0.2 : name === 'die' ? 0.12 : 0.07); body.held = name; }
         f.motion = null;
-      } else if (f.armed) {
+      } else if (f.armed && f.drawn) {
         // A reel over: back to the pistol.
         if (body.held && body.held !== 'die' && !swinging(body.held, a)) { a.hold(null, 0.2); body.held = null; }
       } else if ((f.state === CLOSE || f.state === WAIT) && body.held && f.wantSpeed > 0.1) {
@@ -274,6 +274,9 @@ export class Fighters {
     f.target = null;
     f.trailing = false;
     f.state = CLOSE;
+    f.drawn = false;
+    a.armed = a.aiming = false;
+    if (body.gun) body.gun.visible = false;
     body.wait = 0;
     w.setCarried(true);
     body.ride = { car, stage: 'in', t: 0, length: a.length('enterCar') || 0.6, from: w.position.clone(), to: new THREE.Vector3() };

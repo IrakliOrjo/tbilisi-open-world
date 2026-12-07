@@ -198,7 +198,8 @@ async function start(): Promise<void> {
       // Whoever is nearest on the line is hit: the player, another fighter, or someone off the street.
       const flesh = (from: THREE.Vector3, direction: THREE.Vector3, reach: number): number | null => {
         let me: { distance: number; part: 'head' | 'torso' | 'arm' | 'leg' } | null = null;
-        if (driving.stage === 'foot' && !health.out) {
+        // (A friend's bullets pass the player by.)
+        if (driving.stage === 'foot' && !health.out && f.side === 'foe') {
           const fig = character.visual instanceof Figure ? character.visual : null;
           fig?.object.updateMatrixWorld(true);
           me = fig ? bodyStrike(fig.rig.humanoid, 1, from, direction, reach) : null;
@@ -249,7 +250,7 @@ async function start(): Promise<void> {
     const there = fighters.sim.fighters.find((f) => f.follows);
     if (there) return there;
     const p = character.position, h = character.facing;
-    const f = fighters.spawn('friend', p.x - Math.sin(h) * 2.5, -p.z - Math.cos(h) * 2.5, h, GIZHA);
+    const f = fighters.spawn('friend', p.x - Math.sin(h) * 2.5, -p.z - Math.cos(h) * 2.5, h, GIZHA, 0, true);
     f.follows = true;
     return f;
   };
