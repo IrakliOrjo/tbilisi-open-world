@@ -177,8 +177,16 @@ async function start(): Promise<void> {
     people.remove(w);
     return f;
   };
+  /** The makers of named people (Nika, Gizha), on one "People:" entry of the credits line, whichever loads first. */
+  const namedPeople: string[] = [];
+  const peopleCredits = (more: string[]): void => {
+    const el = $('credits'), before = namedPeople.length ? ` People: ${namedPeople.join('; ')}.` : '';
+    namedPeople.push(...more.filter((c) => !namedPeople.includes(c)));
+    el.textContent = (el.textContent ?? '').replace(before, '') + ` People: ${namedPeople.join('; ')}.`;
+  };
   Fighters.create(scene, physics, world).then((made) => {
     fighters = made;
+    peopleCredits(made.credits);
     made.sim.onPlayerPunched = (amount, fx, fy) => {
       const p = character.position, dx = p.x - fx, dz = p.z + fy, d = Math.hypot(dx, dz) || 1;
       health.struck(amount, 'punch', Math.random() < 0.5 ? 'hitHead' : 'hitChest', (dx / d) * 1.4, (dz / d) * 1.4);
@@ -275,7 +283,7 @@ async function start(): Promise<void> {
     if (!fighters) return;
     gizha();
     const p = character.position, h = character.facing;
-    const second = fighters.spawn('friend', p.x - Math.sin(h) * 2.5 - Math.cos(h) * 1.6, -p.z - Math.cos(h) * 2.5 + Math.sin(h) * 1.6, h, { ...GIZHA, shirt: '#8a8d93', hair: '#2a1d14', size: 1.01 }, 0, true);
+    const second = fighters.spawn('friend', p.x - Math.sin(h) * 2.5 - Math.cos(h) * 1.6, -p.z - Math.cos(h) * 2.5 + Math.sin(h) * 1.6, h, { ...GIZHA, shirt: '#8a8d93', hair: '#2a1d14', size: 1.01, model: undefined }, 0, true);
     second.follows = true;
     testFight(3, armed);
   };
@@ -637,7 +645,7 @@ async function start(): Promise<void> {
     nika = n;
     scene.add(n.object);
     (window as unknown as { game: Record<string, unknown> }).game.nika = n;
-    if (n.credit) $('credits').textContent += ` People: ${n.credit}.`;
+    if (n.credit) peopleCredits([n.credit]);
   }).catch((e) => console.warn('Nika could not be loaded.', e));
   // ?debug shows where you stand and how fast the picture is drawn.
   const debug = params.has('debug');

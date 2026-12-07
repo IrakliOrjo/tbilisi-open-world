@@ -37,8 +37,11 @@ import type { World } from './world.ts';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any;
 
-/** What someone wears, as colours. */
-export interface Dress { shirt: string; trousers: string; skin: string; hair: string; shortSleeves: boolean; size: number }
+/**
+ * What someone wears, as colours; or, with `model`, a character of his own from public/characters (made in Meshy),
+ * which keeps its own look, so the colours are not used.
+ */
+export interface Dress { shirt: string; trousers: string; skin: string; hair: string; shortSleeves: boolean; size: number; model?: string }
 
 /** Rezo's men: tracksuits (story tab, "Groups with no names"). The top and the trousers match. */
 const TRACKSUITS = ['#15171b', '#1c2742', '#2c2e33', '#3b1d26', '#173328'];
@@ -49,8 +52,13 @@ export function dressFromLook(look: number): Dress {
   return { shirt: SHIRTS[field(1, 16)], trousers: TROUSER_COLOURS[field(16, 16)], skin: SKINS[field(256, 4)], hair: HAIRS[field(1024, 8)], shortSleeves: field(65536, 2) === 1, size: field(8192, 8) * 0.022 + 0.9 };
 }
 
-/** Gizha (story tab, the cast): a football shirt of no real club, wiry. */
-export const GIZHA: Dress = { shirt: '#2f6fd0', trousers: '#2a2d33', skin: SKINS[1], hair: HAIRS[0], shortSleeves: true, size: 0.97 };
+/**
+ * Gizha (story tab, the cast): Gio, 25, wiry. His own model (public/characters/gizha, Meshy); the colours, a football
+ * shirt of no real club, are what he wears if it cannot be loaded.
+ */
+export const GIZHA: Dress = { shirt: '#2f6fd0', trousers: '#2a2d33', skin: SKINS[1], hair: HAIRS[0], shortSleeves: true, size: 0.97, model: 'gizha' };
+/** The characters with models of their own that fighters can be, loaded with the stand-in. */
+const OWN_MODELS = ['gizha'];
 
 /** One of Rezo's men, picked by `n`. */
 export function tracksuit(n: number): Dress {
@@ -121,6 +129,8 @@ export class Fighters {
   private readonly physics: Physics;
   private readonly world: World;
   private readonly source: Figure;
+  /** Characters of their own, by id (OWN_MODELS that loaded). */
+  private readonly own: Map<string, Figure>;
   private readonly input: MoveInput = { forward: 0, right: 0, run: false, jump: false };
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
@@ -130,11 +140,12 @@ export class Fighters {
   /** Set by the game: is a moving car upon this spot (game space)? Step 12.6. */
   cars: ((x: number, z: number) => CarHit | null) | null = null;
 
-  private constructor(scene: THREE.Scene, physics: Physics, world: World, source: Figure) {
+  private constructor(scene: THREE.Scene, physics: Physics, world: World, source: Figure, own: Map<string, Figure>) {
     this.scene = scene;
     this.physics = physics;
     this.world = world;
     this.source = source;
+    this.own = own;
     this.sim = new FightSim();
     this.blood = bloodMeshes(scene, MARKS, STAINS);
     // Which part of the body each corner of the model belongs to, for colouring the clothes: worked out once,
@@ -143,7 +154,16 @@ export class Fighters {
   }
 
   static async create(scene: THREE.Scene, physics: Physics, world: World): Promise<Fighters> {
-    return new Fighters(scene, physics, world, await loadFigure(STAND_IN));
+    const [source, ...own] = await Promise.all([loadFigure(STAND_IN), ...OWN_MODELS.map((id) => loadFigure(id).catch((e: unknown) => {
+      console.warn(`Fighters: ${id} could not be loaded, so he wears the stand-in's body:`, e);
+      return null;
+    }))]);
+    return new Fighters(scene, physics, world, source, new Map(OWN_MODELS.flatMap((id, i) => (own[i] ? [[id, own[i]!] as const] : []))));
+  }
+
+  /** Who made the models of their own that loaded, for the credits line. */
+  get credits(): string[] {
+    return [...this.own.values()].map((f) => f.report.credit).filter((c): c is string => !!c);
   }
 
   /** How many fighters there are, standing and down. */
@@ -157,12 +177,13 @@ export class Fighters {
     const z = ground === null ? this.world.heightAt(x, -y) : this.world.heightAt(x, -y) + 3 - ground;
     const f = this.sim.add(side, x, y, z, heading, look);
     f.armed = armed;
-    const object = cloneSkinned(this.source.object);
+    const ownModel = dress.model ? this.own.get(dress.model) : undefined, source = ownModel ?? this.source;
+    const object = cloneSkinned(source.object);
     // The clone's bones, found by walking both trees side by side.
     const map = new Map<THREE.Object3D, THREE.Object3D>();
     const pair = (a: THREE.Object3D, b: THREE.Object3D): void => { map.set(a, b); a.children.forEach((c, i) => pair(c, b.children[i])); };
-    pair(this.source.object, object);
-    const h = this.source.rig.humanoid, bone = <T extends THREE.Object3D | undefined>(o: T): T => (o ? (map.get(o) as T) : o);
+    pair(source.object, object);
+    const h = source.rig.humanoid, bone = <T extends THREE.Object3D | undefined>(o: T): T => (o ? (map.get(o) as T) : o);
     const limbs = (l: Humanoid['left']): Humanoid['left'] => ({ shoulder: bone(l.shoulder), upperArm: bone(l.upperArm), lowerArm: bone(l.lowerArm), hand: bone(l.hand), upperLeg: bone(l.upperLeg), lowerLeg: bone(l.lowerLeg), foot: bone(l.foot), toes: bone(l.toes), fingers: Object.fromEntries(Object.entries(l.fingers).map(([k, v]) => [k, v.map(bone)])) });
     const humanoid: Humanoid | null = h ? { hips: bone(h.hips), spine: h.spine.map(bone), neck: h.neck.map(bone), head: bone(h.head), left: limbs(h.left), right: limbs(h.right) } : null;
 
@@ -175,13 +196,14 @@ export class Fighters {
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
     });
-    object.scale.setScalar(dress.size);
+    // (A model of his own is already the height its character.json gives.)
+    if (!ownModel) object.scale.setScalar(dress.size);
     // The upper body's bones, for the pistol motions laid over walking (step 12.2).
     let upper: Set<string> | undefined;
     if (humanoid) { upper = new Set(); humanoid.spine[0]?.traverse((o) => upper!.add(o.name)); }
-    const animator = new Animator(object, this.source.animator.motions, upper);
+    const animator = new Animator(object, source.animator.motions, upper);
     const visual: CharacterVisual = { object, update: (dt: number, s: CharacterState) => animator.update(dt, s) };
-    const walker = new Character(this.physics, visual, this.source.capsule);
+    const walker = new Character(this.physics, visual, source.capsule);
     this.physics.ghosts.add(walker.collider.handle);
     // A car is not stopped by a fighter as by a post: the solver leaves him out (step 12.6), and `cars` throws him instead.
     // His own walking still keeps him out of cars and walls.

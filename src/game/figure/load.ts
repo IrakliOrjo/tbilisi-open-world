@@ -40,6 +40,8 @@ export interface FigureReport {
   missing: StateName[];
   /** Things worth knowing that did not stop the character loading. */
   notes: string[];
+  /** Who made it, from character.json, for the credits line. */
+  credit?: string;
 }
 
 export class Figure implements CharacterVisual {
@@ -296,6 +298,6 @@ export async function loadFigure(id: string): Promise<Figure> {
   }
   return new Figure(rig, new Animator(rig.object, motions, upper), {
     id, name: cfg.name ?? id, model: cfg.model, height: rig.height, scale: rig.scale, triangles: rig.triangles,
-    bones, boneCount: listBones(rig.model).size, states: report, missing: STATES.filter((s) => !motions[s]), notes,
+    bones, boneCount: listBones(rig.model).size, states: report, missing: STATES.filter((s) => !motions[s]), notes, credit: cfg.credit,
   }, capsule);
 }
