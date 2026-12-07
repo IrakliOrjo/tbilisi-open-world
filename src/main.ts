@@ -19,6 +19,9 @@ import { Markers } from './game/markers.ts';
 import { Router } from './game/route.ts';
 import { Words } from './game/words.ts';
 import { Shop } from './game/shop.ts';
+import { Smoke } from './game/smoke.ts';
+import { WORN } from './game/vehicle.ts';
+import type { Vehicle } from './game/vehicle.ts';
 import { CAR_PAINTS } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
 import { MAGAZINE } from './game/weapon.ts';
@@ -97,7 +100,12 @@ async function start(): Promise<void> {
   // People and traffic. ?traffic=0&people=0 turns them off; other numbers scale them (0.5 half, 2 double).
   const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people'), dogs: amount('dogs') }) : null;
+  /** The real cars there are (the one driven and those left about), for the smoke and the bullets (step 11.4). */
+  const realCars = (): Vehicle[] => (driving.car ? [driving.car, ...driving.left] : driving.left);
+  const smoke = new Smoke(scene);
   pistol.onShot = (shot) => {
+    // A bullet into a real car wears it, or lets the air out of a tyre.
+    if (shot.hit) realCars().find((c) => c.collider.handle === shot.hit!.collider.handle)?.shot(shot.to);
     // A car of the traffic that is struck speeds off, or its driver runs for it; the others near the shot hurry away.
     if (shot.hit) population?.carShot(shot.hit.collider, shot.from.x, shot.from.z);
     population?.shot(shot.from.x, shot.from.z);
@@ -276,7 +284,7 @@ async function start(): Promise<void> {
   const shop = new Shop($('shop'), money);
   /** Where the player stood when a list was opened: walking off closes it. */
   const shopAt = new THREE.Vector3();
-  // Tako's garage: drive a car onto the mark. Repairing only rights the car and takes the bullet holes out until cars wear (step 11.4).
+  // Tako's garage: drive a car onto the mark. Repair mends what knocks and bullets did (step 11.4), takes the bullet holes out and sets it upright.
   const tako = storyPlace('tako');
   markers.add({ x: tako.x, y: tako.y, colour: '#4fa3e0', letter: 'T', low: true });
   /** The car being driven, if its paint can be changed (a car of the street, not a bus). */
@@ -286,8 +294,9 @@ async function start(): Promise<void> {
   };
   const noCar = (): string | null => (driving.stage === 'driving' ? null : 'Drive a car onto the mark first.');
   const openTako = (): void => shop.open("Tako's garage", [
-    { label: 'Repair', price: 150, blocked: noCar, buy: () => {
+    { label: 'Repair', price: 150, blocked: () => noCar() ?? (driving.car!.condition >= 1 && !driving.car!.flat.includes(true) ? 'Tako: "There is nothing wrong with it. Yet."' : null), buy: () => {
       const car = driving.car!, o = car.object.position;
+      car.repair();
       pistol.dropMarks(car.body.handle);
       driving.place(o.x, world.heightAt(o.x, o.z) + 0.6, o.z, car.heading);
       return 'Repaired. "It drives like new. Well. Like it did."';
@@ -342,6 +351,7 @@ async function start(): Promise<void> {
     if (e.code === 'KeyU' && !e.repeat) {
       hudVisible = !hudVisible;
       for (const id of ['hud', 'aim', 'health', 'money', 'minimap', 'help-hint']) $(id).hidden = !hudVisible;
+      carShown = '?';
       if (!hudVisible) $('help').hidden = true;
       document.body.classList.toggle('bare', !hudVisible);
       ammoShown = '?';
@@ -410,7 +420,8 @@ async function start(): Promise<void> {
   const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
   const promptEl = $('prompt'), speedEl = $('speed'), promptKey = $('prompt-key'), promptText = $('prompt-text');
   const actKey = $('act-key'), actText = $('act-text');
-  let promptShown = '', ammoShown = '';
+  let promptShown = '', ammoShown = '', carShown = '';
+  const carStateEl = $('car-state'), carFill = $('car-fill'), carNote = $('car-note');
   const ammoEl = $('ammo'), aimEl = $('aim');
   const FOV = camera.fov;
   $('views').replaceChildren(...views.map((v, i) => {
@@ -421,7 +432,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -463,6 +474,7 @@ async function start(): Promise<void> {
     streetEnvironment?.update();
     world.life.update(camera.position);
     words.update(dt);
+    smoke.update(dt, realCars(), camera);
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);
     if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
     renderer.render(scene, camera);
@@ -486,6 +498,19 @@ async function start(): Promise<void> {
       promptText.textContent = offer;
       actKey.hidden = actText.hidden = !doing;
       actText.textContent = doing;
+    }
+
+    // The driven car's condition (step 11.4): a bar above the health bar, and what is wrong in words.
+    const flats = car ? car.flat.filter(Boolean).length : 0;
+    const carState = car && hudVisible ? `${Math.ceil(car.condition * 50)}|${flats}|${car.dead}` : '';
+    if (carState !== carShown) {
+      carShown = carState;
+      carStateEl.hidden = !carState;
+      if (car) {
+        carFill.style.width = `${Math.max(2, car.condition * 100)}%`;
+        carFill.className = car.condition < WORN ? 'bad' : car.condition < 0.7 ? 'worn' : '';
+        carNote.textContent = car.dead ? 'engine dead' : flats ? (flats === 1 ? 'flat tyre' : `${flats} flat tyres`) : '';
+      }
     }
 
     // The crosshair and the rounds left, in the pistol and carried, while the pistol is out.

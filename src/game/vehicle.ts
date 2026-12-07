@@ -93,6 +93,23 @@ export function handlingFor(asked: string | Partial<Handling> | undefined, mass:
   return { ...base, ...(typeof asked === 'object' ? asked : {}), mass, centre: Math.max(base.centre, height * 0.24) };
 }
 
+/**
+ * Step 11.4: wear. Below SMOKING a car smokes; below WORN it smokes grey, loses a quarter of its power and its steering
+ * pulls (radians, more the nearer it is to dying); at 0 the engine dies and the smoke turns black. A flat tyre holds
+ * the road this much less, is this much smaller, and pulls the car towards its side.
+ */
+export const WORN = 0.35, SMOKING = 0.6;
+const PULL_WORN = 0.02, PULL_FLAT = 0.01, FLAT_GRIP = 0.55, FLAT_SIZE = 0.8;
+/**
+ * A knock is a change in the car's motion faster than driving makes (m/s in one frame, or this many m/s² over a longer
+ * frame); what is over that is taken off the condition by `knockDamage`. Up and down counts for half: a car lands
+ * on its springs. Measured against a car standing across the road: 3 % at 20 km/h, 11 % at 35, 16 % at 50, 74 % at 90.
+ */
+const KNOCK_FLOOR = 1.5, KNOCK_ACCEL = 20;
+export const knockDamage = (excess: number): number => 0.0008 * excess * excess + 0.008 * excess;
+/** A bullet into the body, and into the engine (in front of the front axle). */
+const BULLET = 0.03, BULLET_ENGINE = 0.06;
+
 const UP = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
 
@@ -118,6 +135,16 @@ export class Vehicle {
   readonly parts: VehicleParts;
   /** How this kind drives (step 11.2). */
   readonly handling: Handling;
+  /** Step 11.4: what shape the car is in, from 1 (sound) to 0 (the engine has died). */
+  condition = 1;
+  /** Which tyres are flat: front left, front right, back left, back right. */
+  readonly flat = [false, false, false, false];
+  /** Told of each knock and bullet: how much it took (a share of the whole), and what did it. */
+  onDamage: ((amount: number, cause: 'crash' | 'bullet' | 'tyre') => void) | null = null;
+  /** The way a worn car's steering pulls when nothing else does: -1 left, 1 right. */
+  private readonly drift = Math.random() < 0.5 ? -1 : 1;
+  /** The car's motion after the last step, to find a knock by; null when it was just placed or let go. */
+  private before: { x: number; y: number; z: number } | null = null;
   private readonly physics: Physics;
   private readonly controller: RAPIER.DynamicRayCastVehicleController;
   private readonly wheels: THREE.Object3D[];
@@ -231,6 +258,17 @@ export class Vehicle {
       brake = H.brake;
       handbrake = true;
     }
+    // Step 11.4: a worn car is weaker and its steering pulls; a dead one has no engine at all; a flat tyre drags
+    // the car towards its side. The pull is felt only while moving and with the wheel let go, as a real one is.
+    const flats = this.flat.reduce((n, f) => n + (f ? 1 : 0), 0);
+    if (this.condition <= 0) engine = 0;
+    else engine *= (this.condition < WORN ? 0.75 : 1) * 0.85 ** flats;
+    if (input && fast > 2 && Math.abs(input.steer) < 0.2) {
+      let pull = this.condition < WORN ? this.drift * PULL_WORN * (1 - this.condition / WORN) : 0;
+      for (let i = 0; i < 4; i++) if (this.flat[i]) pull += (i % 2 ? 1 : -1) * (i < 2 ? PULL_FLAT : PULL_FLAT / 2);
+      wantSteer += pull;
+    }
+    if (flats && input && input.throttle === 0) brake += 0.6 * flats;
     const d = wantSteer - this.steering, rate = T.steerRate * dt * (wantSteer === 0 ? 1.6 : 1);
     this.steering += Math.max(-rate, Math.min(rate, d));
     // The engine's push, shared among the wheels it turns.
@@ -240,7 +278,7 @@ export class Vehicle {
       c.setWheelEngineForce(i, (front ? drivenFront : drivenRear) ? share : 0);
       // The engine takes a force; a brake is given as the most it may take off the car's motion in one step. The handbrake holds the back pair.
       c.setWheelBrake(i, ((brake * m) / 4 + (!front && handbrake ? (T.handbrake * m) / 2 : 0)) * dt);
-      c.setWheelFrictionSlip(i, H.grip * (!front && handbrake && input ? T.locked : 1));
+      c.setWheelFrictionSlip(i, H.grip * (!front && handbrake && input ? T.locked : 1) * (this.flat[i] ? FLAT_GRIP : 1));
       if (front) c.setWheelSteering(i, -this.steering);
     }
     c.updateVehicle(dt, RAPIER.QueryFilterFlags.ONLY_FIXED);
@@ -271,6 +309,61 @@ export class Vehicle {
     }
     this.stillFor = Math.hypot(v.x, v.y, v.z) < 0.08 ? this.stillFor + dt : 0;
     this.overFor = this.upright < 0.35 && Math.hypot(v.x, v.y, v.z) < 1 ? this.overFor + dt : 0;
+    // A knock: the motion changed faster than brakes or engine can change it.
+    const b = this.before;
+    if (dt > 0 && b) {
+      const dv = Math.hypot(v.x - b.x, v.z - b.z) + 0.5 * Math.abs(v.y - b.y);
+      const excess = dv - Math.max(KNOCK_FLOOR, KNOCK_ACCEL * dt);
+      if (excess > 0) this.damage(knockDamage(excess) * this.handling.frailty, 'crash');
+    }
+    this.before = dt > 0 ? { x: v.x, y: v.y, z: v.z } : null;
+  }
+
+  /** Takes `amount` off the condition (never below 0). */
+  damage(amount: number, cause: 'crash' | 'bullet' | 'tyre'): void {
+    if (amount <= 0) return;
+    const was = this.condition;
+    this.condition = Math.max(0, this.condition - amount);
+    if (this.condition !== was || cause === 'tyre') this.onDamage?.(was - this.condition, cause);
+  }
+
+  /** A bullet struck the car at `at` (world space): a tyre it meets goes flat; anything else wears the car, the engine more. */
+  shot(at: THREE.Vector3): void {
+    const p = this.object.worldToLocal(this.v.copy(at)), s = this.shape;
+    for (let i = 0; i < 4; i++) {
+      const w = this.wheels[i];
+      const x = w ? w.position.x : (i % 2 ? 1 : -1) * s.track, y = w ? w.position.y : s.wheel, z = w ? w.position.z : s.axles[i < 2 ? 0 : 1];
+      // On the tyre: within its circle seen from the side, and out at the side of the car where the tyre is.
+      if (Math.hypot(p.y - y, p.z - z) < s.wheel * 1.08 && Math.abs(p.x) > Math.abs(x) - 0.2) {
+        if (!this.flat[i]) this.deflate(i);
+        return;
+      }
+    }
+    this.damage(p.z < s.axles[0] ? BULLET_ENGINE : BULLET, 'bullet');
+  }
+
+  /** Lets the air out of tyre `i`. */
+  deflate(i: number): void {
+    this.flat[i] = true;
+    this.controller.setWheelRadius(i, this.shape.wheel * FLAT_SIZE);
+    const w = this.wheels[i];
+    if (w) w.scale.set(1, FLAT_SIZE, FLAT_SIZE);
+    this.damage(0.02, 'tyre');
+  }
+
+  /** As good as it was (Tako's garage). */
+  repair(): void {
+    this.condition = 1;
+    for (let i = 0; i < 4; i++) {
+      this.flat[i] = false;
+      this.controller.setWheelRadius(i, this.shape.wheel);
+      this.wheels[i]?.scale.set(1, 1, 1);
+    }
+  }
+
+  /** The engine has died: the car rolls and steers, and goes no further on its own. */
+  get dead(): boolean {
+    return this.condition <= 0;
   }
 
   /** Seconds the car has been standing still. */
@@ -294,6 +387,7 @@ export class Vehicle {
   }
 
   halt(): void {
+    this.before = null;
     this.kept.linear = { x: 0, y: 0, z: 0 };
     this.kept.angular = { x: 0, y: 0, z: 0 };
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -315,6 +409,7 @@ export class Vehicle {
       this.body.setLinvel(this.kept.linear, true);
       this.body.setAngvel(this.kept.angular, true);
       this.stillFor = 0;
+      this.before = null;
     }
   }
 
