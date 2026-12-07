@@ -106,6 +106,8 @@ export class Walker {
   /** The game's correction to the height from the map file, once the real ground is known. */
   lift = 0;
   alive = true;
+  /** Step 13.2: an officer on patrol. They do not run from danger; the game (police.ts) decides what they do about it. */
+  officer = false;
 }
 
 const turnTo = (from: number, to: number, most: number): number => {
@@ -286,7 +288,7 @@ export class PeopleSim {
   /** A shot was fired at this spot (map metres). A fight is the same thing on a smaller scale: give smaller distances. */
   alarm(x: number, y: number, near = NEAR, heard = HEARD): void {
     for (const w of this.walkers) {
-      if (w.state === BOARD || w.state === ALIGHT || w.state >= HURT) continue;
+      if (w.state === BOARD || w.state === ALIGHT || w.state >= HURT || w.officer) continue;
       const d = Math.hypot(w.x - x, w.y - y);
       if (d < near) this.frighten(w, x, y, (near < NEAR ? 6 : 14) + this.random() * 8);
       else if (d < heard && w.fear <= 0) {
@@ -301,6 +303,7 @@ export class PeopleSim {
 
   /** Sets a walker running from a spot for some seconds. */
   private frighten(w: Walker, x: number, y: number, seconds: number): void {
+    if (w.officer) return;
     if (w.fear <= 0) this.frightened++;
     w.fear = Math.max(w.fear, seconds);
     w.dangerX = x; w.dangerY = y;

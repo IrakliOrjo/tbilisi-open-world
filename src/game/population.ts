@@ -92,6 +92,8 @@ export class Population {
   fighters: () => readonly { x: number; y: number; state: number; riding?: boolean }[] = () => [];
   /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
   pistolRaised: number | null = null;
+  /** Is this spot (map metres) where somebody could appear without the player seeing it happen? Kept up to date each frame (step 13.2: the patrols). */
+  outOfSight: (x: number, y: number) => boolean = () => false;
   private readonly blood: Blood;
   /** Called when the solid box of a car in traffic is taken from it (the car has gone too far off): what was stuck to the box must go. */
   solidFreed: ((body: number) => void) | null = null;
@@ -174,6 +176,8 @@ export class Population {
     };
     // Only where the ground has arrived, or they would be seen hanging over nothing.
     const ready = (x: number, y: number): boolean => this.world.groundState(x, -y) !== 'none';
+    const far = unseen(80);
+    this.outOfSight = (x, y) => far(x, y) && ready(x, y);
 
     // ---- what the traffic and the people need to know about the player
     const mine: Vehicle[] = driving.car ? [driving.car, ...driving.left] : driving.left;

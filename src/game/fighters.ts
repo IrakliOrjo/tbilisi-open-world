@@ -16,7 +16,7 @@ import { attribute, mix, step, uniform } from 'three/tsl';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Character } from './character.ts';
 import type { CharacterState, CharacterVisual, MoveInput } from './character.ts';
-import { FOREARM, HAIR, HAIRS, SHIRT, SHIRTS, SHOES, SKIN, SKINS, TROUSERS, TROUSER_COLOURS, bodyParts } from './crowd.ts';
+import { FOREARM, HAIR, HAIRS, OFFICER_LOOK, SHIRT, SHIRTS, SHOES, SKIN, SKINS, TROUSERS, TROUSER_COLOURS, UNIFORM, bodyParts } from './crowd.ts';
 import { Animator } from './figure/animator.ts';
 import type { StateName } from './figure/animator.ts';
 import { tuckLegs } from './figure/humanoid.ts';
@@ -49,6 +49,8 @@ const TRACKSUITS = ['#15171b', '#1c2742', '#2c2e33', '#3b1d26', '#173328'];
 /** Clothes and build from the crowd's packed look number (see crowd.ts), for someone off the street. */
 export function dressFromLook(look: number): Dress {
   const field = (from: number, size: number): number => Math.floor(look / from) % size;
+  // An officer (step 13.2): the uniform, and the cap where the hair is.
+  if (field(OFFICER_LOOK, 2)) return { shirt: UNIFORM.shirt, trousers: UNIFORM.trousers, skin: SKINS[field(256, 4)], hair: UNIFORM.cap, shortSleeves: false, size: field(8192, 8) * 0.022 + 0.9 };
   return { shirt: SHIRTS[field(1, 16)], trousers: TROUSER_COLOURS[field(16, 16)], skin: SKINS[field(256, 4)], hair: HAIRS[field(1024, 8)], shortSleeves: field(65536, 2) === 1, size: field(8192, 8) * 0.022 + 0.9 };
 }
 
@@ -377,6 +379,16 @@ export class Fighters {
       body.walker.teleport(bx, z, -by, heading);
       f.x = bx; f.y = by; f.z = z; f.heading = heading;
     }
+  }
+
+  /** Puts a fighter who is on foot at (x, map y), on the ground there (step 13.2: an officer who cannot get round a wall). */
+  move(f: Fighter, x: number, y: number): void {
+    const body = this.bodies.find((b) => b.fighter === f);
+    if (!body || body.ride) return;
+    const ground = this.physics.raycast(x, this.world.heightAt(x, -y) + 3, -y, 0, -1, 0, 8, undefined, true);
+    const z = ground === null ? this.world.heightAt(x, -y) : this.world.heightAt(x, -y) + 3 - ground;
+    body.walker.teleport(x, z, -y, f.heading);
+    f.x = x; f.y = y; f.z = z;
   }
 
   /** Friends sitting in a car take a knock: the car has crashed, losing this much from the player's health. */

@@ -157,6 +157,17 @@ export class Fighter {
   spared = 0;
   /** Set when the body should play a motion once: the name of it. Cleared by whoever plays it. */
   motion: 'jab' | 'cross' | 'hitHead' | 'hitChest' | 'die' | 'guard' | null = null;
+  /**
+   * Step 13.2: a police officer. The game (police.ts) decides whom an officer goes for and where it walks: it picks no
+   * fights of its own, a friend leaves it alone, and it uses its pistol only when `lethal`.
+   */
+  officer = false;
+  lethal = false;
+  /** Sent to a `goal`, it walks there however far it is; or with `rush` runs there however near. */
+  stroll = false;
+  rush = false;
+  /** With nothing else to do, it stands facing this spot (map metres). */
+  watch: { x: number; y: number } | null = null;
 }
 
 const angle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
@@ -169,6 +180,8 @@ export class FightSim {
   onPlayerPunched: ((amount: number, fromX: number, fromY: number) => void) | null = null;
   /** Called when a punch lands on anyone, for the people round about to take fright: where (map metres). */
   onBlow: ((x: number, y: number) => void) | null = null;
+  /** Called when anyone in the fight is hurt (a punch, a bullet, a car): who, by whom (null: by nobody), and whether it put them down (step 13.2). */
+  onHurt: ((f: Fighter, by: Fighter | 'player' | null, out: boolean) => void) | null = null;
   /** Called when a fighter's bullet strikes the player: how much it takes, where it struck, and where it came from (map metres). */
   onPlayerShot: ((amount: number, part: BodyPart, fromX: number, fromY: number) => void) | null = null;
   /**
@@ -248,7 +261,7 @@ export class FightSim {
     for (const o of this.fighters) {
       if (o.side === f.side || o.state === OUT || o.riding) continue;
       // A friend goes for those who are fighting someone (the player, or one of his side), near the player.
-      if (f.side === 'friend' && (o.satisfied || o.target === null || this.tooFar(f, o))) continue;
+      if (f.side === 'friend' && (o.satisfied || o.officer || o.target === null || this.tooFar(f, o))) continue;
       // A little in favour of the one already being fought, so it does not swap back and forth.
       const d = Math.hypot(o.x - f.x, o.y - f.y) - (o === f.target ? 1.5 : 0);
       if (d < bd) { best = o; bd = d; }
@@ -312,7 +325,8 @@ export class FightSim {
   private hurt(f: Fighter, amount: number, by: Fighter | 'player', motion: 'hitHead' | 'hitChest'): void {
     f.health = Math.max(0, f.health - amount);
     // Hit by an enemy it was not fighting: it turns on them.
-    if (by === 'player' ? f.side === 'foe' : by.side !== f.side) f.target = by;
+    if (!f.officer && (by === 'player' ? f.side === 'foe' : by.side !== f.side)) f.target = by;
+    this.onHurt?.(f, by === f ? null : by, f.health <= 0);
     if (f.health <= 0) {
       f.state = OUT;
       f.since = 0;
@@ -342,6 +356,7 @@ export class FightSim {
         continue;
       }
       if (f.riding) { f.target = null; continue; }
+      if (f.officer) { if (f.target !== null && !this.live(f, f.target)) f.target = null; continue; }
       if (!this.live(f, f.target) || this.random() < dt * 0.5) f.target = this.choose(f);
     }
     for (const f of this.fighters) this.think(f, dt);
@@ -386,16 +401,17 @@ export class FightSim {
       f.drawn = false;
       const dx = f.goal.x - f.x, dy = f.goal.y - f.y, d = Math.hypot(dx, dy);
       if (d > 0.15) {
-        f.running = d > 3;
+        f.running = f.rush || (d > 3 && !f.stroll);
         f.wantSpeed = f.running ? RUN : WALK;
         f.wantHeading = Math.atan2(dx, dy);
-      }
+      } else if (f.watch) f.face = Math.atan2(f.watch.x - f.x, f.watch.y - f.y);
       return;
     }
     const t = f.target ? this.where(f.target) : null;
     if (!t) {
       f.state = CLOSE;
       if (f.follows) { this.follow(f); return; }
+      if (f.watch) f.face = Math.atan2(f.watch.x - f.x, f.watch.y - f.y);
       // Done with the player: walking off, until well away.
       const p = this.player;
       if (f.satisfied && p) {
@@ -406,7 +422,7 @@ export class FightSim {
     }
     const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy), toward = Math.atan2(dx, dy);
     // A friend draws only on someone armed; against fists he uses his own (step 12.3).
-    if (f.armed && (f.side === 'foe' || (f.target !== 'player' && f.target!.armed))) { this.gun(f, dt, f.target!, d, toward); return; }
+    if (f.armed && (!f.officer || f.lethal) && (f.side === 'foe' || (f.target !== 'player' && f.target!.armed))) { this.gun(f, dt, f.target!, d, toward); return; }
     f.drawn = false;
 
     if (f.state === SWING) {

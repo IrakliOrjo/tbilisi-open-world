@@ -35,6 +35,9 @@ export const SKIN = 0, SHIRT = 1, TROUSERS = 2, SHOES = 3, HAIR = 4, FOREARM = 5
 export const SHIRTS = ['#e8e6e0', '#1d1f24', '#2b3a55', '#7b1f24', '#49614a', '#c8b48a', '#8a8f98', '#d9cfc0', '#3d5a80', '#b56b3a', '#55505c', '#a33b4a', '#e0c35c', '#6f8f9b', '#2f2f33', '#c9d4dc'];
 export const TROUSER_COLOURS = ['#23262d', '#2e3b55', '#3a3d42', '#5b5347', '#1b1b1d', '#4a5a73', '#6b6f76', '#3b3228', '#27364a', '#52575f', '#2a2a2e', '#7a6f5d', '#39424e', '#1f2733', '#444037', '#5f6b7a'];
 export const SKINS = ['#e6c0a3', '#d2a37f', '#c08e68', '#a8744f'];
+/** Step 13.2: an officer on patrol. Added to a look, it dresses the person in the uniform: dark blue, long sleeves, and a cap where the hair is. */
+export const OFFICER_LOOK = 524288;
+export const UNIFORM = { shirt: '#1b2c52', trousers: '#12151d', cap: '#0f1830' };
 export const HAIRS = ['#17120e', '#2a1c12', '#3b2a1c', '#5a3d25', '#1f1f21', '#77705f', '#9a9588', '#231712'];
 
 interface Clip { first: number; frames: number; seconds: number; stride: number }
@@ -395,7 +398,7 @@ export function bodyParts(h: Humanoid | null): (bone: THREE.Bone) => number {
  * Per person: ia = x, y, z, turn; ib = pose A, pose B, how much of B, looks.
  * The looks are one whole number: shirt (16 colours) + 16 × trousers (16) +
  * 256 × skin (4) + 1024 × hair (8) + 8192 × build (8 sizes) + 65536 × short sleeves
- * + 131072 × shape (0 as the model is, 1 heavy, 2 slight: step 8.10).
+ * + 131072 × shape (0 as the model is, 1 heavy, 2 slight: step 8.10) + 524288 × officer (step 13.2: the uniform).
  * `hipsY` is how high the hips of the figure at rest are, for placing the belly.
  */
 function crowdMaterial(picture: THREE.DataTexture, hipsY: number): THREE.MeshStandardNodeMaterial {
@@ -434,11 +437,13 @@ function crowdMaterial(picture: THREE.DataTexture, hipsY: number): THREE.MeshSta
   m.positionNode = ia.xyz.add(turned(at.mul(scale), ia.w));
   m.normalNode = transformNormalToView(normalize(varying(turned(facing, ia.w))));
 
-  const shirt: Node = (uniformArray(SHIRTS.map((c) => new THREE.Color(c))) as Node).element(int(field(1, 16)));
-  const trousers: Node = (uniformArray(TROUSER_COLOURS.map((c) => new THREE.Color(c))) as Node).element(int(field(16, 16)));
+  const rgb = (hex: string): Node => { const c = new THREE.Color(hex); return vec3(c.r, c.g, c.b); };
+  const officer: Node = step(0.5, field(OFFICER_LOOK, 2));
+  const shirt: Node = mix((uniformArray(SHIRTS.map((c) => new THREE.Color(c))) as Node).element(int(field(1, 16))), rgb(UNIFORM.shirt), officer);
+  const trousers: Node = mix((uniformArray(TROUSER_COLOURS.map((c) => new THREE.Color(c))) as Node).element(int(field(16, 16))), rgb(UNIFORM.trousers), officer);
   const skin: Node = (uniformArray(SKINS.map((c) => new THREE.Color(c))) as Node).element(int(field(256, 4)));
-  const hair: Node = (uniformArray(HAIRS.map((c) => new THREE.Color(c))) as Node).element(int(field(1024, 8)));
-  const shortSleeves: Node = step(0.5, field(65536, 2));
+  const hair: Node = mix((uniformArray(HAIRS.map((c) => new THREE.Color(c))) as Node).element(int(field(1024, 8))), rgb(UNIFORM.cap), officer);
+  const shortSleeves: Node = step(0.5, field(65536, 2)).mul(officer.oneMinus());
   // The colour is the same across each triangle's corner, so it is worked out per corner and carried over.
   const color: Node = varying(
     skin.mul(is(SKIN)).add(shirt.mul(is(SHIRT))).add(trousers.mul(is(TROUSERS))).add(vec3(0.05, 0.045, 0.04).mul(is(SHOES))).add(hair.mul(is(HAIR)))

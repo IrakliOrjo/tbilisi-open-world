@@ -25,6 +25,7 @@ import { FOOD, FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
 import { Money } from './game/money.ts';
 import { CRIMES, Heat, LEVELS } from './game/heat.ts';
 import type { Crime, Onlooker } from './game/heat.ts';
+import { Police } from './game/police.ts';
 import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
 import { Router } from './game/route.ts';
@@ -211,10 +212,22 @@ async function start(): Promise<void> {
     for (const more of patrolsSeeing) out.push(...more(x, y, loud));
     return out;
   };
+  // The police on foot (step 13.2).
+  const police = population?.people && world.nav ? new Police(population.people, () => fighters, heat, world.nav, router, { say: (who, text, seconds) => void words.say(who, text, seconds) }) : null;
+  if (police) {
+    police.on = heat.on;
+    police.sight = (ex, ey, ez, x, y, z) => inSight(ex, ez, -ey, x, z, -y);
+    police.hidden = (x, y) => population!.outOfSight(x, y);
+    police.pay = (amount) => { const a = Math.min(amount, money.value); if (a > 0) money.spend(a, 'police fine'); return a; };
+    patrolsSeeing.push((x, y, loud) => police.seeing(x, y, world.heightAt(x, -y), loud));
+  }
+  /** Dots on the minimap for the officers. */
+  const policeBlips: { x: number; y: number; colour: string }[] = [];
   /** The player has done this where they stand. */
   const crime = (kind: Crime, loud = false, act?: number): number => heat.commit(kind, character.position.x, -character.position.z, loud, act);
   // A punch on someone off the street; a fight with Rezo's men is their own business.
-  fists.onLanded = (walker, fighter) => { if (walker || fighter?.fromStreet || fighter?.side === 'friend') crime('punch'); };
+  // (A punch on an officer is counted where the officer feels it.)
+  fists.onLanded = (walker, fighter) => { if (!walker?.officer && !fighter?.officer && (walker || fighter?.fromStreet || fighter?.side === 'friend')) crime('punch'); };
   // A car that is not the player's: taken from where it stood, or from its driver.
   driving.taken = (_car, jacked) => { crime(jacked ? 'carjack' : 'theft'); };
   if (population?.people) population.people.onRunDown = (_w, killed) => { crime(killed ? 'kill' : 'rundown', true); };
@@ -228,6 +241,8 @@ async function start(): Promise<void> {
   // About one person in four off the street hits back when punched (step 12.1): they become a fighter, in the same clothes.
   fists.fightsBack = (w) => {
     const people = population?.people;
+    // An officer on a round turns on whoever punches them (step 13.2).
+    if (w.officer) return police?.enlist(w) ?? null;
     if (!fighters || !people || w.id % 4 !== 1 || w.state === DOWN || w.state === FLOORED || w.state === BOARD || w.stop >= 0) return null;
     const p = character.position;
     const f = fighters.spawn('foe', w.x, w.y, Math.atan2(p.x - w.x, -p.z - w.y), dressFromLook(w.look), w.look);
@@ -253,6 +268,8 @@ async function start(): Promise<void> {
       health.struck(amount, 'punch', Math.random() < 0.5 ? 'hitHead' : 'hitChest', (dx / d) * 1.4, (dz / d) * 1.4);
     };
     made.sim.onBlow = (x, y) => population?.people?.alarm(x, y, 7, 18);
+    // An officer struck by the player, with a fist, a bullet or a car: the police know it at once (step 13.2).
+    made.sim.onHurt = (f, by, out) => { if (f.officer && by === 'player') heat.raise(out ? 'officerDown' : 'officer'); };
     // Step 12.2: their shots.
     made.sim.onPlayerShot = (amount, part, fx, fy) => {
       const p = character.position, dx = p.x - fx, dz = p.z + fy, d = Math.hypot(dx, dz) || 1;
@@ -728,7 +745,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -758,6 +775,10 @@ async function start(): Promise<void> {
     population?.update(dt, camera);
     nika?.update(dt);
     kiosks.update();
+    if (police) {
+      police.suspect = { x: p.x, y: -p.z, z: p.y, speed: car ? Math.abs(car.speed) : character.state.speed, onFoot: driving.stage === 'foot', down: health.out };
+      police.update(dt);
+    }
     if (fighters) {
       const onFoot = driving.stage === 'foot';
       fighters.sim.player = onFoot ? { x: p.x, y: -p.z, z: p.y, heading: character.facing, down: health.out, speed: character.state.speed } : null;
@@ -845,6 +866,12 @@ async function start(): Promise<void> {
       heatEl.classList.toggle('calling', heat.calls.length > 0);
       heatEl.title = heat.last ? `Police heat ${heat.level}: ${CRIMES[heat.last].words}` : 'Somebody is phoning the police';
       for (let k = 0; k < LEVELS; k++) heatEl.children[k].classList.toggle('on', k < heat.level);
+    }
+    for (const b of policeBlips.splice(0)) minimap.blips.splice(minimap.blips.indexOf(b), 1);
+    for (const o of police?.places ?? []) {
+      const b = { x: o.x, y: o.y, colour: '#4d8dff' };
+      policeBlips.push(b);
+      minimap.blips.push(b);
     }
     for (const b of callBlips.splice(0)) minimap.blips.splice(minimap.blips.indexOf(b), 1);
     for (const c of heat.calls) {
