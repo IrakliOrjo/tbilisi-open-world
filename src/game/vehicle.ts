@@ -137,6 +137,8 @@ export class Vehicle {
   readonly handling: Handling;
   /** Step 11.5: a patrol car's beacons are flashing (B at the wheel of one). */
   beacons = false;
+  /** The brake pedal is down while the car moves the other way: its brake lights are lit. */
+  braking = false;
   /** Step 11.4: what shape the car is in, from 1 (sound) to 0 (the engine has died). */
   condition = 1;
   /** Which tyres are flat: front left, front right, back left, back right. */
@@ -238,15 +240,16 @@ export class Vehicle {
     else if (this.body.isSleeping()) return;
     const speed = this.speed, fast = Math.abs(speed);
     let engine = 0, brake = 0, handbrake = false, wantSteer = 0;
+    this.braking = false;
     if (input) {
       const t = Math.max(-1, Math.min(1, input.throttle));
       handbrake = input.handbrake;
       if (t > 0) {
         // Rolling backwards with the accelerator down: the brakes first.
-        if (speed < -0.6) brake = H.brake * t;
+        if (speed < -0.6) { brake = H.brake * t; this.braking = true; }
         else engine = H.drive * t * Math.max(0, 1 - (fast / H.topSpeed) ** 2);
       } else if (t < 0) {
-        if (speed > 0.6) brake = H.brake * -t;
+        if (speed > 0.6) { brake = H.brake * -t; this.braking = true; }
         else engine = T.reverse * t * Math.max(0, 1 - (fast / T.reverseSpeed) ** 2);
       }
       // The faster the car, the less the wheels may turn, so that a full push on the key is a firm corner and not a spin.

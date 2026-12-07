@@ -29,8 +29,25 @@ export interface VehicleConfig {
   mass: number;
   share: number;
   credit: string;
+  /** Where its own lamps are in its picture, found by looking at it (the import cannot tell). Left out, the import's
+   * headlamp discs and the red at its tail serve. */
+  lamps?: { head?: LampArea[]; tail?: LampArea[] };
   /** How it drives (step 11.2): one of the kinds in HANDLINGS ("taxi", "pickup", …), or numbers of its own. Left out, it is guessed from the weight and height. */
   handling?: string | Partial<Handling>;
+}
+
+/**
+ * A lamp on each side of the car, mirrored: how far out from the middle (|x|) and how high (y) it is, in metres,
+ * within `depth` metres of the car's nose or tail (default 0.6). Inside it, the parts of the picture that `pick`
+ * says are the lamp glow when the lights are on: "grey" what has little colour (the glass and chrome of a lamp
+ * on coloured paint), "dim" what is neither white nor coloured (a lamp on white paint), "light" what is bright,
+ * "red" what is red, "all" everything.
+ */
+export interface LampArea {
+  x: [number, number];
+  y: [number, number];
+  depth?: number;
+  pick?: 'grey' | 'dim' | 'light' | 'red' | 'all';
 }
 
 export interface VehicleModel {

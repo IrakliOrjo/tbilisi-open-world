@@ -381,7 +381,7 @@ export class Population {
     const d = this.driving, cars = this.world.life.cars, driven = d.stage === 'driving' ? d.car : null;
     // A patrol car keeps its beacons going whether anyone is in it or not.
     for (const car of d.left) cars.setLamps(car.parts as CarParts, false, false, car.beacons);
-    if (d.car) cars.setLamps(d.car.parts as CarParts, driven !== null && night > 0.3, false, d.car.beacons);
+    if (d.car) cars.setLamps(d.car.parts as CarParts, driven !== null && night > 0.3, driven !== null && d.car.braking, d.car.beacons);
     let n = 0;
     if (strength > 0 && driven) {
       const f = this.forward.set(0, 0, -1).applyQuaternion(driven.object.quaternion), o = driven.object.position;

@@ -18,7 +18,8 @@
 //     bits of arch the cut leaves, so that the game can turn and steer them. The front ones are kept, one for each side, and serve
 //     for the back as well;
 //   - a dark disc put behind each wheel (the cut leaves holes there), and a pale disc for each headlamp, which the game shows and
-//     lights only at night;
+//     lights only at night. Better, once the car has been looked at: "lamps" in its vehicle.json, where its own lamps are
+//     (see LampArea in src/game/vehicles.ts); the discs are then hidden, and the lamps' own glass glows;
 //   - its pictures kept, smaller: the colour (2048 pixels), the shine (how rough and how much metal each part is) and the fine
 //     bumps (1024 each), as JPEG. The resizing is done by macOS's own `sips`.
 import { execFileSync } from 'node:child_process';
@@ -383,11 +384,14 @@ mkdirSync(dir, { recursive: true });
 const bytes = await io.writeBinary(doc);
 writeFileSync(resolve(dir, 'model.glb'), bytes);
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
+// Added again: what was set by hand in its vehicle.json (where its lamps are, handling of its own) is kept.
+const before = existsSync(resolve(dir, 'vehicle.json')) ? JSON.parse(readFileSync(resolve(dir, 'vehicle.json'), 'utf8')) : {};
 const config = {
   name: String(options.name ?? basename(model, extname(model))), model: 'model.glb',
   length: r3(length), halfWidth: r3(halfWidth), height: r3(height), wheel: r3(wheel), axles: axles.map(r3), track: r3(track), tyre: r3(tyre), seat: r3(seat),
   mass, share, credit: options.credit ?? '',
-  ...(options.handling ? { handling: options.handling } : {}),
+  ...(options.handling ? { handling: options.handling } : typeof before.handling === 'object' ? { handling: before.handling } : {}),
+  ...(before.lamps ? { lamps: before.lamps } : {}),
 };
 writeFileSync(resolve(dir, 'vehicle.json'), `${JSON.stringify(config, null, 2)}\n`);
 const listFile = resolve(ROOT, 'public/vehicles/vehicles.json');

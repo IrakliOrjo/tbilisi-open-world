@@ -15,5 +15,33 @@
   "mass": 2500,
   "handling": "luxury",
   "share": 0.007,
-  "credit": "G-Class, made with Meshy AI (meshy.ai), CC BY 4.0"
+  "credit": "G-Class, made with Meshy AI (meshy.ai), CC BY 4.0",
+  "lamps": {
+    "head": [
+      {
+        "x": [
+          0.53,
+          0.75
+        ],
+        "y": [
+          0.79,
+          1.02
+        ],
+        "pick": "light"
+      }
+    ],
+    "tail": [
+      {
+        "x": [
+          0.67,
+          0.89
+        ],
+        "y": [
+          0.72,
+          0.84
+        ],
+        "pick": "red"
+      }
+    ]
+  }
 }

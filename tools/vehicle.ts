@@ -29,7 +29,8 @@ async function start(): Promise<void> {
   const orbit = new OrbitControls(camera, canvas);
   orbit.target.set(0, 0.8, 0);
   orbit.update();
-  scene.add(new THREE.HemisphereLight(0xcfe0f5, 0x77705f, 1.3));
+  const sky = new THREE.HemisphereLight(0xcfe0f5, 0x77705f, 1.3);
+  scene.add(sky);
   const sun = new THREE.DirectionalLight(0xfff2dd, 3);
   sun.position.set(-3, 6, 4);
   scene.add(sun);
@@ -51,7 +52,7 @@ async function start(): Promise<void> {
   const sunDirection = new THREE.Vector3(-0.5, 0.75, 0.45).normalize();
   sun.position.copy(sunDirection).multiplyScalar(8);
   const environment = new StreetEnvironment(renderer, { hours: 15, sunDirection, sun: { color: new THREE.Color(1, 0.95, 0.9) } });
-  const c = v.config, parts = new Cars(scene, all, environment.texture).makeLive(v.body, 0, 0);
+  const cars = new Cars(scene, all, environment.texture), c = v.config, parts = cars.makeLive(v.body, 0, 0);
   scene.add(parts.body);
   // Front left, front right, back left, back right, as the driving has them.
   const wheels = parts.wheels.map((w, i) => {
@@ -68,6 +69,17 @@ async function start(): Promise<void> {
   if (c.credit) line(c.credit, true);
 
   const roll = $<HTMLInputElement>('roll'), steer = $<HTMLInputElement>('steer'), apart = $<HTMLInputElement>('apart');
+  // At night: the street dark, the lamps lit, and the brake lights when asked for.
+  const night = $<HTMLInputElement>('night'), brake = $<HTMLInputElement>('brake'), day = scene.background.clone();
+  const lamps = (): void => {
+    const dark = night.checked;
+    sky.intensity = dark ? 0.12 : 1.3;
+    sun.intensity = dark ? 0.08 : 3;
+    (scene.background as THREE.Color).copy(dark ? new THREE.Color(0x0b1018) : day);
+    cars.setLamps(parts, dark, brake.checked);
+  };
+  night.addEventListener('change', lamps);
+  brake.addEventListener('change', lamps);
   Object.assign(window, { check: { v, scene, camera, renderer, orbit, wheels } });
   const timer = new THREE.Timer();
   let time = 0, turned = 0;

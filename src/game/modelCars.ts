@@ -6,10 +6,10 @@
 // Per copy, besides where it stands, one number: its lamps (1 lights on, plus 2 braking), in the w of `ib`,
 // the same place the drawn cars keep it, so Cars.setLamps serves both.
 import * as THREE from 'three/webgpu';
-import { float, mix, positionGeometry, step, texture, uv, varying, vec3 } from 'three/tsl';
+import { abs, dot, float, max, min, mix, positionGeometry, step, texture, uv, varying, vec3 } from 'three/tsl';
 import { ib } from './instancing.ts';
 import { lit } from './light.ts';
-import type { VehicleModel } from './vehicles.ts';
+import type { LampArea, VehicleModel } from './vehicles.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
 type Node = any;
@@ -41,14 +41,54 @@ function material(model: VehicleModel, environment: THREE.Texture | null): THREE
   if (model.bumps) m.normalMap = model.bumps;
   if (environment) m.envMap = environment;
   const lamps: Node = ib.w, braking: Node = step(1.5, lamps), lightsOn: Node = step(0.5, lamps.sub(braking.mul(2)));
+  const reddish: Node = step(picture.g.add(picture.b).mul(0.75), picture.r);
+  const own = model.config.lamps;
+  m.alphaTest = 0.5;
+  if (own) {
+    // Its own lamps glow where vehicle.json says they are; the import's discs are not wanted.
+    m.opacityNode = mix(float(1), float(0), head);
+    const headLamp = areas(own.head ?? [], -1, model, picture, reddish), tailLamp = areas(own.tail ?? [], 1, model, picture, reddish);
+    // A tail lamp's glass is red, by day as well, even where the maker painted it clear.
+    const glass: Node = mix(color, color.mul(vec3(0.85, 0.1, 0.08)).add(vec3(0.12, 0, 0)), tailLamp);
+    m.colorNode = glass;
+    // A lit lamp glows all over its glass, its brightest parts most.
+    const bright: Node = dot(picture, vec3(0.2126, 0.7152, 0.0722)).mul(0.8).add(0.45);
+    m.emissiveNode = vec3(1, 0.93, 0.78).mul(headLamp.mul(bright).mul(lightsOn).mul(1.3))
+      .add(vec3(1, 0.05, 0.03).mul(tailLamp.mul(bright).mul(lightsOn.mul(0.7).add(braking.mul(2.6)))));
+    return lit(m, glass);
+  }
   // The discs are there only when lit.
   m.opacityNode = mix(float(1), lightsOn, head);
-  m.alphaTest = 0.5;
   const tail: Node = step(model.config.length / 2 - 0.35, varying(positionGeometry).z);
-  const reddish: Node = step(picture.g.add(picture.b).mul(0.75), picture.r);
   m.emissiveNode = vec3(1, 0.93, 0.78).mul(head.mul(lightsOn).mul(2.6))
     .add(vec3(1, 0.04, 0.02).mul(reddish.mul(tail).mul(lightsOn.mul(0.55).add(braking.mul(2.4)))));
   return lit(m, color);
+}
+
+/**
+ * Whether each point of the body is one of these lamps (1) or not (0), at the nose (`end` -1) or the tail (+1).
+ * The wheels share the material but sit round their hubs, far from either end.
+ */
+function areas(list: LampArea[], end: number, model: VehicleModel, picture: Node, reddish: Node): Node {
+  const p: Node = varying(positionGeometry), half = model.config.length / 2;
+  const luma: Node = dot(picture, vec3(0.2126, 0.7152, 0.0722));
+  const top: Node = max(picture.r, max(picture.g, picture.b)), bottom: Node = min(picture.r, min(picture.g, picture.b));
+  const colour: Node = top.sub(bottom).div(top.add(0.05));
+  const picks: Record<string, Node> = {
+    grey: step(colour, 0.3),
+    dim: step(colour, 0.35).mul(step(luma, 0.8)),
+    light: step(0.35, luma),
+    red: reddish,
+    all: float(1),
+  };
+  let glow: Node = float(0);
+  for (const a of list) {
+    const ax: Node = abs(p.x);
+    const inside: Node = step(a.x[0], ax).mul(step(ax, a.x[1])).mul(step(a.y[0], p.y)).mul(step(p.y, a.y[1]))
+      .mul(step(half - (a.depth ?? 0.6), p.z.mul(end)));
+    glow = glow.add(inside.mul(picks[a.pick ?? 'all'] ?? picks.all));
+  }
+  return min(glow, 1);
 }
 
 /** A mesh drawing up to `capacity` copies of `geometry`, each with its own `ib`. */
