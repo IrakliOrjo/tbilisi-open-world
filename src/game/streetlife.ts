@@ -11,6 +11,8 @@ import type { Collider, Physics } from './physics.ts';
 import { disposeBoards, makeBoards } from './signs.ts';
 import { disposePaint, makePaint } from './paint.ts';
 import { Trees, trunkRadius } from './trees.ts';
+import { loadVehicles } from './vehicles.ts';
+import type { VehicleModel } from './vehicles.ts';
 import type { Manifest, TileProps } from './types.ts';
 
 export class StreetLife {
@@ -29,22 +31,23 @@ export class StreetLife {
   private readonly boxCars = new Map<number, number[]>();
   private readonly tileCars = new Map<string, string[]>();
 
-  private constructor(scene: THREE.Scene, physics: Physics, manifest: Manifest, trees: Float32Array, lamps: Float32Array, anisotropy: number) {
+  private constructor(scene: THREE.Scene, physics: Physics, manifest: Manifest, trees: Float32Array, lamps: Float32Array, anisotropy: number, vehicles: VehicleModel[]) {
     this.scene = scene;
     this.physics = physics;
     this.anisotropy = anisotropy;
     this.trees = new Trees(scene, trees, manifest.trees, manifest.tileSize);
     this.lamps = new Lamps(scene, lamps, manifest.lamps, manifest.tileSize);
-    this.cars = new Cars(scene);
+    this.cars = new Cars(scene, vehicles);
     this.field = new LampField(lamps, manifest.lamps, manifest.tileSize);
   }
 
   static async load(base: string, manifest: Manifest, scene: THREE.Scene, physics: Physics, anisotropy: number): Promise<StreetLife> {
-    const [trees, lamps] = await Promise.all([
+    const [trees, lamps, vehicles] = await Promise.all([
       fetch(`${base}/${manifest.trees.file}`).then((r) => r.arrayBuffer()),
       fetch(`${base}/${manifest.lamps.file}`).then((r) => r.arrayBuffer()),
+      loadVehicles(),
     ]);
-    return new StreetLife(scene, physics, manifest, new Float32Array(trees), new Float32Array(lamps), anisotropy);
+    return new StreetLife(scene, physics, manifest, new Float32Array(trees), new Float32Array(lamps), anisotropy, vehicles);
   }
 
   /** Call every frame with the camera position. */
@@ -76,6 +79,8 @@ export class StreetLife {
       solid.push(physics.addBox(boxes[i], (y0 + y1) / 2, -boxes[i + 1], boxes[i + 4], (y1 - y0) / 2, boxes[i + 5], -boxes[i + 6]));
     }
     // Parked cars keep their boxes apart from the rest: one can be driven away while its tile stays.
+    // A few of them are the rare cars made from model files (a G-Class).
+    this.cars.adopt(cars);
     const here: string[] = [];
     for (let i = 0; i + 6 < cars.length; i += 7) {
       const car = `${cars[i]},${cars[i + 1]}`;

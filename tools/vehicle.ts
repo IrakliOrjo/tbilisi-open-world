@@ -1,0 +1,85 @@
+// The check page for a car made from a model file (npm run add:vehicle): its body with the wheels
+// the import cut free, put back where the game puts them, rolling and steering, so a wheel cut too
+// much or too little, or a wheel that wobbles off its hub, shows at once.
+// Open /tools/vehicle.html?vehicle=<folder name>.
+import * as THREE from 'three/webgpu';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { loadVehicles } from '../src/game/vehicles.ts';
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+async function start(): Promise<void> {
+  const params = new URLSearchParams(location.search);
+  const all = await loadVehicles();
+  const v = all.find((m) => m.id === params.get('vehicle')) ?? all[0];
+  if (!v) { $('status').textContent = 'No cars yet: npm run add:vehicle -- model.glb --length 4.8'; return; }
+  $('id').textContent = v.id;
+  const canvas = $<HTMLCanvasElement>('view');
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
+  await renderer.init();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.8;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xaebccb);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 200);
+  camera.position.set(5.5, 2.4, -5);
+  const orbit = new OrbitControls(camera, canvas);
+  orbit.target.set(0, 0.8, 0);
+  orbit.update();
+  scene.add(new THREE.HemisphereLight(0xcfe0f5, 0x77705f, 1.3));
+  const sun = new THREE.DirectionalLight(0xfff2dd, 3);
+  sun.position.set(-3, 6, 4);
+  scene.add(sun);
+  scene.add(new THREE.GridHelper(20, 40, 0x556070, 0x7f8b98));
+  scene.add(new THREE.AxesHelper(3));
+  const person = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 1.36), new THREE.MeshStandardMaterial({ color: 0x8a6d55 }));
+  person.position.set(-1.6, 0.9, 0);
+  scene.add(person);
+  const resize = (): void => {
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+  };
+  window.addEventListener('resize', resize);
+  resize();
+
+  const c = v.config, material = new THREE.MeshStandardMaterial({ map: v.map, roughness: 0.45 });
+  scene.add(new THREE.Mesh(v.shell, material));
+  // Front left, front right, back left, back right, as the driving has them.
+  const wheels = [v.left, v.right, v.left, v.right].map((g, i) => {
+    const w = new THREE.Mesh(g, material);
+    w.userData.at = new THREE.Vector3((i % 2 ? 1 : -1) * c.track, c.wheel, c.axles[i < 2 ? 0 : 1]);
+    scene.add(w);
+    return w;
+  });
+  $('status').remove();
+  $('name').textContent = c.name;
+  const tri = (g: THREE.BufferGeometry): number => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+  const line = (text: string, dim = false): void => { const d = document.createElement('div'); d.className = dim ? 'row dim' : 'row'; d.textContent = text; $('report').append(d); };
+  line(`${c.length} × ${(2 * c.halfWidth).toFixed(2)} × ${c.height.toFixed(2)} m · wheelbase ${(c.axles[1] - c.axles[0]).toFixed(2)} m · tyres ${(2 * c.wheel).toFixed(2)} m · track ${(2 * c.track).toFixed(2)} m · ${c.mass} kg`);
+  line(`${tri(v.shell)} triangles in the body, ${tri(v.left)} + ${tri(v.right)} in a wheel · one car in ${Math.round(1 / Math.max(c.share, 1e-6))} in the street`);
+  if (c.credit) line(c.credit, true);
+
+  const roll = $<HTMLInputElement>('roll'), steer = $<HTMLInputElement>('steer'), apart = $<HTMLInputElement>('apart');
+  Object.assign(window, { check: { v, scene, camera, renderer, orbit, wheels } });
+  const timer = new THREE.Timer();
+  let time = 0, turned = 0;
+  const q = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
+  renderer.setAnimationLoop(() => {
+    timer.update();
+    const dt = Math.min(timer.getDelta(), 1 / 20);
+    time += dt;
+    // Rolling forward at 2 m/s: towards −z, so the tops of the wheels go forward.
+    if (roll.checked) turned += (2 * dt) / c.wheel;
+    const lock = steer.checked ? Math.sin(time * 0.8) * 0.5 : 0;
+    wheels.forEach((w, i) => {
+      w.position.copy(w.userData.at as THREE.Vector3);
+      if (apart.checked) w.position.x += (i % 2 ? 1 : -1) * 1.2;
+      w.quaternion.setFromAxisAngle(Y, i < 2 ? -lock : 0).multiply(q.setFromAxisAngle(X, -turned));
+    });
+    renderer.render(scene, camera);
+  });
+}
+
+start().catch((err) => { console.error(err); $('status').textContent = String(err); });

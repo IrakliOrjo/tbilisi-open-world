@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Car check</title>
+    <link rel="stylesheet" href="/src/ui.css" />
+    <style>
+      html, body { background: #aebccb; }
+      #info { top: 12px; left: 12px; max-width: 460px; }
+      #controls { bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 760px; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="info" class="panel">
+      <div class="title"><span id="name">Car check</span> <span class="tag" id="id"></span></div>
+      <div class="row dim" id="status">Loading…</div>
+      <div id="report"></div>
+    </div>
+    <div id="controls" class="panel">
+      <div class="row"><label><input id="roll" type="checkbox" checked /> wheels roll</label> <label><input id="steer" type="checkbox" checked /> front wheels steer</label> <label><input id="apart" type="checkbox" /> wheels lifted out</label></div>
+      <div class="row dim">The car as the game puts it together: the body and its four wheels, nose towards the red line's far end (−z). Beside it a 1.8 m figure for scale. Drag to look around · wheel to zoom</div>
+    </div>
+    <script type="module" src="/tools/vehicle.ts"></script>
+  </body>
+</html>

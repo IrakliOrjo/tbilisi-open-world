@@ -18,12 +18,25 @@ import { TURN_LEFT, TURN_STRAIGHT } from './nav.ts';
 /** Something on the road that is not traffic: the player, or a car the player drives or has left. Map metres. */
 export interface Obstacle { x: number; y: number; r: number; vx: number; vy: number; /** Someone who will be gone in a moment (a driver running from a car): cars wait for them and do not set out to go round. */ brief?: boolean; /** The player on foot. A car brakes for them as hard as a car can, and no harder: step out right in front of one and it hits you (step 8.9). */ soft?: boolean }
 
-/** Half-length and half-width of the three car bodies, the bus and the minibus (see cars.ts). */
+/** Half-length and half-width of the three car bodies, the bus and the minibus (see cars.ts), then the cars made from model files. */
 const SIZE: [number, number][] = [[2.25, 0.9], [2.0, 0.88], [2.3, 0.94], [6, 1.27], [3.45, 1.02]];
 const WHEELBASE = [2.75, 2.5, 2.84, 5.9, 3.75];
 export const BODY_BUS = 3, BODY_MINIBUS = 4;
+/** The body number of the first car made from a model file (public/vehicles, vehicles.ts); the next ones follow. */
+export const BODY_MODEL = 5;
+export const isBus = (body: number): boolean => body === BODY_BUS || body === BODY_MINIBUS;
 /** How hard each body pulls away, m/s². */
 const PULL = [1.9, 1.9, 1.9, 1.15, 1.5];
+/** The cars made from model files, and the part of all new cars that is each of them. */
+const MODELS: { body: number; share: number }[] = [];
+
+/** Makes a car from a model file part of the traffic: `share` of the cars that set out are this one. */
+export function addModelBody(body: number, halfLength: number, halfWidth: number, wheelbase: number, share: number): void {
+  SIZE[body] = [halfLength, halfWidth];
+  WHEELBASE[body] = wheelbase;
+  PULL[body] = PULL[0];
+  if (!MODELS.some((m) => m.body === body)) MODELS.push({ body, share });
+}
 /** Seconds a bus stands at a stop: at least, and at most. */
 const DWELL_MIN = 7, DWELL_MAX = 16;
 
@@ -234,6 +247,12 @@ export class TrafficSim {
     const car = new Car();
     const r = this.random();
     car.body = r < 0.45 ? 0 : r < 0.8 ? 1 : 2;
+    // The rare cars take the top of the same draw, so the rest of the random sequence is as it was.
+    let edge = 1;
+    for (const m of MODELS) {
+      edge -= m.share;
+      if (r >= edge) { car.body = m.body; break; }
+    }
     car.paint = Math.floor(this.random() * 9);
     car.plate = Math.floor(this.random() * 16);
     car.keen = 0.82 + this.random() * 0.26;
@@ -332,7 +351,7 @@ export class TrafficSim {
    * on like any car, free to use every lane, until it is out of sight.
    */
   private plan(car: Car): void {
-    const nav = this.nav, bus = car.body >= BODY_BUS;
+    const nav = this.nav, bus = isBus(car.body);
     while (car.route.length < 5) {
       if (car.line) {
         const k = car.linePos + car.route.length + 1;
@@ -565,7 +584,7 @@ export class TrafficSim {
    * A bus only ever drives on.
    */
   struck(car: Car): boolean {
-    if (car.v <= 2 && !car.line && car.body < BODY_BUS) return false;
+    if (car.v <= 2 && !car.line && !isBus(car.body)) return false;
     car.flee = FLEE_TIME;
     return true;
   }
@@ -724,7 +743,7 @@ export class TrafficSim {
       car.red = false;
 
       // ---- the speed wanted on an empty road: the limit, less for bends here and in the lanes ahead (a bus takes bends slower)
-      const big = car.body >= BODY_BUS, hurry = car.flee > 0, lean = (big ? 0.78 : 1) * (hurry ? 1.1 : 1), push = PULL[car.body] * (hurry ? FLEE_PULL : 1);
+      const big = isBus(car.body), hurry = car.flee > 0, lean = (big ? 0.78 : 1) * (hurry ? 1.1 : 1), push = PULL[car.body] * (hurry ? FLEE_PULL : 1);
       if (hurry) car.flee = Math.max(0, car.flee - dt);
       // In a hurry the straights are taken well over the limit; the bends only a little faster than usual.
       const over = (lane: number, v: number): number => (hurry && v > nav.laneSpeed[lane] - 0.01 ? v * FLEE_SPEED : v * lean);

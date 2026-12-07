@@ -9,7 +9,7 @@
 // CALM=1 with PANIC leaves the drivers out of it, to compare. SHOW=1 lists every overlap, walker hit and miscounted crossing.
 // Stray dogs (pets) sit on the walkways as in the game: it reports how often a walker is inside one, and any dog put down
 // near a lane, where cars would run through it. DOGS=0 leaves them out.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusService } from '../src/game/buses.ts';
@@ -17,7 +17,7 @@ import { Nav } from '../src/game/nav.ts';
 import type { NavFile } from '../src/game/nav.ts';
 import { ALIGHT, BOARD, DOWN, PeopleSim, WAIT } from '../src/game/peopleSim.ts';
 import { Strays } from '../src/game/strays.ts';
-import { TrafficSim } from '../src/game/trafficSim.ts';
+import { BODY_MODEL, TrafficSim, addModelBody } from '../src/game/trafficSim.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const district = process.env.DISTRICT ?? 'vake', W = resolve(ROOT, 'public/world', district);
@@ -28,6 +28,14 @@ let seed = Number(process.env.SEED ?? 7);
 const random = (): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const places = manifest.places.map((p): [string, number, number] => [p.name, p.x, p.y]);
 const PANIC = Number(process.env.PANIC ?? 0);
+// The cars made from model files go into the traffic as in the game (VEHICLES=0 leaves them out, to compare).
+const vehicleList = resolve(ROOT, 'public/vehicles/vehicles.json');
+if (process.env.VEHICLES !== '0' && existsSync(vehicleList)) {
+  (JSON.parse(readFileSync(vehicleList, 'utf8')) as string[]).forEach((id, k) => {
+    const c = JSON.parse(readFileSync(resolve(ROOT, 'public/vehicles', id, 'vehicle.json'), 'utf8')) as { length: number; halfWidth: number; axles: [number, number]; share: number };
+    addModelBody(BODY_MODEL + k, c.length / 2, c.halfWidth, c.axles[1] - c.axles[0], c.share);
+  });
+}
 const minutes = Number(process.argv[2] ?? 10), CARS = Number(process.argv[3] ?? 45), PEOPLE = Number(process.argv[4] ?? 80), DOGS = Number(process.env.DOGS ?? 12);
 for (const [name, px, py] of places) {
   const traffic = new TrafficSim(nav, random), people = new PeopleSim(nav, traffic, random), buses = new BusService(nav, traffic, random), strays = new Strays(nav, random);

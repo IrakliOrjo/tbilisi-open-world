@@ -278,8 +278,7 @@ async function start(): Promise<void> {
   /** The car being driven, if its paint can be changed (a car of the street, not a bus). */
   const paintable = (): CarParts | null => {
     const parts = driving.stage === 'driving' ? driving.car?.parts : null;
-    const g = parts && (parts.body as THREE.Mesh).geometry;
-    return g && g.getAttribute('ib') ? (parts as CarParts) : null;
+    return parts && world.life.cars.paintable(parts as CarParts) ? (parts as CarParts) : null;
   };
   const noCar = (): string | null => (driving.stage === 'driving' ? null : 'Drive a car onto the mark first.');
   const openTako = (): void => shop.open("Tako's garage", [
@@ -393,7 +392,9 @@ async function start(): Promise<void> {
   // ---------------------------------------------------------------- HUD
   $('district').textContent = `${manifest.district.name.ka} · ${manifest.district.name.en}`;
   $('credits').textContent = `${manifest.credits} Textures: Poly Haven (CC0).`;
-  // Models made on Meshy's free plan are CC BY 4.0: each animal's maker is named here (see public/animals/<id>/animal.json).
+  // Models made on Meshy's free plan are CC BY 4.0: each animal's and car's maker is named here (see public/animals/<id>/animal.json, public/vehicles/<id>/vehicle.json).
+  const carCredits = [...new Set(world.life.cars.credits)];
+  if (carCredits.length) $('credits').textContent += ` Cars: ${carCredits.join('; ')}.`;
   listAnimals().then(async (list) => {
     const credits = await Promise.all(Object.values(list).flat().map(async (id) => ((await (await fetch(`${ANIMALS}/${id}/animal.json`)).json()) as AnimalConfig).credit));
     const named = [...new Set(credits.filter(Boolean))];

@@ -4,11 +4,14 @@
 // Step 6.1 adds the car you drive: the same body with its wheels as separate
 // parts, so they can turn and steer.
 import * as THREE from 'three/webgpu';
-import { floor, mix, mod, normalLocal, normalize, positionLocal, step, texture, transformNormalToView, uniformArray, uv, varying, vec2, vec3 } from 'three/tsl';
+import { floor, mix, mod, normalLocal, normalize, positionGeometry, positionLocal, step, texture, transformNormalToView, uniformArray, uv, varying, vec2, vec3 } from 'three/tsl';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { facadeLight } from './facade.ts';
 import { Pool, Shape, farness, ia, ib, paint, randomStream, rgb, tipped, turned } from './instancing.ts';
 import type { Rgba, V3 } from './instancing.ts';
 import { lit } from './light.ts';
+import { BODY_BUS } from './trafficSim.ts';
+import type { VehicleModel } from './vehicles.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -453,6 +456,42 @@ function wheelPoolMaterial(): THREE.MeshStandardNodeMaterial {
   return lit(m, paint.rgb);
 }
 
+/**
+ * A car made from a model file (vehicles.ts): its own colour picture instead of a paint number, placed per copy
+ * as the other cars are (or, `live`, as a driven car is). Its headlamps are the discs the import laid on its nose
+ * (marked by u = 3, beyond the picture); its tail lamps are the red parts of the picture at its tail. They glow
+ * when the lights are on (ib.w), as the drawn cars' do.
+ */
+function modelMaterial(map: THREE.Texture | null, halfLength: number, live = false): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.45 });
+  if (!live) {
+    const shown: Node = step(farness(), RANGE);
+    m.positionNode = ia.xyz.add(turned(tipped(positionLocal, ib.x), ia.w).mul(shown));
+    m.normalNode = transformNormalToView(normalize(varying(turned(tipped(normalLocal, ib.x), ia.w))));
+  }
+  const head: Node = step(2.5, uv().x);
+  const color: Node = mix(map ? texture(map, uv()).rgb : vec3(0.1, 0.1, 0.11), vec3(0.85, 0.85, 0.8), head);
+  m.colorNode = color;
+  // Where on the car, as the file has it (positionLocal is already moved into place by now).
+  const tail: Node = step(halfLength - 0.35, varying(positionGeometry).z);
+  const braking: Node = step(1.5, ib.w), lightsOn: Node = step(0.5, ib.w.sub(braking.mul(2)));
+  const reddish: Node = step(color.g.add(color.b).mul(0.75), color.r);
+  m.emissiveNode = vec3(1, 0.93, 0.78).mul(head.mul(lightsOn).mul(2.6))
+    .add(vec3(1, 0.04, 0.02).mul(reddish.mul(tail).mul(lightsOn.mul(0.55).add(braking.mul(2.4)))));
+  return lit(m, color);
+}
+
+/** The wheels of the model cars in traffic: as `wheelPoolMaterial`, coloured from the picture. */
+function modelWheelMaterial(map: THREE.Texture | null): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.7 });
+  const place = (v: Node): Node => turned(tipped(turned(tipped(v, ib.y), ib.z), ib.x), ia.w);
+  m.positionNode = ia.xyz.add(place(positionLocal).mul(step(farness(), RANGE)));
+  m.normalNode = transformNormalToView(normalize(varying(place(normalLocal))));
+  const color: Node = map ? texture(map, uv()).rgb : vec3(0.07, 0.07, 0.07);
+  m.colorNode = color;
+  return lit(m, color);
+}
+
 /** A parked car, as the map file lists it. `y` is map north; `id` tells it from every other car. */
 export interface ParkedCar { id: string; x: number; y: number; ground: number; heading: number; pitch: number; body: number; paint: number; plate: number }
 /** The drawn parts of a car that is driven: the body, then the wheels front-left, front-right, rear-left, rear-right. */
@@ -464,11 +503,15 @@ export interface MovingCar { x: number; y: number; z: number; heading: number; p
 const EULER = new THREE.Euler();
 
 export class Cars {
+  /** Parked cars, one pool per body. Body numbers 3 and 4 are the buses, which never park: no pool there. */
   private readonly pools: Pool[];
   /** Cars in traffic: few, and all of them move every frame, so they are kept apart from the parked thousands. */
   private readonly moving: Pool[];
-  /** Their wheels, one pool for each kind of car. (Buses keep the wheels that are part of their bodies.) */
-  private readonly movingWheels: Pool[];
+  /** Their wheels, for each kind of car a pool for the left side and one for the right (the same pool for a car drawn here). Buses keep the wheels that are part of their bodies. */
+  private readonly movingWheels: [Pool, Pool][];
+  /** The cars made from model files, by body number. */
+  private readonly models = new Map<number, { model: VehicleModel; live: THREE.Material; wheel: THREE.Material }>();
+  private readonly scene: THREE.Scene;
   private readonly tiles = new Map<string, number[]>();
   /** Parked cars that have been driven away: they are no longer drawn where they stood. */
   private readonly gone = new Set<string>();
@@ -480,21 +523,77 @@ export class Cars {
   private readonly ray = new THREE.Raycaster();
   private readonly wheels: THREE.BufferGeometry[];
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, vehicles: readonly VehicleModel[] = []) {
+    this.scene = scene;
     const plates = platePicture();
     const material = carMaterial(plates);
     const models = BODIES.map((b) => carModel(b));
     this.pools = models.map((model) => new Pool(model, material, 1400, true));
-    for (const model of models) this.addShape(model);
+    models.forEach((model, n) => this.addShape(model, n));
     this.liveMaterial = carMaterial(plates, true);
     this.liveBodies = BODIES.map((b) => carModel(b, false));
     this.wheels = BODIES.map(wheelModel);
     // Cars in traffic are drawn without wheels, and their wheels apart, so that they turn.
     this.moving = this.liveBodies.map((model) => new Pool(model, material, 96, true));
     const wheelMaterial = wheelPoolMaterial();
-    this.movingWheels = this.wheels.map((model) => new Pool(model, wheelMaterial, 96 * 4, true));
-    for (const p of [...this.pools, ...this.moving, ...this.movingWheels]) scene.add(p.mesh);
+    this.movingWheels = this.wheels.map((model) => {
+      const pool = new Pool(model, wheelMaterial, 96 * 4, true);
+      return [pool, pool];
+    });
+    for (const p of [...this.pools, ...this.moving, ...this.movingWheels.map((w) => w[0])]) scene.add(p.mesh);
     this.wheelMaterial = lit(new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.8, colorNode: paint.rgb }), paint.rgb);
+    for (const v of vehicles) this.addModel(v);
+  }
+
+  /** A car made from a model file: parked, in traffic, driven and shot at like the others. Rare: see `adopt`. */
+  private addModel(model: VehicleModel): void {
+    const n = model.body, half = model.config.length / 2;
+    const material = modelMaterial(model.map, half), wheelMaterial = modelWheelMaterial(model.map);
+    // A parked one never moves: its wheels are part of its body, as the drawn cars' are.
+    const c = model.config, standing = mergeGeometries([model.shell, ...[0, 1, 2, 3].map((i) =>
+      (i % 2 ? model.right : model.left).clone().translate((i % 2 ? 1 : -1) * c.track, c.wheel, c.axles[i < 2 ? 0 : 1]))]);
+    this.pools[n] = new Pool(standing ?? model.shell, material, 96, true);
+    this.moving[n] = new Pool(model.shell, material, 16, true);
+    this.movingWheels[n] = [new Pool(model.left, wheelMaterial, 32, true), new Pool(model.right, wheelMaterial, 32, true)];
+    for (const p of [this.pools[n], this.moving[n], ...this.movingWheels[n]]) this.scene.add(p.mesh);
+    this.addShape(model.shell, n);
+    const live = modelMaterial(model.map, half, true);
+    const wheel = lit(new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.7, map: model.map }), model.map ? texture(model.map, uv()).rgb : vec3(0.07, 0.07, 0.07));
+    this.models.set(n, { model, live, wheel });
+  }
+
+  /**
+   * Turns a few of a tile's parked cars into the cars made from model files, each as often as its `share` says
+   * and only where it has room: the same ones every time the tile arrives. Changes the body numbers in `cars`.
+   */
+  adopt(cars: number[]): void {
+    if (!this.models.size) return;
+    for (let i = 0; i + 6 < cars.length; i += 7) {
+      if (cars[i + 5] >= BODY_BUS) continue;
+      // A number in 0..1 that belongs to this spot.
+      const h = Math.abs(Math.sin(cars[i] * 12.9898 + cars[i + 1] * 78.233) * 43758.5453) % 1;
+      let edge = 0;
+      for (const { model } of this.models.values()) {
+        edge += model.config.share;
+        if (h >= edge) continue;
+        if (this.roomFor(cars, i, model.body)) cars[i + 5] = model.body;
+        break;
+      }
+    }
+  }
+
+  /** Whether the car `i` of a tile's list could be of body `body` without touching its neighbours. */
+  private roomFor(cars: number[], i: number, body: number): boolean {
+    const [hl, hw] = CAR_SIZE[body], x = cars[i], y = cars[i + 1], a = cars[i + 3], s = Math.sin(a), c = Math.cos(a);
+    for (let j = 0; j + 6 < cars.length; j += 7) {
+      if (j === i) continue;
+      const dx = cars[j] - x, dy = cars[j + 1] - y;
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) continue;
+      // The neighbour in this car's frame: along it and across it. Parked cars mostly stand parallel.
+      const along = dx * s + dy * c, across = dx * c - dy * s, [ol, ow] = CAR_SIZE[cars[j + 5]] ?? CAR_SIZE[0];
+      if (Math.abs(along) < hl + ol + 0.15 && Math.abs(across) < hw + ow + 0.05) return false;
+    }
+    return true;
   }
 
   private static car(list: number[], i: number): ParkedCar {
@@ -511,14 +610,14 @@ export class Cars {
   }
 
   private redraw(): void {
-    for (const p of this.pools) p.clear();
+    this.pools.forEach((p) => p.clear());
     for (const list of this.tiles.values()) {
       for (let i = 0; i + 6 < list.length; i += 7) {
         const c = Cars.car(list, i);
         if (!this.gone.has(c.id)) this.pools[c.body]?.add(c.x, c.ground, -c.y, -c.heading, c.pitch, c.paint, c.plate, 0);
       }
     }
-    for (const p of this.pools) p.commit();
+    this.pools.forEach((p) => p.commit());
   }
 
   /** The parked car nearest to a spot on the ground (game x and z), no farther than `reach` from its middle. */
@@ -547,6 +646,28 @@ export class Cars {
 
   /** The parts of a car to drive, in the same paint and with the same plate as the parked one it replaces. */
   makeLive(body: number, paintNumber: number, plate: number): CarParts {
+    const made = this.models.get(body);
+    if (made) {
+      // Its own picture, no paint or plate; only its lamps are set per car.
+      const g = new THREE.InstancedBufferGeometry();
+      const shell = made.model.shell;
+      for (const name of Object.keys(shell.attributes)) g.setAttribute(name, shell.getAttribute(name));
+      g.setIndex(shell.index);
+      g.setAttribute('ia', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
+      g.setAttribute('ib', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
+      g.instanceCount = 1;
+      g.computeBoundingSphere();
+      // Its colours are in its picture: no paint number to change.
+      g.userData.picture = true;
+      const mesh = new THREE.Mesh(g, made.live);
+      mesh.castShadow = mesh.receiveShadow = true;
+      const wheels = [made.model.left, made.model.right, made.model.left, made.model.right].map((w) => {
+        const m = new THREE.Mesh(w, made.wheel);
+        m.castShadow = true;
+        return m;
+      });
+      return { body: mesh, wheels };
+    }
     const g = new THREE.InstancedBufferGeometry();
     const model = this.liveBodies[body];
     for (const name of Object.keys(model.attributes)) g.setAttribute(name, model.getAttribute(name));
@@ -564,6 +685,17 @@ export class Cars {
       return w;
     });
     return { body: mesh, wheels };
+  }
+
+  /** Who made the cars from model files, as their files say. */
+  get credits(): string[] {
+    return [...this.models.values()].map((m) => m.model.config.credit).filter(Boolean);
+  }
+
+  /** Whether a car made by `makeLive` takes a paint number (a car from a model file does not). */
+  paintable(parts: CarParts): boolean {
+    const g = parts.body.geometry as THREE.BufferGeometry;
+    return !!g.getAttribute('ib') && !g.userData.picture;
   }
 
   /** The paint number of a car made by `makeLive`. */
@@ -586,10 +718,10 @@ export class Cars {
     ib.needsUpdate = true;
   }
 
-  private addShape(model: THREE.BufferGeometry): void {
+  private addShape(model: THREE.BufferGeometry, body: number): void {
     const mesh = new THREE.Mesh(model, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     mesh.matrixAutoUpdate = false;
-    this.shapes.push(mesh);
+    this.shapes[body] = mesh;
   }
 
   /**
@@ -616,20 +748,20 @@ export class Cars {
 
   /** Makes the buses ready to draw: `signs` lists what each sign number says (see BusService.signs). */
   addBuses(scene: THREE.Scene, signs: readonly { ref: string; to: string }[]): void {
-    if (this.moving.length > BODIES.length) return;
+    if (this.moving[BODY_BUS]) return;
     const material = carMaterial(signPicture(signs), false, SIGN_COLUMNS, SIGN_ROWS, true);
-    for (const coach of COACHES) {
+    COACHES.forEach((coach, k) => {
       const model = coachModel(coach), pool = new Pool(model, material, 24, true);
-      this.addShape(model);
-      this.moving.push(pool);
+      this.addShape(model, BODY_BUS + k);
+      this.moving[BODY_BUS + k] = pool;
       scene.add(pool.mesh);
-    }
+    });
   }
 
   /** Draws the cars in traffic where they are this frame. `lift` is added to each car's height; `lights` turns their lamps on. */
   drawMoving(cars: readonly MovingCar[], lift: (car: MovingCar) => number, lights: boolean): void {
-    for (const p of this.moving) p.clear();
-    for (const p of this.movingWheels) p.clear();
+    this.moving.forEach((p) => p.clear());
+    this.movingWheels.forEach((w) => { w[0].clear(); w[1].clear(); });
     for (const c of cars) {
       const y = c.z + lift(c);
       this.moving[c.body]?.add(c.x, y, -c.y, -c.heading, c.pitch, c.paint, c.plate, (lights ? 1 : 0) + (c.braking ? 2 : 0));
@@ -641,12 +773,13 @@ export class Cars {
         const az = shape.axles[k], ty = shape.wheel * cp - az * sp, tz = shape.wheel * sp + az * cp;
         for (const side of [-1, 1]) {
           const tx = side * shape.track;
-          wheels.add(c.x + tx * ct + tz * st, y + ty, -c.y + tz * ct - tx * st, -c.heading, c.pitch, spin, k === 0 ? -c.steer : 0, 0);
+          wheels[side < 0 ? 0 : 1].add(c.x + tx * ct + tz * st, y + ty, -c.y + tz * ct - tx * st, -c.heading, c.pitch, spin, k === 0 ? -c.steer : 0, 0);
         }
       }
     }
-    for (const p of this.moving) p.commit();
-    for (const p of this.movingWheels) p.commit();
+    this.moving.forEach((p) => p.commit());
+    // A car drawn here has the one pool for both sides: committed twice, which does no harm.
+    this.movingWheels.forEach((w) => { w[0].commit(); w[1].commit(); });
   }
 
   get shown(): number {
