@@ -27,7 +27,7 @@ export interface Action {
   x: number;
   y: number;
   reach: number;
-  /** The words beside the key, e.g. "sit and save". */
+  /** The words beside the key, e.g. "rest and save". */
   label: string;
   /** On foot only (the default), or at the wheel too. */
   inCar?: boolean;

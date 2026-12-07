@@ -25,6 +25,8 @@ export interface MarkerOptions {
   letter?: string;
   /** A low column, seen only within 80 m: for shops and such. */
   low?: boolean;
+  /** Only the ring on the ground, no column: for a spot with something of its own to see (a kiosk, step 12.4). */
+  flat?: boolean;
   /** Called once when the player comes within `reach` metres. */
   onReach?: () => void;
   reach?: number;
@@ -97,6 +99,7 @@ export class Markers {
     const ring = new THREE.Mesh(new THREE.RingGeometry(RADIUS * 0.82, RADIUS * 1.05, 40), new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
+    column.visible = !o.flat;
     group.add(column, ring);
     group.position.set(o.x, this.heightAt(o.x, -o.y), -o.y);
     group.renderOrder = 3;

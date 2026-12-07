@@ -65,6 +65,12 @@ export class Health {
     return this.down >= 0;
   }
 
+  /** Health back (step 12.4: food, the bench), up to full. Not while down. */
+  heal(amount: number): void {
+    if (this.down >= 0) return;
+    this.value = Math.min(FULL, this.value + amount);
+  }
+
   take(amount: number, cause: string): void {
     if (this.down >= 0 || amount <= 0) return;
     this.value = Math.max(0, this.value - amount);

@@ -15,9 +15,10 @@ import type { Collider } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
 import { Fighters, GIZHA, bodyStrike, dressFromLook, tracksuit } from './game/fighters.ts';
 import type { Fighter } from './game/fightSim.ts';
-import { OUT as FIGHTER_OUT, PLAYER_PUNCH } from './game/fightSim.ts';
+import { FULL as FIGHTER_FULL, OUT as FIGHTER_OUT, PLAYER_PUNCH } from './game/fightSim.ts';
 import { BOARD, DOWN, FLOORED } from './game/peopleSim.ts';
-import { Health } from './game/health.ts';
+import { FULL as FULL_HEALTH, Health } from './game/health.ts';
+import { FOOD, FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
 import { Money } from './game/money.ts';
 import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
@@ -403,11 +404,43 @@ async function start(): Promise<void> {
   // ---------------------------------------------------------------- things to do with E
   const actions = new Actions();
   const bench = storyPlace('courtyard');
-  actions.add({ x: bench.x, y: bench.y, reach: 2.5, label: 'sit and save', act: () => saveAt({ x: bench.x, y: bench.y, heading: bench.heading, name: 'Courtyard' }) });
+  /** Gizha, when he is with the player and standing (step 12.4): within this many metres. */
+  const friendNear = (reach: number): Fighter | null => {
+    const f = fighters?.sim.fighters.find((o) => o.follows), p = character.position;
+    return f && f.state !== FIGHTER_OUT && !f.riding && Math.hypot(f.x - p.x, f.y + p.z) < reach ? f : null;
+  };
+  // Resting on the bench brings health back in full, Gizha's too if he is there (step 12.4), and saves.
+  actions.add({ x: bench.x, y: bench.y, reach: 2.5, label: 'rest and save', act: () => {
+    health.heal(FULL_HEALTH);
+    const f = friendNear(15);
+    if (f) f.health = FIGHTER_FULL;
+    saveAt({ x: bench.x, y: bench.y, heading: bench.heading, name: 'Courtyard' });
+  } });
   markers.add({ x: bench.x, y: bench.y, colour: '#5ad16a', letter: 'H', low: true });
 
   // ---------------------------------------------------------------- places to spend (step 10.6)
   const shop = new Shop($('shop'), money);
+  // Food kiosks on Chavchavadze (step 12.4): 5 ₾ for 40 health, and as much again for Gizha when he is with you.
+  const kiosks = new Kiosks(scene, physics, world);
+  for (const k of KIOSKS) {
+    const at = counter(k);
+    markers.add({ x: at.x, y: at.y, colour: '#ff8a3d', letter: 'F', low: true, flat: true });
+    const open = (): void => shop.open(`${k.food} kiosk`, [
+      { label: `${k.food} (+${FOOD} health)`, price: FOOD_PRICE, blocked: () => (health.value >= FULL_HEALTH ? 'You are not hungry.' : null), buy: () => {
+        health.heal(FOOD);
+        return `You eat it standing up. Health ${Math.ceil(health.value)}.`;
+      } },
+      { label: `${k.food} for Gizha (+${FOOD} his health)`, price: FOOD_PRICE, blocked: () => {
+        const f = friendNear(10);
+        return !f ? 'Gizha is not here.' : f.health >= FIGHTER_FULL ? 'Gizha: "Later. Maybe two."' : null;
+      }, buy: () => {
+        const f = friendNear(10)!;
+        f.health = Math.min(FIGHTER_FULL, f.health + FOOD);
+        return 'Gizha eats it in three bites and looks at yours.';
+      } },
+    ], 'Hot, and only a little yesterday\'s.');
+    actions.add({ x: at.x, y: at.y, reach: 2.2, label: `buy ${k.food.toLowerCase()}`, act: open });
+  }
   /** Where the player stood when a list was opened: walking off closes it. */
   const shopAt = new THREE.Vector3();
   // Tako's garage: drive a car onto the mark. Repair mends what knocks and bullets did (step 11.4), takes the bullet holes out and sets it upright.
@@ -601,6 +634,7 @@ async function start(): Promise<void> {
     if (population) population.pistolRaised = pistol.aiming && driving.stage === 'foot' ? follow.heading : null;
     population?.update(dt, camera);
     nika?.update(dt);
+    kiosks.update();
     if (fighters) {
       const onFoot = driving.stage === 'foot';
       fighters.sim.player = onFoot ? { x: p.x, y: -p.z, z: p.y, heading: character.facing, down: health.out, speed: character.state.speed } : null;
