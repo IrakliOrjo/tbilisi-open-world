@@ -32,6 +32,7 @@ import { Pistol } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
+import { Nika } from './game/nika.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -418,6 +419,15 @@ async function start(): Promise<void> {
     const named = [...new Set(credits.filter(Boolean))];
     if (named.length) $('credits').textContent += ` Animals: ${named.join('; ')}.`;
   }).catch(() => {});
+  // Nika walks Chavchavadze Avenue (he comes when his model has loaded; the game does not wait for him).
+  let nika: Nika | null = null;
+  if (router) Nika.load(router).then((n) => {
+    if (!n) return;
+    nika = n;
+    scene.add(n.object);
+    (window as unknown as { game: Record<string, unknown> }).game.nika = n;
+    if (n.credit) $('credits').textContent += ` People: ${n.credit}.`;
+  }).catch((e) => console.warn('Nika could not be loaded.', e));
   // ?debug shows where you stand and how fast the picture is drawn.
   const debug = params.has('debug');
   $('spot').hidden = $('perf').hidden = !debug;
@@ -464,6 +474,7 @@ async function start(): Promise<void> {
     } else world.update(p.x, p.z);
     if (population) population.pistolRaised = pistol.aiming && driving.stage === 'foot' ? follow.heading : null;
     population?.update(dt, camera);
+    nika?.update(dt);
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
     pistol.update(dt, driving.stage === 'foot');
