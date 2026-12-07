@@ -15,8 +15,10 @@ import type { Nav, Route, Spot } from './nav.ts';
 import { TrafficSim } from './trafficSim.ts';
 import type { Car } from './trafficSim.ts';
 
-/** Paint numbers of the liveries (see PAINTS in cars.ts): the city's blue and green buses, and the blue minibuses. */
-export const BUS_PAINTS = { blue: 9, green: 10, mini: 11 };
+/** Paint numbers of the liveries (see PAINTS in cars.ts): the city's blue and green buses, the blue minibuses, and the yellow of the old marshrutkas (step 11.3). */
+export const BUS_PAINTS = { blue: 9, green: 10, mini: 11, yellow: 13 };
+/** The part of the minibuses that are still the old yellow marshrutkas. */
+const YELLOW_MINIBUSES = 0.3;
 /** A bus becomes real this near the player, and a number again this far away, metres. */
 const NEAR = 250, FAR = 300;
 /** Average speed of a bus that is only a number, stops included, m/s. */
@@ -72,8 +74,8 @@ export class BusService {
   }
 
   private start(line: Route, at: number): void {
-    // The city runs blue and green buses side by side; the minibuses are all one blue.
-    const paint = line.mini ? BUS_PAINTS.mini : this.random() < 0.7 ? BUS_PAINTS.blue : BUS_PAINTS.green;
+    // The city runs blue and green buses side by side; most minibuses are blue, the rest the old yellow marshrutkas.
+    const paint = line.mini ? (this.random() < YELLOW_MINIBUSES ? BUS_PAINTS.yellow : BUS_PAINTS.mini) : this.random() < 0.7 ? BUS_PAINTS.blue : BUS_PAINTS.green;
     this.runs.push({ line, at, car: null, paint });
   }
 

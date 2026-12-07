@@ -18,19 +18,44 @@ import { TURN_LEFT, TURN_STRAIGHT } from './nav.ts';
 /** Something on the road that is not traffic: the player, or a car the player drives or has left. Map metres. */
 export interface Obstacle { x: number; y: number; r: number; vx: number; vy: number; /** Someone who will be gone in a moment (a driver running from a car): cars wait for them and do not set out to go round. */ brief?: boolean; /** The player on foot. A car brakes for them as hard as a car can, and no harder: step out right in front of one and it hits you (step 8.9). */ soft?: boolean }
 
-/** Half-length and half-width of the three car bodies, the bus and the minibus (see cars.ts), then the cars made from model files. */
-const SIZE: [number, number][] = [[2.25, 0.9], [2.0, 0.88], [2.3, 0.94], [6, 1.27], [3.45, 1.02]];
-const WHEELBASE = [2.75, 2.5, 2.84, 5.9, 3.75];
+/**
+ * Half-length and half-width of the three car bodies, the bus and the minibus (see cars.ts), the kinds drawn in code
+ * for Phase 11 (old saloon, German saloon, van, tow truck, tipper), then the cars made from model files.
+ */
+const SIZE: [number, number][] = [[2.25, 0.9], [2.0, 0.88], [2.3, 0.94], [6, 1.27], [3.45, 1.02], [2.05, 0.82], [2.38, 0.9], [2.95, 1.0], [3.25, 1.05], [4.0, 1.25]];
+const WHEELBASE = [2.75, 2.5, 2.84, 5.9, 3.75, 2.42, 2.8, 3.66, 3.9, 4.6];
 export const BODY_BUS = 3, BODY_MINIBUS = 4;
+/** Phase 11's kinds drawn in code, until models of them come from Meshy: an old boxy saloon, an old German saloon, a panel van, a flatbed tow truck, a tipper. */
+export const BODY_OLD = 5, BODY_GERMAN = 6, BODY_VAN = 7, BODY_TOW = 8, BODY_TIPPER = 9;
 /** The body number of the first car made from a model file (public/vehicles, vehicles.ts); the next ones follow. */
-export const BODY_MODEL = 5;
+export const BODY_MODEL = 10;
 /** The paint number that makes a saloon (body 0) a patrol car (step 11.5); one saloon in POLICE_SHARE is one. */
 export const POLICE_PAINT = 12, POLICE_SHARE = 80;
+/** Paint numbers beyond the car colours (PAINTS in cars.ts): the yellow of tow trucks and old marshrutkas, a builder's orange. */
+export const YELLOW_PAINT = 13, ORANGE_PAINT = 14;
 export const isBus = (body: number): boolean => body === BODY_BUS || body === BODY_MINIBUS;
 /** How hard each body pulls away, m/s². */
-const PULL = [1.9, 1.9, 1.9, 1.15, 1.5];
-/** The cars made from model files, and the part of all new cars that is each of them. */
-const MODELS: { body: number; share: number }[] = [];
+const PULL = [1.9, 1.9, 1.9, 1.15, 1.5, 1.6, 1.9, 1.5, 1.2, 0.95];
+/** The part of all new cars in traffic, and of the parked cars, that each of Phase 11's kinds drawn in code is. */
+export const CODE_KINDS: { body: number; share: number; parked: number }[] = [
+  { body: BODY_OLD, share: 0.04, parked: 0.05 },
+  { body: BODY_GERMAN, share: 0.05, parked: 0.06 },
+  { body: BODY_VAN, share: 0.03, parked: 0.025 },
+  { body: BODY_TOW, share: 0.006, parked: 0.004 },
+  { body: BODY_TIPPER, share: 0.012, parked: 0 },
+];
+/** The kinds that are not one of the three common cars, and the part of all new cars that is each of them: the kinds above, then the cars made from model files. */
+const MODELS: { body: number; share: number }[] = CODE_KINDS.map(({ body, share }) => ({ body, share }));
+/** The common cars' part of the draw: saloons below the first number, hatchbacks below the second, four-by-fours above. */
+const SALOONS = 0.38, HATCHBACKS = 0.6;
+
+/** The paint a car of `body` gets from the car colour `paint` (0–8): vans are mostly white, tow trucks yellow, tippers orange. */
+export function kindPaint(body: number, paint: number): number {
+  if (body === BODY_VAN) return paint < 6 ? 0 : paint === 6 ? 1 : 2;
+  if (body === BODY_TOW) return paint < 6 ? YELLOW_PAINT : 0;
+  if (body === BODY_TIPPER) return paint < 4 ? ORANGE_PAINT : paint < 7 ? 0 : 4;
+  return paint;
+}
 
 /** Makes a car from a model file part of the traffic: `share` of the cars that set out are this one. */
 export function addModelBody(body: number, halfLength: number, halfWidth: number, wheelbase: number, share: number): void {
@@ -248,16 +273,16 @@ export class TrafficSim {
     if (this.boxed(lane) || !this.free(lane, s, 16)) return null;
     const car = new Car();
     const r = this.random();
-    car.body = r < 0.45 ? 0 : r < 0.8 ? 1 : 2;
+    car.body = r < SALOONS ? 0 : r < HATCHBACKS ? 1 : 2;
     // The rare cars take the top of the same draw, so the rest of the random sequence is as it was.
     let edge = 1;
     for (const m of MODELS) {
       edge -= m.share;
       if (r >= edge) { car.body = m.body; break; }
     }
-    car.paint = Math.floor(this.random() * 9);
+    car.paint = kindPaint(car.body, Math.floor(this.random() * 9));
     // A patrol car now and then, out of the draw that made it a saloon (the random sequence is as it was).
-    if (car.body === 0 && r < 0.45 / POLICE_SHARE) car.paint = POLICE_PAINT;
+    if (car.body === 0 && r < SALOONS / POLICE_SHARE) car.paint = POLICE_PAINT;
     car.plate = Math.floor(this.random() * 16);
     car.keen = 0.82 + this.random() * 0.26;
     return this.add(car, lane, s);

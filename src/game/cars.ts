@@ -10,7 +10,7 @@ import { Pool, Shape, farness, ia, ib, paint, randomStream, rgb, tipped, turned 
 import type { Rgba, V3 } from './instancing.ts';
 import { lit } from './light.ts';
 import { ModelCar } from './modelCars.ts';
-import { BODY_BUS, POLICE_PAINT, POLICE_SHARE } from './trafficSim.ts';
+import { BODY_BUS, BODY_GERMAN, BODY_MINIBUS, BODY_OLD, BODY_TIPPER, BODY_TOW, BODY_VAN, CODE_KINDS, POLICE_PAINT, POLICE_SHARE, isBus, kindPaint } from './trafficSim.ts';
 export { POLICE_PAINT } from './trafficSim.ts';
 import type { VehicleModel } from './vehicles.ts';
 
@@ -20,10 +20,11 @@ type Node = any;
 
 const RANGE = 280;
 // Nine car colours, then the liveries of the city's buses: blue, green, and the blue of the minibuses (BUS_PAINTS in buses.ts);
-// then the patrol car's (step 11.5): white, with a dark blue band along each side and a light bar on the roof.
+// then the patrol car's (step 11.5): white, with a dark blue band along each side and a light bar on the roof; then the yellow of
+// tow trucks and old marshrutkas and a builder's orange (YELLOW_PAINT, ORANGE_PAINT).
 /** How many of PAINTS are car colours (the rest are bus liveries), and what they are called. */
 export const CAR_PAINTS = ['white', 'silver', 'grey', 'black', 'dark blue', 'dark red', 'dark green', 'beige', 'pale blue'];
-const PAINTS = ['#e9e9e6', '#b9bcc0', '#6d7074', '#17181a', '#1e2f4d', '#8e1b1b', '#23402f', '#b5a88a', '#7fa3c7', '#2a78bd', '#5c9f34', '#2e88ad', '#eeeeea'];
+const PAINTS = ['#e9e9e6', '#b9bcc0', '#6d7074', '#17181a', '#1e2f4d', '#8e1b1b', '#23402f', '#b5a88a', '#7fa3c7', '#2a78bd', '#5c9f34', '#2e88ad', '#eeeeea', '#d9a51f', '#e2771c'];
 const BAND = new THREE.Color('#1d3c86');
 const PLATE_COLUMNS = 2, PLATE_ROWS = 8;
 
@@ -35,25 +36,42 @@ interface Body {
   wheel: number;
   axles: [number, number];
 }
-/** Half-length, half-width and height of each body, for the thing you bump into: the three cars, then the bus and the minibus. */
-export const CAR_SIZE: [number, number, number][] = [[2.25, 0.9, 1.42], [2.0, 0.88, 1.47], [2.3, 0.94, 1.7], [6, 1.27, 3.05], [3.45, 1.02, 2.62]];
-const BODIES: Body[] = [
-  { // saloon
+/**
+ * Half-length, half-width and height of each body, for the thing you bump into: the three cars, the bus and the minibus,
+ * then Phase 11's kinds drawn in code (old saloon, German saloon, van, tow truck, tipper; see trafficSim.ts).
+ */
+export const CAR_SIZE: [number, number, number][] = [[2.25, 0.9, 1.42], [2.0, 0.88, 1.47], [2.3, 0.94, 1.7], [6, 1.27, 3.05], [3.45, 1.02, 2.62],
+  [2.05, 0.82, 1.44], [2.38, 0.9, 1.43], [2.95, 1.0, 2.45], [3.25, 1.05, 2.5], [4.0, 1.25, 2.8]];
+/** The cars, by body number. */
+const BODIES: Record<number, Body> = {
+  0: { // saloon
     sections: [[-2.25, 0.78, 0.27, 0.68], [-2.1, 0.87, 0.22, 0.79], [-1.0, 0.89, 0.2, 0.93], [0.9, 0.89, 0.2, 0.97], [1.9, 0.87, 0.22, 0.96], [2.25, 0.8, 0.28, 0.86]],
     cabin: { a: [-1.0, 0.93], b: [-0.25, 1.44], c: [0.75, 1.44], d: [1.6, 0.96], waist: 0.85, roof: 0.68 },
     wheel: 0.31, axles: [-1.4, 1.35],
   },
-  { // hatchback
+  1: { // hatchback
     sections: [[-2.0, 0.76, 0.27, 0.7], [-1.85, 0.85, 0.22, 0.8], [-0.9, 0.87, 0.2, 0.94], [1.45, 0.87, 0.2, 0.98], [1.9, 0.85, 0.24, 0.96], [2.0, 0.8, 0.3, 0.88]],
     cabin: { a: [-0.88, 0.94], b: [-0.15, 1.48], c: [1.3, 1.46], d: [1.92, 0.97], waist: 0.83, roof: 0.67 },
     wheel: 0.3, axles: [-1.25, 1.25],
   },
-  { // tall four-by-four
+  2: { // tall four-by-four
     sections: [[-2.3, 0.82, 0.34, 0.86], [-2.15, 0.91, 0.3, 0.98], [-1.0, 0.94, 0.28, 1.08], [1.7, 0.94, 0.28, 1.1], [2.18, 0.91, 0.32, 1.06], [2.3, 0.85, 0.38, 0.96]],
     cabin: { a: [-0.98, 1.08], b: [-0.22, 1.7], c: [1.66, 1.68], d: [2.18, 1.08], waist: 0.9, roof: 0.73 },
     wheel: 0.37, axles: [-1.42, 1.42],
   },
-];
+  // Step 11.1, until their models come: a small boxy saloon of the seventies, narrow, flat-sided, upright glass, a flat bonnet and boot.
+  [BODY_OLD]: {
+    sections: [[-2.05, 0.74, 0.3, 0.72], [-1.97, 0.8, 0.26, 0.81], [-0.95, 0.81, 0.24, 0.84], [0.95, 0.81, 0.24, 0.86], [1.96, 0.8, 0.26, 0.86], [2.05, 0.76, 0.31, 0.83]],
+    cabin: { a: [-0.86, 0.85], b: [-0.32, 1.43], c: [0.84, 1.43], d: [1.22, 0.87], waist: 0.77, roof: 0.67 },
+    wheel: 0.29, axles: [-1.25, 1.17],
+  },
+  // An old German saloon of the eighties: long and square, a long bonnet, a high deck at the back.
+  [BODY_GERMAN]: {
+    sections: [[-2.38, 0.8, 0.28, 0.7], [-2.26, 0.87, 0.23, 0.8], [-1.1, 0.88, 0.21, 0.88], [1.0, 0.88, 0.21, 0.92], [2.16, 0.87, 0.23, 0.93], [2.38, 0.82, 0.29, 0.86]],
+    cabin: { a: [-1.06, 0.88], b: [-0.32, 1.42], c: [0.82, 1.42], d: [1.56, 0.93], waist: 0.84, roof: 0.7 },
+    wheel: 0.31, axles: [-1.45, 1.35],
+  },
+};
 
 // The fourth colour number says what a surface is: 1 body paint, 0.5 glass, 0.1 a headlamp, 0.2 a tail lamp, 0.3 and 0.4 the
 // red and blue halves of a patrol car's light bar, 0 anything else.
@@ -66,19 +84,16 @@ const WHEEL_INSET = 0.094, TYRE_HALF = 0.106, WHEEL_SIDES = 12;
 
 /** What the driving code needs to know about a body: where its wheels are. Lengths in metres, nose towards -z. */
 export interface CarShape { halfLength: number; halfWidth: number; height: number; wheel: number; axles: [front: number, rear: number]; track: number; /** How far behind the middle of the car the driver sits. */ seat: number }
-export const CAR_SHAPES: CarShape[] = BODIES.map((b, i) => ({
-  halfLength: CAR_SIZE[i][0], halfWidth: CAR_SIZE[i][1], height: CAR_SIZE[i][2], wheel: b.wheel, axles: b.axles, track: b.sections[2][1] - WHEEL_INSET, seat: b.cabin.b[0] + 0.45,
-}));
 
-/** One wheel on its own, centred, with its axle along x. */
-function wheelModel(body: Body): THREE.BufferGeometry {
-  const s = new Shape(), r = body.wheel;
+/** One wheel on its own, centred, with its axle along x: `r` its radius, `half` half its width. */
+function wheelModel(r: number, half = TYRE_HALF): THREE.BufferGeometry {
+  const s = new Shape();
   const ring = (x: number, rad: number, k: number): V3 => {
     const ang = (k / WHEEL_SIDES) * Math.PI * 2;
     return [x, Math.cos(ang) * rad, Math.sin(ang) * rad];
   };
   for (let k = 0; k < WHEEL_SIDES; k++) {
-    const n = k + 1, x = TYRE_HALF;
+    const n = k + 1, x = half;
     s.face(ring(-x, r, k), ring(-x, r, n), ring(x, r, n), ring(x, r, k), TYRE);
     // A tyre wall and a hub on both faces, so the same wheel serves either side of the car.
     s.flat([x, 0, 0], ring(x, r, k), ring(x, r, n), TYRE);
@@ -88,7 +103,7 @@ function wheelModel(body: Body): THREE.BufferGeometry {
   }
   // A dark bar across each hub, so a turning wheel can be seen to turn.
   for (const side of [-1, 1]) {
-    const x = side * (TYRE_HALF + 0.008), a = r * 0.5, b = r * 0.09;
+    const x = side * (half + 0.008), a = r * 0.5, b = r * 0.09;
     if (side > 0) s.face([x, -a, -b], [x, -a, b], [x, a, b], [x, a, -b], TRIM);
     else s.face([x, -a, b], [x, -a, -b], [x, a, -b], [x, a, b], TRIM);
   }
@@ -212,12 +227,16 @@ interface Coach {
   doors: [number, number][];
   /** The first and last window along each side. */
   glass: [number, number];
-  /** Width of the sign over the windscreen, and where the small number signs go: on the right side (from z, to z) and at the back (from x, to x). */
-  sign: number;
+  /** Width of the sign over the windscreen, and where the small number signs go: on the right side (from z, to z) and at the back (from x, to x). None on a van or a truck. */
+  sign?: number;
   sideSign?: [number, number];
-  backSign: [number, number];
+  backSign?: [number, number];
   /** A box on the roof for the air conditioning: from z to z. */
   pod?: [number, number];
+  /** The roof in the body's paint, not pale. */
+  paintedRoof?: boolean;
+  /** Only the cab of a truck: no lamps, plate or bumper at its back, where the load is. */
+  cab?: boolean;
 }
 const COACHES: Coach[] = [
   { // a 12 m low-floor city bus
@@ -234,8 +253,14 @@ const SIGN_NUMBER = 0.3;
 const SIGN_COLUMNS = 4, SIGN_ROWS = 40;
 const WHITE = rgb('#e6e6e2'), FRAME = rgb('#101113');
 
-function coachModel(c: Coach): THREE.BufferGeometry {
+/** A bus, a minibus or a van; `wheels: false` leaves the tyres out (their dark arches stay), for one that is driven or in traffic. */
+function coachModel(c: Coach, wheels = true): THREE.BufferGeometry {
   const s = new Shape();
+  drawCoach(s, c, wheels);
+  return s.build();
+}
+
+function drawCoach(s: Shape, c: Coach, wheels: boolean): void {
   /** A four-cornered face that looks the way `out` points, whichever way round its corners were given. */
   const panel = (p: [V3, V3, V3, V3], out: V3, color: Rgba, uv?: [number, number][]): void => {
     const [a, b, , d] = p, ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
@@ -305,11 +330,13 @@ function coachModel(c: Coach): THREE.BufferGeometry {
         const n = k + 1, arch = side * (w + 0.007), hub = side * (w + 0.02);
         if (side > 0) {
           s.flat([arch, r, z], ring(arch, r * 1.2, k), ring(arch, r * 1.2, n), TRIM);
+          if (!wheels) continue;
           s.face(ring(x0, r, k), ring(x0, r, n), ring(x1, r, n), ring(x1, r, k), TYRE);
           s.flat([x1, r, z], ring(x1, r, k), ring(x1, r, n), TYRE);
           s.flat([hub, r, z], ring(hub, r * 0.5, k), ring(hub, r * 0.5, n), HUB);
         } else {
           s.flat([arch, r, z], ring(arch, r * 1.2, n), ring(arch, r * 1.2, k), TRIM);
+          if (!wheels) continue;
           s.face(ring(x0, r, n), ring(x0, r, k), ring(x1, r, k), ring(x1, r, n), TYRE);
           s.flat([x1, r, z], ring(x1, r, n), ring(x1, r, k), TYRE);
           s.flat([hub, r, z], ring(hub, r * 0.5, n), ring(hub, r * 0.5, k), HUB);
@@ -329,8 +356,10 @@ function coachModel(c: Coach): THREE.BufferGeometry {
     if (glass) panel([[w - 0.09, a[1] + 0.05, a[0] - e], [-(w - 0.09), a[1] + 0.05, a[0] - e], [-(w - 0.09), p[1] - 0.03, p[0] - e], [w - 0.09, p[1] - 0.03, p[0] - e]], [0, 0.35, -1], GLASS);
   });
   // The sign over the windscreen: the line number and where the bus is going.
-  const sw = c.sign / 2, sh = c.sign / 6, sy = (top[1] + brow[1]) / 2, sz = (top[0] + brow[0]) / 2 - 2 * e;
-  panel([[sw, sy - sh / 2, sz], [-sw, sy - sh / 2, sz], [-sw, sy + sh / 2, sz], [sw, sy + sh / 2, sz]], [0, 0, -1], [1, 1, 1, 0], UV);
+  if (c.sign) {
+    const sw = c.sign / 2, sh = c.sign / 6, sy = (top[1] + brow[1]) / 2, sz = (top[0] + brow[0]) / 2 - 2 * e;
+    panel([[sw, sy - sh / 2, sz], [-sw, sy - sh / 2, sz], [-sw, sy + sh / 2, sz], [sw, sy + sh / 2, sz]], [0, 0, -1], [1, 1, 1, 0], UV);
+  }
   // Bumper, lamps and a pale plate.
   const lampY = c.floor + 0.42;
   panel([[w, c.floor, z0 - e], [-w, c.floor, z0 - e], [-w, c.floor + 0.2, z0 - e], [w, c.floor + 0.2, z0 - e]], [0, 0, -1], TRIM);
@@ -338,24 +367,115 @@ function coachModel(c: Coach): THREE.BufferGeometry {
     const a = side * (w - 0.5), b = side * (w - 0.12), lo = Math.min(a, b), hi = Math.max(a, b);
     panel([[hi, lampY - 0.08, z0 - e], [lo, lampY - 0.08, z0 - e], [lo, lampY + 0.08, z0 - e], [hi, lampY + 0.08, z0 - e]], [0, 0, -1], LIGHT);
     // Tail lamps: upright, at the corners.
-    panel([[lo, c.floor + 0.6, c.tail + e], [hi, c.floor + 0.6, c.tail + e], [hi, c.floor + 1.05, c.tail + e], [lo, c.floor + 1.05, c.tail + e]], [0, 0, 1], RED);
+    if (!c.cab) panel([[lo, c.floor + 0.6, c.tail + e], [hi, c.floor + 0.6, c.tail + e], [hi, c.floor + 1.05, c.tail + e], [lo, c.floor + 1.05, c.tail + e]], [0, 0, 1], RED);
   }
-  panel([[0.26, c.floor + 0.24, z0 - 2 * e], [-0.26, c.floor + 0.24, z0 - 2 * e], [-0.26, c.floor + 0.35, z0 - 2 * e], [0.26, c.floor + 0.35, z0 - 2 * e]], [0, 0, -1], WHITE);
+  panel([[0.26, c.floor + 0.24, z0 - 2 * e], [-0.26, c.floor + 0.24, z0 - 2 * e], [-0.26, c.floor + 0.35, z0 - 2 * e], [0.26, c.floor + 0.35, z0 - 2 * e]], [0, 0, -1], c.sign ? WHITE : [1, 1, 1, 0], c.sign ? undefined : UV);
 
   // The back: painted, with a window high up, the line number beside it, and a dark bumper.
   const zt = c.tail;
   panel([[-w, c.floor, zt], [w, c.floor, zt], [w, c.roof, zt], [-w, c.roof, zt]], [0, 0, 1], PAINT);
-  panel([[-w, c.floor, zt + e], [w, c.floor, zt + e], [w, c.floor + 0.2, zt + e], [-w, c.floor + 0.2, zt + e]], [0, 0, 1], TRIM);
-  panel([[-(w - 0.12), c.waist + 0.35, zt + e], [w - 0.12, c.waist + 0.35, zt + e], [w - 0.12, c.head, zt + e], [-(w - 0.12), c.head, zt + e]], [0, 0, 1], GLASS);
-  const [bx0, bx1] = c.backSign, bh = (bx1 - bx0) / 1.8, by = c.head + 0.1;
-  panel([[bx0, by, zt + 2 * e], [bx1, by, zt + 2 * e], [bx1, by + bh, zt + 2 * e], [bx0, by + bh, zt + 2 * e]], [0, 0, 1], [1, 1, 1, 0], NUMBER);
-  panel([[-0.26, c.floor + 0.3, zt + 2 * e], [0.26, c.floor + 0.3, zt + 2 * e], [0.26, c.floor + 0.41, zt + 2 * e], [-0.26, c.floor + 0.41, zt + 2 * e]], [0, 0, 1], WHITE);
+  if (!c.cab) panel([[-w, c.floor, zt + e], [w, c.floor, zt + e], [w, c.floor + 0.2, zt + e], [-w, c.floor + 0.2, zt + e]], [0, 0, 1], TRIM);
+  // A truck's cab has a small window at the back; a bus or van a wide one, high up.
+  const backGlass = c.cab ? 0.45 : w - 0.12;
+  panel([[-backGlass, c.waist + 0.35, zt + e], [backGlass, c.waist + 0.35, zt + e], [backGlass, c.head, zt + e], [-backGlass, c.head, zt + e]], [0, 0, 1], GLASS);
+  if (c.backSign) {
+    const [bx0, bx1] = c.backSign, bh = (bx1 - bx0) / 1.8, by = c.head + 0.1;
+    panel([[bx0, by, zt + 2 * e], [bx1, by, zt + 2 * e], [bx1, by + bh, zt + 2 * e], [bx0, by + bh, zt + 2 * e]], [0, 0, 1], [1, 1, 1, 0], NUMBER);
+  }
+  // A bus's back plate is plain; a van's carries its number.
+  if (!c.cab) panel([[-0.26, c.floor + 0.3, zt + 2 * e], [0.26, c.floor + 0.3, zt + 2 * e], [0.26, c.floor + 0.41, zt + 2 * e], [-0.26, c.floor + 0.41, zt + 2 * e]], [0, 0, 1], c.sign ? WHITE : [1, 1, 1, 0], c.sign ? undefined : UV);
 
-  // Roof, pale against the sun, and the box on it.
-  panel([[-w, c.roof, brow[0]], [w, c.roof, brow[0]], [w, c.roof, zt], [-w, c.roof, zt]], [0, 1, 0], WHITE);
+  // Roof, pale against the sun (or painted), and the box on it.
+  panel([[-w, c.roof, brow[0]], [w, c.roof, brow[0]], [w, c.roof, zt], [-w, c.roof, zt]], [0, 1, 0], c.paintedRoof ? PAINT : WHITE);
   if (c.pod) s.box(-(w - 0.32), w - 0.32, c.roof, c.roof + 0.24, c.pod[0], c.pod[1], WHITE);
+}
+
+// ---------------------------------------------------------------- van and trucks (steps 11.1 and 11.3, until their models come)
+
+/** A plain panel van with a high roof: glass only in the cab doors. */
+const VAN: Coach = {
+  half: 1.0, nose: -2.95, tail: 2.95, floor: 0.38, waist: 1.18, head: 1.86, roof: 2.45, bonnet: [0.85, 1.08], screen: [0.72, -0.06], wheel: 0.36, axles: [-1.85, 1.81],
+  doors: [], glass: [-1.33, -0.4], paintedRoof: true,
+};
+/** A truck: a flat-fronted cab, and behind it a load on a dark chassis to `tail`, `half` wide, from `bed[0]` up to `bed[1]`. */
+interface Truck { cab: Coach; tail: number; half: number; bed: [number, number]; load: 'flatbed' | 'tipper' }
+const TRUCKS: Record<'tow' | 'tipper', Truck> = {
+  // A light truck with a flat bed to carry a car on, and an amber lamp on the cab.
+  tow: {
+    cab: { half: 1.0, nose: -3.25, tail: -1.5, floor: 0.55, waist: 1.35, head: 2.08, roof: 2.4, screen: [0.18, -0.05], wheel: 0.4, axles: [-2.25, 1.65], doors: [], glass: [-3.0, -1.65], cab: true, paintedRoof: true },
+    tail: 3.25, half: 1.05, bed: [1.0, 1.12], load: 'flatbed',
+  },
+  // A building-site tipper on two axles: a big cab, and a steel box with ribbed sides.
+  tipper: {
+    cab: { half: 1.2, nose: -4.0, tail: -2.15, floor: 0.62, waist: 1.5, head: 2.35, roof: 2.75, screen: [0.2, -0.05], wheel: 0.5, axles: [-2.7, 1.9], doors: [], glass: [-3.75, -2.3], cab: true, paintedRoof: true },
+    tail: 3.95, half: 1.25, bed: [1.35, 2.6], load: 'tipper',
+  },
+};
+const STEEL = rgb('#45484c'), AMBER = rgb('#e08a12');
+
+function truckModel(t: Truck, wheels = true): THREE.BufferGeometry {
+  const s = new Shape(), c = t.cab, r = c.wheel, w = t.half, e = 0.012, z0 = c.tail + 0.12, z1 = t.tail, [y0, y1] = t.bed;
+  drawCoach(s, c, wheels);
+  // The chassis under the load: two dark rails from under the cab to the tail, and a bumper with the lamps and the plate.
+  for (const side of [-1, 1]) s.box(side * 0.55 - 0.09, side * 0.55 + 0.09, r * 0.75, r * 0.75 + 0.24, c.tail - 0.3, z1 - 0.1, TRIM);
+  // The frame the load sits on, between the rails and the load.
+  s.box(-0.7, 0.7, r * 0.75 + 0.24, y0, z0 + 0.1, z1 - 0.25, TRIM);
+  const by = r * 0.55;
+  s.box(-(w - 0.1), w - 0.1, by, by + 0.2, z1 - 0.12, z1, TRIM);
+  for (const side of [-1, 1]) {
+    const a = side * (w - 0.42), b = side * (w - 0.12), lo = Math.min(a, b), hi = Math.max(a, b);
+    s.face([lo, by + 0.03, z1 + e], [hi, by + 0.03, z1 + e], [hi, by + 0.17, z1 + e], [lo, by + 0.17, z1 + e], RED);
+  }
+  s.face([-0.26, by + 0.04, z1 + 2 * e], [0.26, by + 0.04, z1 + 2 * e], [0.26, by + 0.152, z1 + 2 * e], [-0.26, by + 0.152, z1 + 2 * e], [1, 1, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  if (t.load === 'flatbed') {
+    // A painted bed with a grey steel top, a headboard behind the cab, a winch at its front.
+    s.box(-w, w, y0, y1, z0, z1, PAINT, true);
+    s.face([-(w - 0.03), y1 + 0.004, z1], [w - 0.03, y1 + 0.004, z1], [w - 0.03, y1 + 0.004, z0], [-(w - 0.03), y1 + 0.004, z0], STEEL);
+    s.box(-(w - 0.05), w - 0.05, y1, c.roof - 0.15, z0, z0 + 0.08, STEEL);
+    s.box(-0.3, 0.3, y1, y1 + 0.26, z0 + 0.12, z0 + 0.42, TRIM);
+    s.box(-0.35, 0.35, c.roof, c.roof + 0.1, c.tail - 0.5, c.tail - 0.3, AMBER);
+  } else {
+    // An open steel box: a dark floor, painted walls, and ribs down its sides.
+    const th = 0.07, f = y0 + 0.12;
+    s.box(-w, w, y0, f, z0, z1, TRIM, true);
+    s.box(-w, -w + th, f, y1, z0, z1, PAINT);
+    s.box(w - th, w, f, y1, z0, z1, PAINT);
+    s.box(-w + th, w - th, f, y1 + 0.12, z0, z0 + th, PAINT);
+    s.box(-w + th, w - th, f, y1, z1 - th, z1, PAINT);
+    for (let z = z0 + 0.6; z < z1 - 0.3; z += 1.15) {
+      s.box(w, w + 0.035, f, y1, z - 0.045, z + 0.045, PAINT);
+      s.box(-w - 0.035, -w, f, y1, z - 0.045, z + 0.045, PAINT);
+    }
+  }
   return s.build();
 }
+
+/** A kind of vehicle drawn in code: its body with or without its wheels, one wheel by itself, and the shape the driving needs. */
+interface Drawn { model: (wheels: boolean) => THREE.BufferGeometry; wheel: () => THREE.BufferGeometry; shape: CarShape }
+/** By body number: the cars, the minibus (which is driven, but drawn in traffic as buses are), the van and the trucks. */
+const DRAWN: Record<number, Drawn> = {};
+for (const [key, b] of Object.entries(BODIES)) {
+  const body = Number(key), [halfLength, halfWidth, height] = CAR_SIZE[body];
+  DRAWN[body] = {
+    model: (wheels) => carModel(b, wheels, body === 0),
+    wheel: () => wheelModel(b.wheel),
+    shape: { halfLength, halfWidth, height, wheel: b.wheel, axles: b.axles, track: b.sections[2][1] - WHEEL_INSET, seat: b.cabin.b[0] + 0.45 },
+  };
+}
+/** A coach's or truck's tyre: half its width, and how far in from the side its middle is. */
+const COACH_TYRE = 0.15, COACH_INSET = 0.143;
+const coachShape = (body: number, c: Coach, seat: number): CarShape => {
+  const [halfLength, halfWidth, height] = CAR_SIZE[body];
+  return { halfLength, halfWidth, height, wheel: c.wheel, axles: c.axles, track: c.half - COACH_INSET, seat };
+};
+DRAWN[BODY_MINIBUS] = { model: (wheels) => coachModel(COACHES[1], wheels), wheel: () => wheelModel(COACHES[1].wheel, COACH_TYRE), shape: coachShape(BODY_MINIBUS, COACHES[1], -1.6) };
+DRAWN[BODY_VAN] = { model: (wheels) => coachModel(VAN, wheels), wheel: () => wheelModel(VAN.wheel, COACH_TYRE), shape: coachShape(BODY_VAN, VAN, -0.95) };
+DRAWN[BODY_TOW] = { model: (wheels) => truckModel(TRUCKS.tow, wheels), wheel: () => wheelModel(TRUCKS.tow.cab.wheel, COACH_TYRE), shape: coachShape(BODY_TOW, TRUCKS.tow.cab, -2.35) };
+DRAWN[BODY_TIPPER] = { model: (wheels) => truckModel(TRUCKS.tipper, wheels), wheel: () => wheelModel(TRUCKS.tipper.cab.wheel, COACH_TYRE + 0.03), shape: coachShape(BODY_TIPPER, TRUCKS.tipper.cab, -3.0) };
+
+/** What the driving needs to know of each kind that can be driven, by body number. The buses have none; the model cars add theirs (vehicles.ts). */
+export const CAR_SHAPES: CarShape[] = [];
+for (const [key, d] of Object.entries(DRAWN)) CAR_SHAPES[Number(key)] = d.shape;
 
 /**
  * The signs the buses carry, one per line and destination: the line number in
@@ -496,7 +616,7 @@ export interface MovingCar { x: number; y: number; z: number; heading: number; p
 const EULER = new THREE.Euler();
 
 export class Cars {
-  /** Parked cars, one pool per body. Body numbers 3 and 4 are the buses, which never park: no pool there. */
+  /** Parked cars, one pool per kind drawn in code. Body numbers 3 and 4 are the buses, which never park: no pool there. */
   private readonly pools: Pool[];
   /** Cars in traffic: few, and all of them move every frame, so they are kept apart from the parked thousands. */
   private readonly moving: Pool[];
@@ -508,7 +628,11 @@ export class Cars {
   /** Parked cars that have been driven away: they are no longer drawn where they stood. */
   private readonly gone = new Set<string>();
   private readonly liveMaterial: THREE.Material;
+  /** The material of a minibus that is driven: the buses' own, with their signs (made with them, in addBuses). */
+  private liveBusMaterial: THREE.Material | null = null;
   private readonly wheelMaterial: THREE.Material;
+  /** The kinds a parked car may be instead of one of the common three, each with the part of the parked cars it is: Phase 11's kinds drawn in code, then the model cars. */
+  private readonly rare: { body: number; share: number }[] = [];
   private readonly liveBodies: THREE.BufferGeometry[];
   /** The shape of each kind of car and bus, for finding where on it a bullet lands. */
   private readonly shapes: THREE.Mesh[] = [];
@@ -519,31 +643,41 @@ export class Cars {
   constructor(scene: THREE.Scene, vehicles: readonly VehicleModel[] = [], environment: THREE.Texture | null = null) {
     const plates = platePicture();
     const material = carMaterial(plates);
-    const models = BODIES.map((b, i) => carModel(b, true, i === 0));
-    this.pools = models.map((model) => new Pool(model, material, 1400, true));
-    models.forEach((model, n) => this.addShape(model, n));
     this.liveMaterial = carMaterial(plates, true);
-    this.liveBodies = BODIES.map((b, i) => carModel(b, false, i === 0));
-    this.wheels = BODIES.map(wheelModel);
-    // Cars in traffic are drawn without wheels, and their wheels apart, so that they turn.
-    this.moving = this.liveBodies.map((model) => new Pool(model, material, 96, true));
     const wheelMaterial = wheelPoolMaterial();
-    this.movingWheels = this.wheels.map((model) => {
-      const pool = new Pool(model, wheelMaterial, 96 * 4, true);
-      return [pool, pool];
-    });
-    for (const p of [...this.pools, ...this.moving, ...this.movingWheels.map((w) => w[0])]) scene.add(p.mesh);
+    // Every kind drawn in code, by body number (the arrays have gaps: the buses' pools come with addBuses).
+    this.pools = []; this.liveBodies = []; this.wheels = []; this.moving = []; this.movingWheels = [];
+    for (const [key, d] of Object.entries(DRAWN)) {
+      const body = Number(key), common = body < BODY_BUS;
+      this.liveBodies[body] = d.model(false);
+      this.wheels[body] = d.wheel();
+      if (isBus(body)) continue;
+      const model = d.model(true);
+      this.pools[body] = new Pool(model, material, common ? 1400 : 240, true);
+      this.addShape(model, body);
+      // Cars in traffic are drawn without wheels, and their wheels apart, so that they turn.
+      const many = common ? 96 : 24;
+      this.moving[body] = new Pool(this.liveBodies[body], material, many, true);
+      const wheels = new Pool(this.wheels[body], wheelMaterial, many * 4, true);
+      this.movingWheels[body] = [wheels, wheels];
+    }
+    this.pools.forEach((p) => scene.add(p.mesh));
+    this.moving.forEach((p) => scene.add(p.mesh));
+    this.movingWheels.forEach((w) => scene.add(w[0].mesh));
+    for (const k of CODE_KINDS) this.rare.push({ body: k.body, share: k.parked });
     this.wheelMaterial = lit(new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.8, colorNode: paint.rgb }), paint.rgb);
     // The cars made from model files: parked, in traffic, driven and shot at like the others. Rare: see `adopt`.
     for (const v of vehicles) {
       this.models.set(v.body, new ModelCar(scene, v, environment));
       this.addShape(v.shell, v.body);
+      this.rare.push({ body: v.body, share: v.config.share });
     }
   }
 
   /**
-   * Turns a few of a tile's parked cars into the cars made from model files, each as often as its `share` says
-   * and only where it has room: the same ones every time the tile arrives. Changes the body numbers in `cars`.
+   * Turns a few of a tile's parked cars into the rarer kinds (Phase 11's drawn in code, the cars made from model
+   * files), each as often as its share says and only where it has room: the same ones every time the tile arrives.
+   * Changes the body numbers in `cars`, and the paint of a kind that has its own colours.
    */
   adopt(cars: number[]): void {
     for (let i = 0; i + 6 < cars.length; i += 7) {
@@ -553,10 +687,10 @@ export class Cars {
       // A few saloons are patrol cars (step 11.5): taken from the far end of the same number, so the model cars stay where they were.
       if (cars[i + 5] === 0 && h > 1 - 1 / POLICE_SHARE) { cars[i + 6] = POLICE_PAINT; continue; }
       let edge = 0;
-      for (const { model } of this.models.values()) {
-        edge += model.config.share;
+      for (const { body, share } of this.rare) {
+        edge += share;
         if (h >= edge) continue;
-        if (this.roomFor(cars, i, model.body)) cars[i + 5] = model.body;
+        if (this.roomFor(cars, i, body)) { cars[i + 5] = body; cars[i + 6] = kindPaint(body, cars[i + 6]); }
         break;
       }
     }
@@ -643,7 +777,7 @@ export class Cars {
     g.setAttribute('ib', new THREE.InstancedBufferAttribute(new Float32Array([0, paintNumber, plate, 0]), 4));
     g.instanceCount = 1;
     g.computeBoundingSphere();
-    const mesh = new THREE.Mesh(g, this.liveMaterial);
+    const mesh = new THREE.Mesh(g, isBus(body) && this.liveBusMaterial ? this.liveBusMaterial : this.liveMaterial);
     mesh.castShadow = mesh.receiveShadow = true;
     const wheels = [0, 1, 2, 3].map(() => {
       const w = new THREE.Mesh(this.wheels[body], this.wheelMaterial);
@@ -726,7 +860,8 @@ export class Cars {
   /** Makes the buses ready to draw: `signs` lists what each sign number says (see BusService.signs). */
   addBuses(scene: THREE.Scene, signs: readonly { ref: string; to: string }[]): void {
     if (this.moving[BODY_BUS]) return;
-    const material = carMaterial(signPicture(signs), false, SIGN_COLUMNS, SIGN_ROWS, true);
+    const sheet = signPicture(signs), material = carMaterial(sheet, false, SIGN_COLUMNS, SIGN_ROWS, true);
+    this.liveBusMaterial = carMaterial(sheet, true, SIGN_COLUMNS, SIGN_ROWS, true);
     COACHES.forEach((coach, k) => {
       const model = coachModel(coach), pool = new Pool(model, material, 24, true);
       this.addShape(model, BODY_BUS + k);

@@ -138,8 +138,10 @@ export class Driving {
     this.stage = 'in';
     this.onFoot.distance = this.follow.distance;
     this.onFoot.eye = this.follow.eye;
-    this.follow.distance = Math.max(this.follow.distance, CAMERA.distance);
-    this.follow.eye = CAMERA.eye;
+    // Further back and higher up behind a long or tall vehicle (a van, a minibus, a truck), so the road ahead shows over it.
+    const shape = car.shape;
+    this.follow.distance = Math.max(this.follow.distance, CAMERA.distance + Math.max(0, shape.halfLength - 2.3) * 1.6);
+    this.follow.eye = CAMERA.eye + Math.max(0, shape.height - 1.5) * 0.8;
     this.follow.handOver();
   }
 

@@ -82,8 +82,14 @@ export const HANDLINGS: Record<string, Handling> = {
   bus: { mass: 12000, centre: 0.9, drive: 1.6, topSpeed: 22, brake: 7, grip: 1.55, cornering: 4.4, stiffness: 42, relaxation: 4, driven: 'rear', frailty: 0.5 },
 };
 
-/** How each body drives, by body number: the three cars drawn in code, the bus and the minibus; the model cars are added as they load. */
-export const HANDLING: Handling[] = [HANDLINGS.saloon, HANDLINGS.hatchback, HANDLINGS.suv, HANDLINGS.bus, HANDLINGS.minibus];
+/**
+ * How each body drives, by body number: the three cars drawn in code, the bus and the minibus, Phase 11's kinds drawn
+ * in code (old saloon, German saloon, van, a 4.5 t tow truck, a 12 t tipper); the model cars are added as they load.
+ */
+export const HANDLING: Handling[] = [HANDLINGS.saloon, HANDLINGS.hatchback, HANDLINGS.suv, HANDLINGS.bus, HANDLINGS.minibus,
+  HANDLINGS['old-saloon'], HANDLINGS.german, HANDLINGS.van,
+  { ...HANDLINGS.truck, mass: 4500, centre: 0.8, drive: 2.5, topSpeed: 27, frailty: 0.6 },
+  { ...HANDLINGS.truck, mass: 12000, centre: 1.0, drive: 1.55, topSpeed: 23, brake: 6.5, frailty: 0.45 }];
 
 /** The handling a model car asks for, or a guess from its weight and height when it names none. */
 export function handlingFor(asked: string | Partial<Handling> | undefined, mass: number, height: number): Handling {
