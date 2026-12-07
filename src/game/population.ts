@@ -89,7 +89,7 @@ export class Population {
   readonly strays: Strays | null;
   pack: Pack | null = null;
   /** Set by the game: the people in a fight (step 12.1), map metres; cars stop for them as for the player, and go round those down. */
-  fighters: () => readonly { x: number; y: number; state: number }[] = () => [];
+  fighters: () => readonly { x: number; y: number; state: number; riding?: boolean }[] = () => [];
   /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
   pistolRaised: number | null = null;
   private readonly blood: Blood;
@@ -183,7 +183,7 @@ export class Population {
     // Nobody drives over someone lying in the road.
     // Nor over a driver who has left a car in the road and is still running for the sidewalk.
     // They wait for such a driver; they do not set out to go round one, as they do round a body.
-    for (const f of this.fighters()) obstacles.push(f.state === FIGHTER_OUT ? { x: f.x, y: f.y, r: 0.7, vx: 0, vy: 0 } : { x: f.x, y: f.y, r: 0.6, vx: 0, vy: 0, brief: true });
+    for (const f of this.fighters()) if (!f.riding) obstacles.push(f.state === FIGHTER_OUT ? { x: f.x, y: f.y, r: 0.7, vx: 0, vy: 0 } : { x: f.x, y: f.y, r: 0.6, vx: 0, vy: 0, brief: true });
     const bystanders: Obstacle[] = [];
     if (people) for (const w of people.walkers) {
       if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });

@@ -32,6 +32,8 @@ export class Health {
   car: ((x: number, z: number) => Struck | null) | null = null;
   /** Set by the game: puts the player on foot at a named place. */
   restart: ((place: Place) => void) | null = null;
+  /** Called after a hard crash at the wheel, with what it took from the player (step 12.3: whoever rides along takes as much). */
+  crashed: ((amount: number) => void) | null = null;
   private readonly figure: Figure | null;
   private fallSpeed = 0;
   private wasGrounded = true;
@@ -124,7 +126,7 @@ export class Health {
         // (Not when the car has just been taken, or put somewhere else with the number keys.)
         if (this.driven === car && Math.hypot(o.x - w.x, o.y - w.y, o.z - w.z) < 4) {
           const lost = Math.hypot(v.x - w.vx, v.y - w.vy, v.z - w.vz);
-          if (lost > CRASH_SAFE) this.take((lost - CRASH_SAFE) * CRASH_COST, 'crash');
+          if (lost > CRASH_SAFE) { this.take((lost - CRASH_SAFE) * CRASH_COST, 'crash'); this.crashed?.((lost - CRASH_SAFE) * CRASH_COST); }
         }
         w.x = o.x; w.y = o.y; w.z = o.z; w.vx = v.x; w.vy = v.y; w.vz = v.z;
       }

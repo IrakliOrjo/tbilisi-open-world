@@ -13,9 +13,9 @@ import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
 import type { Collider } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
-import { Fighters, bodyStrike, dressFromLook, tracksuit } from './game/fighters.ts';
+import { Fighters, GIZHA, bodyStrike, dressFromLook, tracksuit } from './game/fighters.ts';
 import type { Fighter } from './game/fightSim.ts';
-import { PLAYER_PUNCH } from './game/fightSim.ts';
+import { OUT as FIGHTER_OUT, PLAYER_PUNCH } from './game/fightSim.ts';
 import { BOARD, DOWN, FLOORED } from './game/peopleSim.ts';
 import { Health } from './game/health.ts';
 import { Money } from './game/money.ts';
@@ -218,12 +218,16 @@ async function start(): Promise<void> {
     };
     if (population) population.fighters = () => made.sim.fighters;
     (window as unknown as { game: Record<string, unknown> }).game.fighters = made;
+    // Step 12.3: whoever rides with the player takes the same knocks in a crash.
+    health.crashed = (amount) => { if (driving.car) made.jolt(driving.car, amount); };
     // ?test=fight: three of Rezo's men come at you from a little way ahead (the check for step 12.1); ?test=gunfight: two, armed, further off (12.2).
+    // ?friend: Gizha is with you from the start (12.3); it goes with either.
     const test = params.get('test');
-    if (test === 'fight' || test === 'gunfight') {
+    if (test === 'fight' || test === 'gunfight' || params.has('friend')) {
       const begin = (): void => {
         if (!playing || world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(begin, 500); return; }
-        if (test === 'fight') testFight(3); else testFight(2, true);
+        if (params.has('friend')) gizha();
+        if (test === 'fight') testFight(3); else if (test === 'gunfight') testFight(2, true);
       };
       begin();
     }
@@ -238,6 +242,16 @@ async function start(): Promise<void> {
       const x = p.x + Math.sin(h) * ahead + Math.cos(h) * side, y = -p.z + Math.cos(h) * ahead - Math.sin(h) * side;
       fighters.spawn('foe', x, y, h + Math.PI, tracksuit(k * 3 + 1), 0, armed).target = 'player';
     }
+  };
+  /** Gizha, a few steps behind the player (step 12.3): until the missions bring him (Phase 15), he comes with ?friend or game.gizha(). */
+  const gizha = (): Fighter | null => {
+    if (!fighters) return null;
+    const there = fighters.sim.fighters.find((f) => f.follows);
+    if (there) return there;
+    const p = character.position, h = character.facing;
+    const f = fighters.spawn('friend', p.x - Math.sin(h) * 2.5, -p.z - Math.cos(h) * 2.5, h, GIZHA);
+    f.follows = true;
+    return f;
   };
   const money = new Money($('money'));
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
@@ -280,7 +294,11 @@ async function start(): Promise<void> {
   if (params.has('x') && params.has('y')) place(Number(params.get('x')), Number(params.get('y')), Number(params.get('h') ?? 0));
   else place(manifest.spawn.x, manifest.spawn.y, manifest.spawn.heading);
 
-  health.restart = (v) => place(v.x, v.y, v.heading);
+  health.restart = (v) => {
+    place(v.x, v.y, v.heading);
+    // Gizha comes round where you do.
+    fighters?.bring(v.x, v.y, (v.heading * Math.PI) / 180);
+  };
 
   // ---------------------------------------------------------------- saving (step 10.2)
   const toastEl = $('toast');
@@ -540,7 +558,8 @@ async function start(): Promise<void> {
   const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
   const promptEl = $('prompt'), speedEl = $('speed'), promptKey = $('prompt-key'), promptText = $('prompt-text');
   const actKey = $('act-key'), actText = $('act-text');
-  let promptShown = '', ammoShown = '', carShown = '';
+  let promptShown = '', ammoShown = '', carShown = '', friendShown = '';
+  const friendEl = $('friend-state'), friendFill = $('friend-fill');
   const carStateEl = $('car-state'), carFill = $('car-fill'), carNote = $('car-note');
   const ammoEl = $('ammo'), aimEl = $('aim');
   const FOV = camera.fov;
@@ -584,6 +603,7 @@ async function start(): Promise<void> {
     if (fighters) {
       const onFoot = driving.stage === 'foot';
       fighters.sim.player = onFoot ? { x: p.x, y: -p.z, z: p.y, heading: character.facing, down: health.out, speed: character.state.speed } : null;
+      fighters.escort(dt, driving.stage, driving.car);
       fighters.update(dt, p.x, p.z);
     }
     driving.update(dt, input, follow.heading);
@@ -637,6 +657,19 @@ async function start(): Promise<void> {
         carFill.style.width = `${Math.max(2, car.condition * 100)}%`;
         carFill.className = car.condition < WORN ? 'bad' : car.condition < 0.7 ? 'worn' : '';
         carNote.textContent = car.dead ? 'engine dead' : flats ? (flats === 1 ? 'flat tyre' : `${flats} flat tyres`) : '';
+      }
+    }
+
+    // Gizha's health (step 12.3): a bar above the others while he is with you.
+    const friend = fighters?.sim.fighters.find((f) => f.follows);
+    const friendState = friend && hudVisible ? `${Math.ceil(friend.health / 2)}|${friend.state === FIGHTER_OUT}|${!!carState}` : '';
+    if (friendState !== friendShown) {
+      friendShown = friendState;
+      friendEl.hidden = !friendState;
+      if (friend) {
+        friendFill.style.width = `${Math.max(0, friend.health)}%`;
+        friendFill.className = friend.state === FIGHTER_OUT ? 'out' : friend.health <= 30 ? 'low' : '';
+        friendEl.style.bottom = carState ? '62px' : '46px';
       }
     }
 

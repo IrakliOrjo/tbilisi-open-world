@@ -16,6 +16,13 @@
 // game decides where each one goes (`onFire`); the headless check only rolls
 // the dice.
 //
+// Step 12.3: a friend (Gizha). With nobody to fight he keeps two or three
+// metres from the player, walking or running to keep up. He goes for whoever
+// is fighting the player or him, but not for anyone more than thirty metres
+// from the player. The game can send him somewhere (`goal`: a car door) and
+// seat him (`riding`), where nobody can reach him. Punched down he gets up
+// again after a while; shot down he stays down.
+//
 // Positions are map metres (x east, y north) and headings are radians
 // clockwise from north, as in peopleSim.ts.
 
@@ -27,10 +34,14 @@ export type BodyPart = 'head' | 'torso' | 'arm' | 'leg';
 export const FULL = 100;
 /** What a punch takes: from the player, from another fighter. Three of the player's put someone down. */
 export const PLAYER_PUNCH = 34, FIGHTER_PUNCH = 22;
+/** A friend hits as hard as the player, and takes less from a punch than an opponent does, so he lasts about ten seconds against two (step 12.3). */
+const FRIEND_PUNCH = PLAYER_PUNCH, PUNCH_ON_FRIEND = 9;
 /** What one of their punches takes from the player. */
 export const PUNCH_ON_PLAYER = 6;
 /** What a bullet takes, by where it lands. */
 const BULLET: Record<BodyPart, number> = { head: 200, torso: 70, arm: 35, leg: 40 };
+/** What a bullet takes from a friend: like the player, he can take several (step 12.3). */
+const BULLET_ON_FRIEND: Record<BodyPart, number> = { head: 45, torso: 15, arm: 10, leg: 10 };
 /** How close a fighter stands to throw a punch, how far it reaches, and how wide (radians either side of straight ahead). */
 const STAND_OFF = 0.95, REACH = 1.45, WIDE = 0.8;
 /** Those waiting their turn stand about this far off. Past this distance a fighter runs to close in. */
@@ -43,6 +54,8 @@ const WIND = 0.32, RECOVER = 0.45;
 const GUARD_MIN = 0.8, GUARD_MORE = 1.3;
 /** How long a punch makes someone reel, seconds. */
 const REEL_TIME = 0.55;
+/** A friend shakes a punch off sooner, so two on him do not keep him from hitting back. */
+const FRIEND_REEL = 0.2;
 /** Walking and running speeds, m/s; and how near to each other fighters let themselves come. */
 const WALK = 1.5, RUN = 4.6, PERSONAL = 0.75;
 /** What a bullet from a fighter takes from the player, by where it lands. */
@@ -56,6 +69,15 @@ const DRAW = 30, NEAR_GUN = 7, FAR_GUN = 16, RUN_GUN = 24;
 const TAKE_AIM = 0.7, SHOT_MIN = 0.65, SHOT_MORE = 0.75;
 /** Beyond this distance (metres) a fighter gives up on the player: they have got away, or come round somewhere else. */
 const LOSE = 70;
+/**
+ * A friend keeps to the player's right, BESIDE metres out and BEHIND metres back, where he is not between the player and
+ * the camera. He sets off for that spot when he is FOLLOW_START metres from it, stops within FOLLOW_STOP, and runs past FOLLOW_RUN.
+ */
+const BESIDE = 1.6, BEHIND = 1.2, FOLLOW_START = 1.5, FOLLOW_STOP = 0.5, FOLLOW_RUN = 5;
+/** A friend does not fight anyone further than this from the player, metres. */
+const LEASH = 30;
+/** Seconds a friend punched down lies there, and the health he gets up with. */
+const GET_UP = 12, UP_HEALTH = 30;
 
 /** The player as the fight sees them: null when not on foot. */
 export interface Player { x: number; y: number; z: number; heading: number; down: boolean; /** m/s */ speed: number }
@@ -105,6 +127,15 @@ export class Fighter {
   /** A push from a blow (map m/s), for the body to take up; cleared once it has. */
   shoveX = 0;
   shoveY = 0;
+  /** Step 12.3: a friend who keeps with the player; whether he is walking after them just now. */
+  follows = false;
+  trailing = false;
+  /** Where the game wants it to go instead of fighting (a car door), map metres; null when nowhere. */
+  goal: { x: number; y: number } | null = null;
+  /** Sitting in a car: out of the fight, and nobody can reach it. */
+  riding = false;
+  /** Went down from a bullet: a friend does not get up from that. */
+  shotDown = false;
   /** Seconds since it went down, for clearing it away later. */
   since = 0;
   /** Set when the body should play a motion once: the name of it. Cleared by whoever plays it. */
@@ -178,7 +209,13 @@ export class FightSim {
   private live(f: Fighter, t: Fighter | 'player' | null): boolean {
     if (t === null) return false;
     if (t === 'player') return !!this.player && !this.player.down && Math.hypot(this.player.x - f.x, this.player.y - f.y) < LOSE;
-    return t.state !== OUT && this.fighters.includes(t);
+    if (t.state === OUT || t.riding || !this.fighters.includes(t)) return false;
+    return !this.tooFar(f, t);
+  }
+
+  /** A friend leaves alone anyone well away from the player. */
+  private tooFar(f: Fighter, o: Fighter): boolean {
+    return f.follows && !!this.player && Math.hypot(o.x - this.player.x, o.y - this.player.y) > LEASH;
   }
 
   /** The nearest enemy a fighter can see: for foes the player and the friends; for friends the foes. */
@@ -189,7 +226,9 @@ export class FightSim {
       if (d < LOSE) { best = 'player'; bd = d; }
     }
     for (const o of this.fighters) {
-      if (o.side === f.side || o.state === OUT) continue;
+      if (o.side === f.side || o.state === OUT || o.riding) continue;
+      // A friend goes for those who are fighting someone (the player, or one of his side), near the player.
+      if (f.side === 'friend' && (o.satisfied || o.target === null || this.tooFar(f, o))) continue;
       // A little in favour of the one already being fought, so it does not swap back and forth.
       const d = Math.hypot(o.x - f.x, o.y - f.y) - (o === f.target ? 1.5 : 0);
       if (d < bd) { best = o; bd = d; }
@@ -210,7 +249,20 @@ export class FightSim {
   /** A bullet strikes this fighter, fired by the player or by another fighter (`by`). */
   shot(f: Fighter, part: BodyPart, by: Fighter | 'player' = 'player'): void {
     if (f.state === OUT) return;
-    this.hurt(f, BULLET[part], by, part === 'head' ? 'hitHead' : 'hitChest');
+    this.hurt(f, (f.follows ? BULLET_ON_FRIEND : BULLET)[part], by, part === 'head' ? 'hitHead' : 'hitChest');
+    if (f.state === OUT) f.shotDown = true;
+  }
+
+  /** A knock with nobody behind it (a crash, sitting in the car): it costs health, and at nothing it is out. */
+  knock(f: Fighter, amount: number): void {
+    if (f.state === OUT) return;
+    f.health = Math.max(0, f.health - amount);
+    if (f.health > 0) return;
+    f.state = OUT;
+    f.since = 0;
+    f.motion = 'die';
+    f.wantSpeed = 0;
+    this.downed++;
   }
 
   /** A fighter's bullet strikes the player. */
@@ -233,7 +285,7 @@ export class FightSim {
       return;
     }
     f.state = REEL;
-    f.timer = REEL_TIME;
+    f.timer = f.follows ? FRIEND_REEL : REEL_TIME;
     f.motion = motion;
     f.wantSpeed = 0;
   }
@@ -243,7 +295,14 @@ export class FightSim {
     if (this.player?.down) for (const f of this.fighters) if (f.side === 'foe' && f.target === 'player') { f.satisfied = true; f.target = null; }
     // Who is fighting whom, and in what order they close in.
     for (const f of this.fighters) {
-      if (f.state === OUT) { f.since += dt; f.target = null; continue; }
+      if (f.state === OUT) {
+        f.since += dt;
+        f.target = null;
+        // A friend punched down gets up again.
+        if (f.follows && !f.shotDown && !f.riding && f.since > GET_UP) { f.state = CLOSE; f.health = UP_HEALTH; }
+        continue;
+      }
+      if (f.riding) { f.target = null; continue; }
       if (!this.live(f, f.target) || this.random() < dt * 0.5) f.target = this.choose(f);
     }
     for (const f of this.fighters) this.think(f, dt);
@@ -258,7 +317,7 @@ export class FightSim {
   private engaged(f: Fighter, d: number): boolean {
     let nearer = 0;
     for (const o of this.fighters) {
-      if (o === f || o.target !== f.target || o.state === OUT || o.side !== f.side) continue;
+      if (o === f || o.target !== f.target || o.state === OUT || o.riding || o.side !== f.side) continue;
       const t = this.where(o.target!);
       if (t && Math.hypot(t.x - o.x, t.y - o.y) < d) nearer++;
     }
@@ -269,15 +328,28 @@ export class FightSim {
     f.face = null;
     f.running = false;
     f.wantSpeed = 0;
-    if (f.state === OUT) return;
+    if (f.state === OUT || f.riding) return;
     if (f.state === REEL) {
       f.timer -= dt;
       if (f.timer <= 0) f.state = CLOSE;
       return;
     }
+    if (f.goal) {
+      // Sent somewhere by the game: off there, fight or not.
+      f.state = CLOSE;
+      f.drawn = false;
+      const dx = f.goal.x - f.x, dy = f.goal.y - f.y, d = Math.hypot(dx, dy);
+      if (d > 0.15) {
+        f.running = d > 3;
+        f.wantSpeed = f.running ? RUN : WALK;
+        f.wantHeading = Math.atan2(dx, dy);
+      }
+      return;
+    }
     const t = f.target ? this.where(f.target) : null;
     if (!t) {
       f.state = CLOSE;
+      if (f.follows) { this.follow(f); return; }
       // Done with the player: walking off, until well away.
       const p = this.player;
       if (f.satisfied && p) {
@@ -348,6 +420,28 @@ export class FightSim {
     }
   }
 
+  /** A friend with nobody to fight keeps a few steps from the player, walking or running to keep up. */
+  private follow(f: Fighter): void {
+    f.drawn = false;
+    const p = this.player;
+    if (!p) { f.trailing = false; return; }
+    const s = Math.sin(p.heading), c = Math.cos(p.heading);
+    const dx = p.x - s * BEHIND + c * BESIDE - f.x, dy = p.y - c * BEHIND - s * BESIDE - f.y, d = Math.hypot(dx, dy);
+    if (d > FOLLOW_START) f.trailing = true;
+    else if (d < FOLLOW_STOP) f.trailing = false;
+    if (!f.trailing) { if (Math.hypot(p.x - f.x, p.y - f.y) < 6) f.face = p.heading; return; }
+    f.running = d > FOLLOW_RUN || (p.speed > 2.5 && d > FOLLOW_START);
+    f.wantSpeed = f.running ? RUN : WALK;
+    // Keep apart from anyone else of the fight standing about.
+    let mx = dx / d, my = dy / d;
+    for (const o of this.fighters) {
+      if (o === f || o.state === OUT || o.riding) continue;
+      const ox = f.x - o.x, oy = f.y - o.y, od = Math.hypot(ox, oy);
+      if (od < PERSONAL * 1.6 && od > 1e-3) { mx += (ox / od) * 0.8; my += (oy / od) * 0.8; }
+    }
+    f.wantHeading = Math.atan2(mx, my);
+  }
+
   /** An armed fighter: keeping its distance, sidestepping, taking aim, firing and reloading. */
   private gun(f: Fighter, dt: number, target: Fighter | 'player', d: number, toward: number): void {
     f.drawn = d < DRAW;
@@ -414,7 +508,7 @@ export class FightSim {
       if (d < bd) { best = 'player'; bd = d; }
     }
     for (const o of this.fighters) {
-      if (o.side === f.side || o.state === OUT) continue;
+      if (o.side === f.side || o.state === OUT || o.riding) continue;
       const d = inFront(o.x, o.y, o.z);
       if (d < bd) { best = o; bd = d; }
     }
@@ -423,6 +517,6 @@ export class FightSim {
     if (best === 'player') {
       this.onPlayerPunched?.(PUNCH_ON_PLAYER, f.x, f.y);
       this.onBlow?.(f.x, f.y);
-    } else this.punch(best, f.x, f.y, FIGHTER_PUNCH, f);
+    } else this.punch(best, f.x, f.y, f.side === 'friend' ? FRIEND_PUNCH : best.side === 'friend' ? PUNCH_ON_FRIEND : FIGHTER_PUNCH, f);
   }
 }
