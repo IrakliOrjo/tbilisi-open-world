@@ -1,0 +1,58 @@
+{
+  "name": "land-cruiser",
+  "model": "model.glb",
+  "length": 4.95,
+  "halfWidth": 1.051,
+  "height": 1.956,
+  "wheel": 0.421,
+  "axles": [
+    -1.555,
+    1.255
+  ],
+  "track": 0.849,
+  "tyre": 0.332,
+  "seat": 0.005,
+  "mass": 2550,
+  "share": 0.03,
+  "credit": "Land Cruiser, made with Meshy AI (meshy.ai), CC BY 4.0",
+  "handling": "luxury",
+  "lamps": {
+    "head": [
+      {
+        "x": [
+          0.59,
+          0.99
+        ],
+        "y": [
+          0.9,
+          1.14
+        ],
+        "pick": "dim"
+      },
+      {
+        "x": [
+          0.77,
+          0.92
+        ],
+        "y": [
+          0.62,
+          0.77
+        ],
+        "pick": "dim"
+      }
+    ],
+    "tail": [
+      {
+        "x": [
+          0.6,
+          0.93
+        ],
+        "y": [
+          1.1,
+          1.31
+        ],
+        "pick": "red"
+      }
+    ]
+  }
+}
