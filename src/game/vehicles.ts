@@ -35,11 +35,14 @@ export interface VehicleModel {
   /** Its body number, as the parked cars and the traffic know it. */
   body: number;
   config: VehicleConfig;
-  /** The body without its wheels (the game draws them: see cars.ts). */
+  /** The body without its wheels; a left and a right wheel, each centred on its hub, axle along x. */
   shell: THREE.BufferGeometry;
-  /** Its colour picture, and how glossy each part is (green: rough, as glTF has it). */
+  left: THREE.BufferGeometry;
+  right: THREE.BufferGeometry;
+  /** Its colour picture; how rough (green) and how much metal (blue) each part is, as glTF has them; its fine bumps. */
   map: THREE.Texture | null;
   shine: THREE.Texture | null;
+  bumps: THREE.Texture | null;
 }
 
 export async function listVehicles(): Promise<string[]> {
@@ -57,9 +60,9 @@ async function loadVehicle(id: string, body: number): Promise<VehicleModel> {
     return m;
   };
   const shell = part('body');
-  const material = shell.material as THREE.MeshStandardMaterial, map = material.map ?? null, shine = material.roughnessMap ?? null;
+  const material = shell.material as THREE.MeshStandardMaterial, map = material.map ?? null, shine = material.roughnessMap ?? null, bumps = material.normalMap ?? null;
   if (map) map.anisotropy = 4;
-  return { id, body, config, shell: shell.geometry, map, shine };
+  return { id, body, config, shell: shell.geometry, left: part('wheel-left').geometry, right: part('wheel-right').geometry, map, shine, bumps };
 }
 
 /** Loads every car in public/vehicles and makes each known by its body number. One that cannot be loaded is left out. */

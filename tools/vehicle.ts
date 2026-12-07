@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Cars } from '../src/game/cars.ts';
+import { StreetEnvironment } from '../src/game/streetEnvironment.ts';
 import { loadVehicles } from '../src/game/vehicles.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -46,7 +47,11 @@ async function start(): Promise<void> {
   resize();
 
   // As the game draws the car you drive: the same materials (gloss, sky in the paint, lamps) and its drawn wheels.
-  const c = v.config, parts = new Cars(scene, all).makeLive(v.body, 0, 0);
+  // In the light of a street at three in the afternoon, as the game shows it.
+  const sunDirection = new THREE.Vector3(-0.5, 0.75, 0.45).normalize();
+  sun.position.copy(sunDirection).multiplyScalar(8);
+  const environment = new StreetEnvironment(renderer, { hours: 15, sunDirection, sun: { color: new THREE.Color(1, 0.95, 0.9) } });
+  const c = v.config, parts = new Cars(scene, all, environment.texture).makeLive(v.body, 0, 0);
   scene.add(parts.body);
   // Front left, front right, back left, back right, as the driving has them.
   const wheels = parts.wheels.map((w, i) => {

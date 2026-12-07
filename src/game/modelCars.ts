@@ -1,0 +1,158 @@
+// The cars made from model files (vehicles.ts), drawn as their maker made them: the colour, the shine and metal,
+// the fine bumps (normal map), and a street reflected in them (streetEnvironment.ts). The drawn cars of cars.ts
+// carry a paint number in a few numbers per copy; these carry their pictures, so each kind has its own
+// material, and its copies (parked, in traffic, driven) are drawn with three.js's InstancedMesh.
+//
+// Per copy, besides where it stands, one number: its lamps (1 lights on, plus 2 braking), in the w of `ib`,
+// the same place the drawn cars keep it, so Cars.setLamps serves both.
+import * as THREE from 'three/webgpu';
+import { float, mix, positionGeometry, step, texture, uv, varying, vec3 } from 'three/tsl';
+import { ib } from './instancing.ts';
+import { lit } from './light.ts';
+import type { VehicleModel } from './vehicles.ts';
+
+// Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
+type Node = any;
+
+const EULER = new THREE.Euler(), M = new THREE.Matrix4(), W = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1);
+const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
+
+/**
+ * The material of one kind of model car. Its headlamps are the discs the import laid on its nose (u = 3, beyond
+ * the picture): seen only when the lights are on, when they glow. Its tyres, and the discs behind its wheels, are
+ * marked u = 5: matt black rubber. Its tail lamps are the red parts of the
+ * picture at its tail, which glow with the lights and more under braking.
+ */
+function material(model: VehicleModel, environment: THREE.Texture | null): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial();
+  const rubber: Node = step(4.5, uv().x), head: Node = step(2.5, uv().x).sub(rubber);
+  const picture: Node = model.map ? texture(model.map, uv()).rgb : vec3(0.05, 0.05, 0.05);
+  const color: Node = mix(mix(picture, vec3(1, 0.97, 0.9), head), vec3(0.025, 0.025, 0.027), rubber);
+  m.colorNode = color;
+  if (model.shine) {
+    // glTF keeps how rough a part is in the green, how much it is metal in the blue.
+    const shine: Node = texture(model.shine, uv());
+    m.roughnessNode = mix(mix(shine.g, float(0.3), head), float(0.85), rubber);
+    m.metalnessNode = mix(shine.b, float(0), head.add(rubber));
+  } else {
+    m.roughness = 0.4;
+    m.metalness = 0;
+  }
+  if (model.bumps) m.normalMap = model.bumps;
+  if (environment) m.envMap = environment;
+  const lamps: Node = ib.w, braking: Node = step(1.5, lamps), lightsOn: Node = step(0.5, lamps.sub(braking.mul(2)));
+  // The discs are there only when lit.
+  m.opacityNode = mix(float(1), lightsOn, head);
+  m.alphaTest = 0.5;
+  const tail: Node = step(model.config.length / 2 - 0.35, varying(positionGeometry).z);
+  const reddish: Node = step(picture.g.add(picture.b).mul(0.75), picture.r);
+  m.emissiveNode = vec3(1, 0.93, 0.78).mul(head.mul(lightsOn).mul(2.6))
+    .add(vec3(1, 0.04, 0.02).mul(reddish.mul(tail).mul(lightsOn.mul(0.55).add(braking.mul(2.4)))));
+  return lit(m, color);
+}
+
+/** A mesh drawing up to `capacity` copies of `geometry`, each with its own `ib`. */
+function instanced(geometry: THREE.BufferGeometry, m: THREE.Material, capacity: number): THREE.InstancedMesh {
+  const g = new THREE.BufferGeometry();
+  for (const name of Object.keys(geometry.attributes)) g.setAttribute(name, geometry.getAttribute(name));
+  g.setIndex(geometry.index);
+  g.setAttribute('ib', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
+  const mesh = new THREE.InstancedMesh(g, m, capacity);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  // The copies are spread round the player: the mesh as a whole is always in view.
+  mesh.frustumCulled = false;
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.count = 0;
+  return mesh;
+}
+
+/** The copies of one kind of model car in one place (parked, or in traffic): bodies and wheels. */
+class Fleet {
+  readonly body: THREE.InstancedMesh;
+  readonly left: THREE.InstancedMesh;
+  readonly right: THREE.InstancedMesh;
+  private readonly model: VehicleModel;
+
+  constructor(model: VehicleModel, m: THREE.Material, capacity: number) {
+    this.model = model;
+    this.body = instanced(model.shell, m, capacity);
+    this.left = instanced(model.left, m, capacity * 2);
+    this.right = instanced(model.right, m, capacity * 2);
+  }
+
+  get meshes(): THREE.InstancedMesh[] {
+    return [this.body, this.left, this.right];
+  }
+
+  clear(): void {
+    for (const mesh of this.meshes) mesh.count = 0;
+  }
+
+  /**
+   * A car at (x, y, z) game metres, nose to `heading` (map: clockwise from north) and lifted by `pitch`; its
+   * wheels rolled by `spin` radians and the front ones turned by `steer` (right positive); `lamps` as in `ib.w`.
+   */
+  add(x: number, y: number, z: number, heading: number, pitch: number, lamps: number, spin: number, steer: number): void {
+    const body = this.body, n = body.count;
+    if (n >= body.instanceMatrix.count) return;
+    M.compose(P.set(x, y, z), Q.setFromEuler(EULER.set(pitch, -heading, 0, 'YXZ')), S);
+    body.setMatrixAt(n, M);
+    const lampsAttr = body.geometry.getAttribute('ib') as THREE.InstancedBufferAttribute;
+    lampsAttr.setW(n, lamps);
+    body.count = n + 1;
+    const c = this.model.config;
+    for (let k = 0; k < 4; k++) {
+      const side = k % 2 ? 1 : -1, wheels = side < 0 ? this.left : this.right;
+      // Where the wheel's hub is on the car, then turned for steering, then rolled.
+      W.makeRotationAxis(Y, k < 2 ? -steer : 0).multiply(new THREE.Matrix4().makeRotationAxis(X, spin)).setPosition(side * c.track, c.wheel, c.axles[k < 2 ? 0 : 1]);
+      wheels.setMatrixAt(wheels.count, W.premultiply(M));
+      wheels.count++;
+    }
+  }
+
+  commit(): void {
+    for (const mesh of this.meshes) {
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, Math.max(1, mesh.count) * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    const lampsAttr = this.body.geometry.getAttribute('ib') as THREE.InstancedBufferAttribute;
+    lampsAttr.needsUpdate = true;
+  }
+}
+
+/** One kind of model car: its parked copies, its copies in traffic, and the parts of one to drive. */
+export class ModelCar {
+  readonly model: VehicleModel;
+  readonly parked: Fleet;
+  readonly moving: Fleet;
+  private readonly material: THREE.MeshStandardNodeMaterial;
+
+  constructor(scene: THREE.Scene, model: VehicleModel, environment: THREE.Texture | null) {
+    this.model = model;
+    this.material = material(model, environment);
+    this.parked = new Fleet(model, this.material, 96);
+    this.moving = new Fleet(model, this.material, 16);
+    for (const mesh of [...this.parked.meshes, ...this.moving.meshes]) scene.add(mesh);
+  }
+
+  setEnvironment(environment: THREE.Texture): void {
+    this.material.envMap = environment;
+    this.material.needsUpdate = true;
+  }
+
+  /** The body and the four wheels (front left, front right, back left, back right) of one to drive, each drawn by itself. */
+  makeLive(): { body: THREE.Mesh; wheels: THREE.Mesh[] } {
+    const one = (g: THREE.BufferGeometry): THREE.InstancedMesh => {
+      const mesh = instanced(g, this.material, 1);
+      mesh.count = 1;
+      mesh.setMatrixAt(0, M.identity());
+      return mesh;
+    };
+    const body = one(this.model.shell);
+    // Its colours are in its pictures: no paint number to change (see Cars.paintable).
+    body.geometry.userData.picture = true;
+    const m = this.model;
+    return { body, wheels: [one(m.left), one(m.right), one(m.left), one(m.right)] };
+  }
+}

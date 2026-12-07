@@ -1,6 +1,7 @@
 // The game: walk and drive the streets of the district.
 import * as THREE from 'three/webgpu';
 import { Atmosphere } from './game/atmosphere.ts';
+import { StreetEnvironment } from './game/streetEnvironment.ts';
 import { Character } from './game/character.ts';
 import { Driving } from './game/driving.ts';
 import type { CharacterVisual, MoveInput } from './game/character.ts';
@@ -71,6 +72,9 @@ async function start(): Promise<void> {
   const world = await World.load(districtId, scene, physics, materials, anisotropy);
   const manifest = world.manifest;
   const atmosphere = new Atmosphere(scene, manifest.origin.lat);
+  // What the cars made from model files reflect (the G-Class): a street at the time of day.
+  const streetEnvironment = world.life.cars.hasModels ? new StreetEnvironment(renderer, atmosphere) : null;
+  if (streetEnvironment) world.life.cars.setEnvironment(streetEnvironment.texture);
   // The minimap (step 10.3) draws the building outlines too: they come from the same file the E key reads.
   const outlines = await fetch(`/world/${districtId}/${manifest.buildings}`).then((r) => r.json() as Promise<{ outer: number[] }[]>).then((b) => b.map((o) => o.outer), () => []);
   const minimap = new Minimap($<HTMLCanvasElement>('minimap'), world.overview, outlines);
@@ -456,6 +460,7 @@ async function start(): Promise<void> {
     const fov = FOV - 13 * follow.aim;
     if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
     atmosphere.update(camera);
+    streetEnvironment?.update();
     world.life.update(camera.position);
     words.update(dt);
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);

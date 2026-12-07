@@ -13,11 +13,12 @@
 // What is done to the model:
 //   - turned so its nose points to -z, scaled to --length, its wheels on y = 0 and its middle over x = z = 0, as the game's own cars are;
 //   - its wheels found (where it touches the ground, and the circle of the tyre), measured and cut out of the body, with the loose
-//     bits of arch the cut leaves: the game draws clean round wheels of that size in their place, which turn and steer (a remeshed
-//     model's own wheels are many-sided, their rims spiky and smeared);
-//   - a dark disc put behind each wheel (the cut leaves holes there), and a pale disc for each headlamp, which the game lights at night;
-//   - the colour picture kept as a 2048-pixel JPEG and the shine picture (how glossy each part is) as a 1024-pixel one; the bump
-//     picture is left out. The resizing is done by macOS's own `sips`.
+//     bits of arch the cut leaves, so that the game can turn and steer them. The front ones are kept, one for each side, and serve
+//     for the back as well;
+//   - a dark disc put behind each wheel (the cut leaves holes there), and a pale disc for each headlamp, which the game shows and
+//     lights only at night;
+//   - its pictures kept, smaller: the colour (2048 pixels), the shine (how rough and how much metal each part is) and the fine
+//     bumps (1024 each), as JPEG. The resizing is done by macOS's own `sips`.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -232,57 +233,102 @@ const seat = roofFront + 0.45;
 let halfWidth = 0;
 for (let i = 0; i < count; i++) if (P[3 * i + 1] < height * 0.55) halfWidth = Math.max(halfWidth, Math.abs(P[3 * i]));
 
-// ---- behind each wheel a dark disc, as the drawn cars have: the cut leaves holes there, through which the far wheels showed.
-// Coloured from the picture where a tyre touches the ground (rubber is black).
+// ---- what is added to the model: points with their normals and places in the picture, appended after its own.
 {
-  let low = -1;
-  for (const v of wheelTris[0]) if (low < 0 || P[3 * v + 1] < P[3 * low + 1]) low = v;
-  const SIDES = 16, start = count;
-  const add: number[] = [];
+  const addP: number[] = [], addN: number[] = [], addUv: number[] = [];
+  const vert = (p: number[], n: number[], u: number[]): number => {
+    addP.push(...p); addN.push(...n); addUv.push(...u);
+    return count + addP.length / 3 - 1;
+  };
+  // Rubber: marked by u = 5 (beyond the picture), which the game paints a matt black.
+  const rubber = [5, 0.5];
+
+  // Behind each wheel a dark disc, as the drawn cars have: the cut leaves holes there, through which the far wheels showed.
+  const SIDES = 16;
   for (let k = 0; k < 4; k++) {
-    const side = k % 2 ? 1 : -1, az = axles[k < 2 ? 0 : 1], x = side * (outer - tyre * 1.6);
-    const centre = add.length / 3;
-    add.push(x, wheel, az);
+    const side = k % 2 ? 1 : -1, az = axles[k < 2 ? 0 : 1], x = side * (outer - tyre * 1.6), n = [side, 0, 0];
+    const centre = vert([x, wheel, az], n, rubber), ring: number[] = [];
     for (let j = 0; j < SIDES; j++) {
       const a = (j / SIDES) * Math.PI * 2;
-      add.push(x, wheel + Math.cos(a) * wheel * 1.15, az + Math.sin(a) * wheel * 1.15);
+      // Kept above the ground, which it would otherwise poke through below the tyre.
+      ring.push(vert([x, Math.max(0.03, wheel + Math.cos(a) * wheel * 1.15), az + Math.sin(a) * wheel * 1.15], n, rubber));
     }
+    // Facing out from the car.
     for (let j = 0; j < SIDES; j++) {
-      const p = start + centre + 1 + j, q = start + centre + 1 + ((j + 1) % SIDES);
-      // Facing out from the car.
-      if (side > 0) bodyTris.push(start + centre, p, q); else bodyTris.push(start + centre, q, p);
+      const p = ring[j], q = ring[(j + 1) % SIDES];
+      if (side > 0) bodyTris.push(centre, p, q); else bodyTris.push(centre, q, p);
     }
   }
+
+  // A round tyre for the two wheels that are kept: a remeshed model's own is many-sided, and its outline is what shows.
+  // The model's rim stays (what lies within 70 % of the radius); round it a smooth tread and two tyre walls.
+  for (const k of [0, 1]) {
+    const side = k ? 1 : -1, az = axles[0], before = wheelTris[k].length;
+    const kept: number[] = [];
+    for (let t = 0; t < wheelTris[k].length; t += 3) {
+      const tri = wheelTris[k].slice(t, t + 3);
+      if (tri.every((v) => (P[3 * v + 2] - az) ** 2 + (P[3 * v + 1] - wheel) ** 2 < (wheel * 0.7) ** 2)) kept.push(...tri);
+    }
+    wheelTris[k] = [...kept];
+    // The tyre's cross-section, from the rim on the outside round to the rim on the inside: (how far in from its outer
+    // face, how far out from the axle as a share of the radius). Its walls bulge a little and its shoulders are round.
+    const R = wheel, w = tyre;
+    const profile: [number, number][] = [
+      [0.012, 0.64], [0, 0.78], [0.004, 0.92], [0.03, 0.985], [0.065, 1],
+      [w - 0.065, 1], [w - 0.03, 0.985], [w - 0.004, 0.92], [w, 0.78], [w - 0.012, 0.64],
+    ];
+    const TYRE_SIDES = 40, mid = [w / 2, 0.82];
+    const at = (d: number, r: number, a: number): number[] => [side * (outer - d), wheel + Math.cos(a) * r * R, az + Math.sin(a) * r * R];
+    for (let q = 0; q + 1 < profile.length; q++) {
+      const [d0, r0] = profile[q], [d1, r1] = profile[q + 1];
+      // The segment's normal in the (outwards along the axle, out from the axle) plane, pointing away from the middle of the section.
+      let na = r1 * R - r0 * R, nr = d1 - d0;
+      const len = Math.hypot(na, nr) || 1;
+      na /= len; nr /= len;
+      const ca = -((d0 + d1) / 2 - mid[0]), cr = ((r0 + r1) / 2 - mid[1]) * R;
+      if (na * ca + nr * cr < 0) { na = -na; nr = -nr; }
+      for (let j = 0; j < TYRE_SIDES; j++) {
+        const a0 = (j / TYRE_SIDES) * Math.PI * 2, a1 = ((j + 1) / TYRE_SIDES) * Math.PI * 2;
+        const n = (a: number): number[] => [side * na, Math.cos(a) * nr, Math.sin(a) * nr];
+        const c = [at(d0, r0, a0), at(d1, r1, a0), at(d1, r1, a1), at(d0, r0, a1)];
+        const v = [vert(c[0], n(a0), rubber), vert(c[1], n(a0), rubber), vert(c[2], n(a1), rubber), vert(c[3], n(a1), rubber)];
+        // Wound so that the face looks along its normal.
+        const e1 = [0, 1, 2].map((i) => c[1][i] - c[0][i]), e2 = [0, 1, 2].map((i) => c[2][i] - c[0][i]);
+        const cross = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        const nm = n((a0 + a1) / 2);
+        if (cross[0] * nm[0] + cross[1] * nm[1] + cross[2] * nm[2] > 0) wheelTris[k].push(v[0], v[1], v[2], v[0], v[2], v[3]);
+        else wheelTris[k].push(v[0], v[2], v[1], v[0], v[3], v[2]);
+      }
+    }
+    console.log(`Wheel ${k ? 'right' : 'left'}: the model's rim (${kept.length / 3} of ${before / 3} triangles) in a round tyre.`);
+  }
+
   // Headlamps: the model's own are only painted on, often dark, so a pale disc is laid on each side of the nose, about halfway
-  // up and three quarters of the way out, where the front of the car is. Marked by u = 3 (beyond the picture): the game lights them.
-  const lampFrom = add.length / 3;
+  // up and three quarters of the way out, where the front of the car is. Marked by u = 3 (beyond the picture): the game shows
+  // and lights them only at night.
   for (const side of [-1, 1]) {
     const lx = side * halfWidth * 0.72, ly = height * 0.5;
     let front = Infinity;
     for (let i = 0; i < count; i++) if (Math.abs(P[3 * i] - lx) < 0.12 && Math.abs(P[3 * i + 1] - ly) < 0.12) front = Math.min(front, P[3 * i + 2]);
     if (!Number.isFinite(front)) continue;
-    const centre = add.length / 3, R = 0.1;
-    add.push(lx, ly, front - 0.012);
+    const R = 0.1, n = [0, 0, -1], mark = [3, 0.5];
+    const centre = vert([lx, ly, front - 0.012], n, mark), ring: number[] = [];
     for (let j = 0; j < SIDES; j++) {
       const a = (j / SIDES) * Math.PI * 2;
-      add.push(lx + Math.cos(a) * R, ly + Math.sin(a) * R, front - 0.012);
+      ring.push(vert([lx + Math.cos(a) * R, ly + Math.sin(a) * R, front - 0.012], n, mark));
     }
     // Facing forward (-z).
-    for (let j = 0; j < SIDES; j++) bodyTris.push(start + centre, start + centre + 1 + ((j + 1) % SIDES), start + centre + 1 + j);
+    for (let j = 0; j < SIDES; j++) bodyTris.push(centre, ring[(j + 1) % SIDES], ring[j]);
   }
-  const n = add.length / 3, grownP = new Float32Array(P.length + add.length), grownN = new Float32Array(Nr.length + add.length), grownUv = new Float32Array(uvIn!.length + n * 2);
-  grownP.set(P); grownP.set(add, P.length);
-  grownN.set(Nr);
-  for (let j = 0; j < n; j++) {
-    const lamp = j >= lampFrom;
-    if (lamp) grownN[Nr.length + 3 * j + 2] = -1; else grownN[Nr.length + 3 * j] = Math.sign(add[3 * j]);
-    grownUv[uvIn!.length + 2 * j] = lamp ? 3 : uvIn![2 * low]; grownUv[uvIn!.length + 2 * j + 1] = lamp ? 0.5 : uvIn![2 * low + 1];
-  }
-  grownUv.set(uvIn!);
+  const grownP = new Float32Array(P.length + addP.length), grownN = new Float32Array(Nr.length + addN.length), grownUv = new Float32Array(count * 2 + addUv.length);
+  grownP.set(P); grownP.set(addP, P.length);
+  grownN.set(Nr); grownN.set(addN, Nr.length);
+  for (let i = 0; i < count * 2; i++) grownUv[i] = uv[i];
+  grownUv.set(addUv, count * 2);
   P = grownP; Nr = grownN; uv = grownUv;
 }
 
-// ---- a new file: the body
+// ---- a new file: the body, and a left and a right wheel centred on their hubs
 const doc = new Document();
 const buffer = doc.createBuffer();
 const sourceMaterial = prim.getMaterial();
@@ -298,11 +344,12 @@ const picture = (from: { getImage(): Uint8Array | null; getMimeType(): string },
     rmSync(scratch, { recursive: true, force: true });
   }
 };
-const color = sourceMaterial?.getBaseColorTexture(), shine = sourceMaterial?.getMetallicRoughnessTexture();
+const color = sourceMaterial?.getBaseColorTexture(), shine = sourceMaterial?.getMetallicRoughnessTexture(), bumps = sourceMaterial?.getNormalTexture();
 if (color) material.setBaseColorTexture(picture(color, PICTURE, 'paint'));
-// How glossy each part is, in its green (glTF's roughness); without it the game takes the car as half-matt all over.
-if (shine) material.setMetallicRoughnessTexture(picture(shine, 1024, 'shine')).setRoughnessFactor(1);
+// How rough (green) and how much metal (blue) each part is; without it the paint is half-matt and the chrome grey.
+if (shine) material.setMetallicRoughnessTexture(picture(shine, 1024, 'shine')).setRoughnessFactor(1).setMetallicFactor(1);
 else console.log('The model has no shine picture: the paint will look half-matt.');
+if (bumps) material.setNormalTexture(picture(bumps, 1024, 'bumps'));
 const part = (name: string, tris: number[], shift: [number, number, number]): void => {
   const remap = new Map<number, number>(), keep: number[] = [];
   const idx = Uint32Array.from(tris, (v) => {
@@ -321,6 +368,11 @@ const part = (name: string, tris: number[], shift: [number, number, number]): vo
   doc.createScene().addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(p)));
 };
 part('body', bodyTris, [0, 0, 0]);
+part('wheel-left', wheelTris[0], [-track, wheel, axles[0]]);
+part('wheel-right', wheelTris[1], [track, wheel, axles[0]]);
+// One scene holding the three.
+const [first, ...rest] = doc.getRoot().listScenes();
+for (const s of rest) { for (const c of s.listChildren()) first.addChild(c); s.dispose(); }
 
 const dir = resolve(ROOT, 'public/vehicles', id);
 mkdirSync(dir, { recursive: true });
