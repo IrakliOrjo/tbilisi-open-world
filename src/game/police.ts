@@ -20,6 +20,11 @@
 // behind them. Level 5 brings unmarked black four-by-fours, whose crews shoot
 // whether the player has or not.
 //
+// Step 13.5: losing them. The police know where the player is only while one of
+// them can see the player. Out of sight, they make for where the player was
+// last seen (or reported), a search circle is drawn around that spot, and the
+// heat ebbs: slowly inside the circle, twice as fast outside it.
+//
 // Positions are map metres (x east, y north), as in the two simulations.
 import { OFFICER_LOOK } from './crowd.ts';
 import { dressFromLook } from './fighters.ts';
@@ -59,6 +64,12 @@ const BLOCK_AHEAD = 150, BLOCK_ABOVE = 6, BLOCK_EVERY = 20, BLOCK_GONE = 260;
 const BLOCK_CREW = 40;
 /** Far off (beyond this, metres) and unseen, a car after the player is moved on this far along its way every so many seconds. */
 const HOP_BEYOND = 75, HOP = 11, HOP_EVERY = 0.6;
+/** Unseen for this long (seconds) the player is being searched for; for this long, the heat begins to ebb. */
+const LOSE = 3, EBB_AFTER = 6;
+/** The search circle's radius, metres: this, and this much more for each level. */
+const SEARCH = 60, SEARCH_MORE = 25;
+/** Seconds for one level to ebb inside the circle: this, and this much more for each level. Outside it, half. */
+const EBB = 14, EBB_MORE = 8;
 /** An officer who may shoot does so from within this, metres, when the player is in view. */
 const SHOOTS = 24;
 /** A patrol car is put on a lane this far from the player, metres. */
@@ -209,6 +220,19 @@ export class Police {
     this.random = random;
   }
 
+  /** Step 13.5. Can any of the police see the player now; for how long none has (seconds); where the player was last seen or reported. */
+  seen = false;
+  lost = 0;
+  readonly last = { x: 0, y: 0 };
+  /** The circle the police are searching, for the map; null while they can see the player, or there is no heat. */
+  search: { x: number; y: number; r: number } | null = null;
+  /** For the checks: how many times the heat has ebbed away to nothing. */
+  shaken = 0;
+  /** How much of the present level has ebbed, 0 to 1. */
+  cool = 0;
+  private look = 0;
+  private wasLevel = 0;
+
   /** The player has fired a shot (told by the game). */
   fired(): void {
     if (this.on && this.heat.on) this.gunfight = true;
@@ -330,6 +354,26 @@ export class Police {
     const p = this.suspect, heat = this.heat, level = heat.level;
     if (!p || !this.on) return;
     if (level === 0 && heat.value < 0.01) this.gunfight = false;
+    const real = p;
+    // ---- seen or not (step 13.5)
+    if ((this.look -= dt) <= 0) { this.look = 0.25; this.seen = level >= 1 && !real.down && this.seeing(real.x, real.y, real.z, false).length > 0; }
+    if (this.seen || level > this.wasLevel) { this.last.x = real.x; this.last.y = real.y; this.lost = 0; } else this.lost += dt;
+    this.wasLevel = level;
+    const hiding = level >= 1 && !real.down && this.lost > LOSE;
+    this.search = hiding ? { x: this.last.x, y: this.last.y, r: SEARCH + SEARCH_MORE * level } : null;
+    if (hiding && this.lost > EBB_AFTER) {
+      const outside = Math.hypot(real.x - this.last.x, real.y - this.last.y) > this.search!.r;
+      // (A whole level at a time, so that the level stands until its time is up; being seen starts the time again.)
+      this.cool += (dt * (outside ? 2 : 1)) / (EBB + EBB_MORE * level);
+      if (this.cool >= 1) {
+        this.cool = 0;
+        heat.set(level - 1);
+        this.wasLevel = level - 1;
+        if (level === 1) { this.shaken++; this.search = null; }
+      }
+    } else if (!hiding) this.cool = 0;
+    // What the police go by: the player while they can see them, else a person on foot where the player was last seen.
+    const k: Suspect = hiding ? { x: this.last.x, y: this.last.y, z: real.z, speed: 0, onFoot: true, down: false, vx: 0, vy: 0 } : real;
     // ---- the rounds: pairs kept walking around the player
     if ((this.wait -= dt) <= 0) {
       this.wait = 1.5;
@@ -366,7 +410,7 @@ export class Police {
     }
     // ---- those who have left their rounds
     let nearest = Infinity, afoot = Infinity, shooting = 0;
-    this.drive(dt, p, level);
+    this.drive(dt, k, level);
     for (let i = this.officers.length - 1; i >= 0; i--) {
       const o = this.officers[i], f = o.f;
       if (!this.fighters()?.sim.fighters.includes(f)) { this.officers.splice(i, 1); continue; }
@@ -374,11 +418,11 @@ export class Police {
       const d = Math.hypot(p.x - f.x, p.y - f.y);
       if (f.riding) continue;
       // One who came by car goes back to it when the player has driven off, or when there is nothing more to do.
-      if (o.ride && this.backToCar(o, dt, level < 2 || p.down || (!p.onFoot && d > 30))) continue;
+      if (o.ride && this.backToCar(o, dt, level < 2 || p.down || (!k.onFoot && d > 30))) continue;
       // One at a roadblock stands by it until the player is near.
       if (o.post) {
         if (!this.blocks.includes(o.post)) o.post = null;
-        else if (d > BLOCK_CREW && level >= 2 && !p.down) { f.goal = null; f.target = null; f.watch = p; continue; }
+        else if ((d > BLOCK_CREW || hiding) && level >= 2 && !p.down) { f.goal = null; f.target = null; f.watch = k; continue; }
       }
       afoot = Math.min(afoot, d);
       if (level < 1 || p.down) {
@@ -388,15 +432,16 @@ export class Police {
         continue;
       }
       nearest = Math.min(nearest, d);
-      f.watch = p;
+      f.watch = k;
       // Shooting (step 13.4): from level 3 once the player has fired, and the crews of the black cars always.
       f.lethal = (level >= RAM_LEVEL && this.gunfight) || (level >= UNMARKED_LEVEL && o.ride?.unmarked === true);
       // (No more than a few at once: two at level 3, one more with each level. The rest close in.)
       if (f.lethal && shooting < level - 1 && d < SHOOTS && this.sight(f.x, f.y, f.z + 1.6, p.x, p.y, p.z)) { shooting++; f.goal = null; o.way = null; f.target = 'player'; continue; }
       f.target = null;
-      if (d > (level >= 2 ? 1.5 : STOP_AT)) this.send(o, dt, p.x, p.y, level >= 2 || d > 14);
+      const dk = hiding ? Math.hypot(k.x - f.x, k.y - f.y) : d;
+      if (dk > (hiding ? 6 : level >= 2 ? 1.5 : STOP_AT)) this.send(o, dt, k.x, k.y, level >= 2 || dk > 14);
       else { f.goal = null; o.way = null; o.stuck = 0; }
-      if (level === 1 && !this.hailed && d < HAIL && this.sight(f.x, f.y, f.z + 1.6, p.x, p.y, p.z)) {
+      if (level === 1 && !hiding && !this.hailed && d < HAIL && this.sight(f.x, f.y, f.z + 1.6, p.x, p.y, p.z)) {
         this.hailed = true;
         this.hailedFor = this.standing = 0;
         this.lines.say('Officer', pick(this.random, ['You. Stand still. Documents.', 'Stop there. We want a word.', 'Do not move. Patrol police.']), 3.5);

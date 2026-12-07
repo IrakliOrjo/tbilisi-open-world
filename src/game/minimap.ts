@@ -52,6 +52,8 @@ export interface Blip { x: number; y: number; colour: string; letter?: string; /
 export class Minimap {
   /** Markers to show (step 10.4). */
   readonly blips: Blip[] = [];
+  /** A circle the police are searching (step 13.5): centre and radius, map metres; or null. */
+  search: { x: number; y: number; r: number } | null = null;
   /** The route to follow, flat [x, y, …] map metres, or null. */
   route: number[] | null = null;
   routeColour = '#f2c14e';
@@ -179,6 +181,21 @@ export class Minimap {
 
     // Markers: on the map where they fit, else (if asked) held at the rim in their direction.
     const cos = Math.cos(-view), sin = Math.sin(-view);
+    if (this.search) {
+      const mx = (this.search.x - x) * s, my = -(this.search.y - y) * s;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(r, r, r - 1, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.beginPath();
+      ctx.arc(r + mx * cos - my * sin, r + mx * sin + my * cos, this.search.r * s, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(77, 141, 255, 0.2)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(120, 170, 255, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
     for (const b of this.blips) {
       const mx = (b.x - x) * s, my = -(b.y - y) * s;
       let px = mx * cos - my * sin, py = mx * sin + my * cos;

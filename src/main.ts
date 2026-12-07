@@ -636,6 +636,13 @@ async function start(): Promise<void> {
       // A patrol car resprayed is a patrol car no more.
       driving.car!.beacons = false;
       pistol.dropMarks(driving.car!.body.handle);
+      // A car of another colour is not the one they are looking for (step 13.5): levels 1 and 2 are gone, unless they watched it done.
+      if (heat.level >= 1 && heat.level <= 2) {
+        if (police?.seen) return `Resprayed ${CAR_PAINTS[next]}. "They are standing right there. That will not fool anyone."`;
+        heat.set(0);
+        return `Resprayed ${CAR_PAINTS[next]}. "Nobody is looking for a ${CAR_PAINTS[next]} one."`;
+      }
+      if (heat.level >= 3) return `Resprayed ${CAR_PAINTS[next]}. "Paint will not help you with that lot."`;
       return `Resprayed ${CAR_PAINTS[next]}.`;
     } },
   ], driving.stage === 'driving' ? 'Tako looks at the car, then at you.' : 'Tako: "Bring me a car, not your feet."');
@@ -653,6 +660,25 @@ async function start(): Promise<void> {
   const held = new Set<string>();
   const input: MoveInput = { forward: 0, right: 0, run: false, jump: false };
   /** Extra input set from outside (used for automated checks). */
+  /**
+   * Step 13.5: Kakha, who makes the police forget, at a price for each level of heat. He takes calls after mission 9
+   * (Phase 15 sets `open`); `?test=kakha` opens him now.
+   */
+  const kakha = {
+    open: params.get('test') === 'kakha',
+    price: 500,
+    calls: 0,
+    call(): boolean {
+      if (!this.open) return false;
+      const level = heat.level, cost = level * this.price;
+      this.calls++;
+      if (level === 0) { words.message('Kakha', 'Why are you calling me? Nobody is looking for you.'); return false; }
+      if (money.value < cost || !money.spend(cost, 'Kakha')) { words.message('Kakha', `That is ${cost} lari. Call me when you have it.`); return false; }
+      heat.set(0);
+      words.message('Kakha', `Done. They never saw you. ${cost} lari, and do not make it a habit.`);
+      return true;
+    },
+  };
   const auto: MoveInput = { forward: 0, right: 0, run: false, jump: false };
   let hudVisible = true;
   window.addEventListener('keydown', (e) => {
@@ -676,6 +702,7 @@ async function start(): Promise<void> {
     if (e.code === 'KeyQ' && !e.repeat && driving.stage === 'foot') pistol.toggle();
     if (e.code === 'KeyR' && !e.repeat) pistol.reload();
     if (e.code === 'KeyP' && !e.repeat) words.togglePhone();
+    if (e.code === 'KeyK' && !e.repeat && !health.out) kakha.call();
     if (e.code === 'Enter' && !e.repeat) words.skip();
     if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
     if (e.code === 'KeyH' && !e.repeat && hudVisible) $('help').hidden = !$('help').hidden;
@@ -774,7 +801,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -899,6 +926,7 @@ async function start(): Promise<void> {
       heatEl.title = heat.last ? `Police heat ${heat.level}: ${CRIMES[heat.last].words}` : 'Somebody is phoning the police';
       for (let k = 0; k < LEVELS; k++) heatEl.children[k].classList.toggle('on', k < heat.level);
     }
+    minimap.search = police?.search ?? null;
     for (const b of policeBlips.splice(0)) minimap.blips.splice(minimap.blips.indexOf(b), 1);
     for (const o of police?.places ?? []) {
       const b = { x: o.x, y: o.y, colour: '#4d8dff' };
