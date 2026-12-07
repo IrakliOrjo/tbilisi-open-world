@@ -20,8 +20,9 @@ export interface VehicleConfig {
   /** Radius of a tyre, and where the front and back axles are along the car. */
   wheel: number;
   axles: [number, number];
-  /** How far out from the middle the middle of each tyre is. */
+  /** How far out from the middle the middle of each tyre is, and how wide a tyre is. */
   track: number;
+  tyre?: number;
   /** How far behind the middle of the car the driver sits. */
   seat: number;
   mass: number;
@@ -34,11 +35,11 @@ export interface VehicleModel {
   /** Its body number, as the parked cars and the traffic know it. */
   body: number;
   config: VehicleConfig;
-  /** The body without its wheels; a left and a right wheel, each centred on its hub, axle along x. */
+  /** The body without its wheels (the game draws them: see cars.ts). */
   shell: THREE.BufferGeometry;
-  left: THREE.BufferGeometry;
-  right: THREE.BufferGeometry;
+  /** Its colour picture, and how glossy each part is (green: rough, as glTF has it). */
   map: THREE.Texture | null;
+  shine: THREE.Texture | null;
 }
 
 export async function listVehicles(): Promise<string[]> {
@@ -56,9 +57,9 @@ async function loadVehicle(id: string, body: number): Promise<VehicleModel> {
     return m;
   };
   const shell = part('body');
-  const map = (shell.material as THREE.MeshStandardMaterial).map ?? null;
+  const material = shell.material as THREE.MeshStandardMaterial, map = material.map ?? null, shine = material.roughnessMap ?? null;
   if (map) map.anisotropy = 4;
-  return { id, body, config, shell: shell.geometry, left: part('wheel-left').geometry, right: part('wheel-right').geometry, map };
+  return { id, body, config, shell: shell.geometry, map, shine };
 }
 
 /** Loads every car in public/vehicles and makes each known by its body number. One that cannot be loaded is left out. */

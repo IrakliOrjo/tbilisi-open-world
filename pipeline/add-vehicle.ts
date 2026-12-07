@@ -12,11 +12,12 @@
 //
 // What is done to the model:
 //   - turned so its nose points to -z, scaled to --length, its wheels on y = 0 and its middle over x = z = 0, as the game's own cars are;
-//   - its wheels found (where it touches the ground, and the circle of the tyre) and cut out of the body: the game turns and steers
-//     them. The front ones are kept, one for each side, and serve for the back as well;
+//   - its wheels found (where it touches the ground, and the circle of the tyre), measured and cut out of the body, with the loose
+//     bits of arch the cut leaves: the game draws clean round wheels of that size in their place, which turn and steer (a remeshed
+//     model's own wheels are many-sided, their rims spiky and smeared);
 //   - a dark disc put behind each wheel (the cut leaves holes there), and a pale disc for each headlamp, which the game lights at night;
-//   - only the colour picture kept, as a 2048-pixel JPEG (Meshy also gives a bump and a shine picture, 4 MB each, that the street
-//     does not use). The resizing is done by macOS's own `sips`.
+//   - the colour picture kept as a 2048-pixel JPEG and the shine picture (how glossy each part is) as a 1024-pixel one; the bump
+//     picture is left out. The resizing is done by macOS's own `sips`.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -94,7 +95,7 @@ const turn = (v: Float32Array): void => {
     const x = v[3 * i], z = v[3 * i + 2];
     // Along = how far toward the nose; right = up × back.
     const along = x * f[0] + z * f[1], right = -(x * f[1]) + z * f[0];
-    v[3 * i] = -right; v[3 * i + 2] = -along;
+    v[3 * i] = right; v[3 * i + 2] = -along;
   }
 };
 turn(P); turn(Nr);
@@ -179,6 +180,45 @@ for (let t = 0; t < index.length; t += 3) {
 console.log(`Body ${bodyTris.length / 3} triangles; wheels ${wheelTris.map((w) => w.length / 3).join(', ')}; ${joins} joining a wheel to the body left out.`);
 if (wheelTris.some((w) => w.length < 60)) fail('A wheel came out with almost nothing in it: the wheels could not be cut out cleanly.');
 
+// ---- what the cut leaves loose round the arches: small pieces of the body, joined to nothing, near a wheel (bits of tyre
+// and arch). Points at the same place are one (the model splits them where its picture is cut).
+{
+  const weld = new Map<string, number>(), root = new Int32Array(count);
+  for (let i = 0; i < count; i++) {
+    const key = `${Math.round(P[3 * i] * 500)},${Math.round(P[3 * i + 1] * 500)},${Math.round(P[3 * i + 2] * 500)}`;
+    root[i] = weld.get(key) ?? i;
+    if (!weld.has(key)) weld.set(key, i);
+  }
+  const parent = Int32Array.from({ length: count }, (_, i) => i);
+  const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  for (let t = 0; t < bodyTris.length; t += 3) {
+    const a = find(root[bodyTris[t]]);
+    for (const v of [bodyTris[t + 1], bodyTris[t + 2]]) { const b = find(root[v]); if (a !== b) parent[b] = a; }
+  }
+  const pieces = new Map<number, number[]>();
+  for (let t = 0; t < bodyTris.length; t += 3) {
+    const k = find(root[bodyTris[t]]);
+    const list = pieces.get(k) ?? [];
+    list.push(t);
+    pieces.set(k, list);
+  }
+  const nearWheel = (v: number): boolean => Math.abs(P[3 * v]) > outer - tyre * 2.2 &&
+    axles.some((az) => (P[3 * v + 2] - az) ** 2 + (P[3 * v + 1] - wheel) ** 2 < (wheel * 1.6) ** 2);
+  const drop = new Set<number>();
+  let loose = 0;
+  for (const list of pieces.values()) {
+    if (list.length > 150) continue;
+    if (!list.every((t) => nearWheel(bodyTris[t]) && nearWheel(bodyTris[t + 1]) && nearWheel(bodyTris[t + 2]))) continue;
+    for (const t of list) drop.add(t);
+    loose++;
+  }
+  const kept: number[] = [];
+  for (let t = 0; t < bodyTris.length; t += 3) if (!drop.has(t)) kept.push(bodyTris[t], bodyTris[t + 1], bodyTris[t + 2]);
+  console.log(`${loose} loose pieces round the arches (${drop.size} triangles) left out; the body is ${pieces.size - loose} pieces.`);
+  bodyTris.length = 0;
+  bodyTris.push(...kept);
+}
+
 // The seat: some way behind the top of the windscreen, where the roof begins.
 let roofFront = 0;
 for (let b = 0; b < bins; b++) {
@@ -242,23 +282,27 @@ for (let i = 0; i < count; i++) if (P[3 * i + 1] < height * 0.55) halfWidth = Ma
   P = grownP; Nr = grownN; uv = grownUv;
 }
 
-// ---- a new file: the body, and a left and a right wheel centred on their hubs
+// ---- a new file: the body
 const doc = new Document();
 const buffer = doc.createBuffer();
 const sourceMaterial = prim.getMaterial();
-const color = sourceMaterial?.getBaseColorTexture();
 const material = doc.createMaterial('paint').setMetallicFactor(0).setRoughnessFactor(0.5);
-if (color) {
+const picture = (from: { getImage(): Uint8Array | null; getMimeType(): string }, size: number, name: string) => {
   const scratch = mkdtempSync(join(tmpdir(), 'vehicle-'));
   try {
-    const input = join(scratch, `in${color.getMimeType() === 'image/jpeg' ? '.jpg' : '.png'}`), output = join(scratch, 'out.jpg');
-    writeFileSync(input, color.getImage()!);
-    execFileSync('sips', ['-Z', String(PICTURE), '-s', 'format', 'jpeg', '-s', 'formatOptions', '85', input, '--out', output], { stdio: 'ignore' });
-    material.setBaseColorTexture(doc.createTexture('paint').setImage(new Uint8Array(readFileSync(output))).setMimeType('image/jpeg'));
+    const input = join(scratch, `in${from.getMimeType() === 'image/jpeg' ? '.jpg' : '.png'}`), output = join(scratch, 'out.jpg');
+    writeFileSync(input, from.getImage()!);
+    execFileSync('sips', ['-Z', String(size), '-s', 'format', 'jpeg', '-s', 'formatOptions', '85', input, '--out', output], { stdio: 'ignore' });
+    return doc.createTexture(name).setImage(new Uint8Array(readFileSync(output))).setMimeType('image/jpeg');
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-}
+};
+const color = sourceMaterial?.getBaseColorTexture(), shine = sourceMaterial?.getMetallicRoughnessTexture();
+if (color) material.setBaseColorTexture(picture(color, PICTURE, 'paint'));
+// How glossy each part is, in its green (glTF's roughness); without it the game takes the car as half-matt all over.
+if (shine) material.setMetallicRoughnessTexture(picture(shine, 1024, 'shine')).setRoughnessFactor(1);
+else console.log('The model has no shine picture: the paint will look half-matt.');
 const part = (name: string, tris: number[], shift: [number, number, number]): void => {
   const remap = new Map<number, number>(), keep: number[] = [];
   const idx = Uint32Array.from(tris, (v) => {
@@ -277,11 +321,6 @@ const part = (name: string, tris: number[], shift: [number, number, number]): vo
   doc.createScene().addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(p)));
 };
 part('body', bodyTris, [0, 0, 0]);
-part('wheel-left', wheelTris[0], [-track, wheel, axles[0]]);
-part('wheel-right', wheelTris[1], [track, wheel, axles[0]]);
-// One scene holding the three.
-const [first, ...rest] = doc.getRoot().listScenes();
-for (const s of rest) { for (const c of s.listChildren()) first.addChild(c); s.dispose(); }
 
 const dir = resolve(ROOT, 'public/vehicles', id);
 mkdirSync(dir, { recursive: true });
@@ -290,7 +329,7 @@ writeFileSync(resolve(dir, 'model.glb'), bytes);
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
 const config = {
   name: String(options.name ?? basename(model, extname(model))), model: 'model.glb',
-  length: r3(length), halfWidth: r3(halfWidth), height: r3(height), wheel: r3(wheel), axles: axles.map(r3), track: r3(track), seat: r3(seat),
+  length: r3(length), halfWidth: r3(halfWidth), height: r3(height), wheel: r3(wheel), axles: axles.map(r3), track: r3(track), tyre: r3(tyre), seat: r3(seat),
   mass, share, credit: options.credit ?? '',
 };
 writeFileSync(resolve(dir, 'vehicle.json'), `${JSON.stringify(config, null, 2)}\n`);

@@ -4,6 +4,7 @@
 // Open /tools/vehicle.html?vehicle=<folder name>.
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Cars } from '../src/game/cars.ts';
 import { loadVehicles } from '../src/game/vehicles.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -44,11 +45,11 @@ async function start(): Promise<void> {
   window.addEventListener('resize', resize);
   resize();
 
-  const c = v.config, material = new THREE.MeshStandardMaterial({ map: v.map, roughness: 0.45 });
-  scene.add(new THREE.Mesh(v.shell, material));
+  // As the game draws the car you drive: the same materials (gloss, sky in the paint, lamps) and its drawn wheels.
+  const c = v.config, parts = new Cars(scene, all).makeLive(v.body, 0, 0);
+  scene.add(parts.body);
   // Front left, front right, back left, back right, as the driving has them.
-  const wheels = [v.left, v.right, v.left, v.right].map((g, i) => {
-    const w = new THREE.Mesh(g, material);
+  const wheels = parts.wheels.map((w, i) => {
     w.userData.at = new THREE.Vector3((i % 2 ? 1 : -1) * c.track, c.wheel, c.axles[i < 2 ? 0 : 1]);
     scene.add(w);
     return w;
@@ -58,7 +59,7 @@ async function start(): Promise<void> {
   const tri = (g: THREE.BufferGeometry): number => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
   const line = (text: string, dim = false): void => { const d = document.createElement('div'); d.className = dim ? 'row dim' : 'row'; d.textContent = text; $('report').append(d); };
   line(`${c.length} × ${(2 * c.halfWidth).toFixed(2)} × ${c.height.toFixed(2)} m · wheelbase ${(c.axles[1] - c.axles[0]).toFixed(2)} m · tyres ${(2 * c.wheel).toFixed(2)} m · track ${(2 * c.track).toFixed(2)} m · ${c.mass} kg`);
-  line(`${tri(v.shell)} triangles in the body, ${tri(v.left)} + ${tri(v.right)} in a wheel · one car in ${Math.round(1 / Math.max(c.share, 1e-6))} in the street`);
+  line(`${tri(v.shell)} triangles in the body, ${tri(wheels[0].geometry)} in a drawn wheel · one car in ${Math.round(1 / Math.max(c.share, 1e-6))} in the street`);
   if (c.credit) line(c.credit, true);
 
   const roll = $<HTMLInputElement>('roll'), steer = $<HTMLInputElement>('steer'), apart = $<HTMLInputElement>('apart');

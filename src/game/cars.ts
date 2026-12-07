@@ -4,8 +4,7 @@
 // Step 6.1 adds the car you drive: the same body with its wheels as separate
 // parts, so they can turn and steer.
 import * as THREE from 'three/webgpu';
-import { floor, mix, mod, normalLocal, normalize, positionGeometry, positionLocal, step, texture, transformNormalToView, uniformArray, uv, varying, vec2, vec3 } from 'three/tsl';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { clamp, dot, float, floor, mix, mod, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionViewDirection, pow, reflectVector, smoothstep, step, texture, transformNormalToView, uniformArray, uv, varying, vec2, vec3 } from 'three/tsl';
 import { facadeLight } from './facade.ts';
 import { Pool, Shape, farness, ia, ib, paint, randomStream, rgb, tipped, turned } from './instancing.ts';
 import type { Rgba, V3 } from './instancing.ts';
@@ -87,6 +86,41 @@ function wheelModel(body: Body): THREE.BufferGeometry {
     if (side > 0) s.face([x, -a, -b], [x, -a, b], [x, a, b], [x, a, -b], TRIM);
     else s.face([x, -a, b], [x, -a, -b], [x, a, -b], [x, a, b], TRIM);
   }
+  return s.build();
+}
+
+const ALLOY = rgb('#a7abb0'), WELL = rgb('#17181a');
+
+/**
+ * A clean wheel for a car made from a model file (a remeshed model's own are many-sided and smeared): a round tyre
+ * of the size the import measured, and a silver rim of ten spokes on a dark well, on both faces so it serves either
+ * side. Centred, axle along x.
+ */
+function alloyWheel(r: number, width: number): THREE.BufferGeometry {
+  const s = new Shape(), SIDES = 24, x = width / 2;
+  const at = (xx: number, rad: number, ang: number): V3 => [xx, Math.cos(ang) * rad, Math.sin(ang) * rad];
+  const step = (Math.PI * 2) / SIDES;
+  for (const side of [-1, 1]) {
+    // A ring between two radii, a little in from the tyre's face (on +x the corners go round the way `flat` faces +x).
+    const ring = (inset: number, r0: number, r1: number, color: Rgba, k: number): void => {
+      const xx = side * (x - inset), a0 = k * step, a1 = (k + 1) * step;
+      if (side > 0) s.face(at(xx, r0, a0), at(xx, r1, a0), at(xx, r1, a1), at(xx, r0, a1), color);
+      else s.face(at(xx, r0, a1), at(xx, r1, a1), at(xx, r1, a0), at(xx, r0, a0), color);
+    };
+    for (let k = 0; k < SIDES; k++) {
+      ring(0, r * 0.74, r, TYRE, k);
+      ring(0.005, r * 0.66, r * 0.74, ALLOY, k);
+      ring(0.05, r * 0.2, r * 0.66, WELL, k);
+      ring(0.012, 0, r * 0.2, ALLOY, k);
+    }
+    for (let k = 0; k < 10; k++) {
+      const mid = (k / 10) * Math.PI * 2, xx = side * (x - 0.02);
+      // Narrower towards the hub, as on the real car.
+      const c: V3[] = [at(xx, r * 0.18, mid - 0.09), at(xx, r * 0.67, mid - 0.06), at(xx, r * 0.67, mid + 0.06), at(xx, r * 0.18, mid + 0.09)];
+      if (side > 0) s.face(c[0], c[1], c[2], c[3], ALLOY); else s.face(c[3], c[2], c[1], c[0], ALLOY);
+    }
+  }
+  for (let k = 0; k < SIDES; k++) s.face(at(-x, r, k * step), at(-x, r, (k + 1) * step), at(x, r, (k + 1) * step), at(x, r, k * step), TYRE);
   return s.build();
 }
 
@@ -462,8 +496,8 @@ function wheelPoolMaterial(): THREE.MeshStandardNodeMaterial {
  * (marked by u = 3, beyond the picture); its tail lamps are the red parts of the picture at its tail. They glow
  * when the lights are on (ib.w), as the drawn cars' do.
  */
-function modelMaterial(map: THREE.Texture | null, halfLength: number, live = false): THREE.MeshStandardNodeMaterial {
-  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.45 });
+function modelMaterial(map: THREE.Texture | null, shine: THREE.Texture | null, halfLength: number, live = false): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   if (!live) {
     const shown: Node = step(farness(), RANGE);
     m.positionNode = ia.xyz.add(turned(tipped(positionLocal, ib.x), ia.w).mul(shown));
@@ -472,23 +506,20 @@ function modelMaterial(map: THREE.Texture | null, halfLength: number, live = fal
   const head: Node = step(2.5, uv().x);
   const color: Node = mix(map ? texture(map, uv()).rgb : vec3(0.1, 0.1, 0.11), vec3(0.85, 0.85, 0.8), head);
   m.colorNode = color;
+  // Glossy where the model says (its paint is nearly a mirror), with the sky and the street in it: the game has no
+  // reflections of its own, and a glossy black with nothing to reflect is a flat black. Brighter at a glancing angle.
+  const rough: Node = mix(shine ? texture(shine, uv()).g.max(0.06) : float(0.45), float(0.3), head);
+  m.roughnessNode = rough;
+  const up: Node = smoothstep(-0.2, 0.45, reflectVector.y), sky: Node = facadeLight.sky;
+  const seen: Node = mix(sky.mul(0.22), sky, up), facing: Node = clamp(dot(normalView, positionViewDirection), 0, 1);
+  const fresnel: Node = float(0.04).add(float(0.96).mul(pow(float(1).sub(facing), 5)));
+  const mirror: Node = seen.mul(fresnel).mul(pow(float(1).sub(rough), 2)).mul(0.9);
   // Where on the car, as the file has it (positionLocal is already moved into place by now).
   const tail: Node = step(halfLength - 0.35, varying(positionGeometry).z);
   const braking: Node = step(1.5, ib.w), lightsOn: Node = step(0.5, ib.w.sub(braking.mul(2)));
   const reddish: Node = step(color.g.add(color.b).mul(0.75), color.r);
   m.emissiveNode = vec3(1, 0.93, 0.78).mul(head.mul(lightsOn).mul(2.6))
-    .add(vec3(1, 0.04, 0.02).mul(reddish.mul(tail).mul(lightsOn.mul(0.55).add(braking.mul(2.4)))));
-  return lit(m, color);
-}
-
-/** The wheels of the model cars in traffic: as `wheelPoolMaterial`, coloured from the picture. */
-function modelWheelMaterial(map: THREE.Texture | null): THREE.MeshStandardNodeMaterial {
-  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.7 });
-  const place = (v: Node): Node => turned(tipped(turned(tipped(v, ib.y), ib.z), ib.x), ia.w);
-  m.positionNode = ia.xyz.add(place(positionLocal).mul(step(farness(), RANGE)));
-  m.normalNode = transformNormalToView(normalize(varying(place(normalLocal))));
-  const color: Node = map ? texture(map, uv()).rgb : vec3(0.07, 0.07, 0.07);
-  m.colorNode = color;
+    .add(vec3(1, 0.04, 0.02).mul(reddish.mul(tail).mul(lightsOn.mul(0.55).add(braking.mul(2.4))))).add(mirror);
   return lit(m, color);
 }
 
@@ -510,7 +541,10 @@ export class Cars {
   /** Their wheels, for each kind of car a pool for the left side and one for the right (the same pool for a car drawn here). Buses keep the wheels that are part of their bodies. */
   private readonly movingWheels: [Pool, Pool][];
   /** The cars made from model files, by body number. */
-  private readonly models = new Map<number, { model: VehicleModel; live: THREE.Material; wheel: THREE.Material }>();
+  private readonly models = new Map<number, { model: VehicleModel; live: THREE.Material; wheel: THREE.BufferGeometry }>();
+  /** The wheels of the parked cars made from model files (their bodies come without), by body number. */
+  private readonly parkedWheels = new Map<number, [Pool, Pool]>();
+  private readonly wheelPoolMaterial: THREE.Material;
   private readonly scene: THREE.Scene;
   private readonly tiles = new Map<string, number[]>();
   /** Parked cars that have been driven away: they are no longer drawn where they stood. */
@@ -535,7 +569,7 @@ export class Cars {
     this.wheels = BODIES.map(wheelModel);
     // Cars in traffic are drawn without wheels, and their wheels apart, so that they turn.
     this.moving = this.liveBodies.map((model) => new Pool(model, material, 96, true));
-    const wheelMaterial = wheelPoolMaterial();
+    const wheelMaterial = this.wheelPoolMaterial = wheelPoolMaterial();
     this.movingWheels = this.wheels.map((model) => {
       const pool = new Pool(model, wheelMaterial, 96 * 4, true);
       return [pool, pool];
@@ -548,18 +582,16 @@ export class Cars {
   /** A car made from a model file: parked, in traffic, driven and shot at like the others. Rare: see `adopt`. */
   private addModel(model: VehicleModel): void {
     const n = model.body, half = model.config.length / 2;
-    const material = modelMaterial(model.map, half), wheelMaterial = modelWheelMaterial(model.map);
-    // A parked one never moves: its wheels are part of its body, as the drawn cars' are.
-    const c = model.config, standing = mergeGeometries([model.shell, ...[0, 1, 2, 3].map((i) =>
-      (i % 2 ? model.right : model.left).clone().translate((i % 2 ? 1 : -1) * c.track, c.wheel, c.axles[i < 2 ? 0 : 1]))]);
-    this.pools[n] = new Pool(standing ?? model.shell, material, 96, true);
+    const material = modelMaterial(model.map, model.shine, half), c = model.config;
+    const wheel = alloyWheel(c.wheel, c.tyre ?? 0.26);
+    this.pools[n] = new Pool(model.shell, material, 96, true);
     this.moving[n] = new Pool(model.shell, material, 16, true);
-    this.movingWheels[n] = [new Pool(model.left, wheelMaterial, 32, true), new Pool(model.right, wheelMaterial, 32, true)];
-    for (const p of [this.pools[n], this.moving[n], ...this.movingWheels[n]]) this.scene.add(p.mesh);
+    const parked = new Pool(wheel, this.wheelPoolMaterial, 96 * 4, true), moving = new Pool(wheel, this.wheelPoolMaterial, 16 * 4, true);
+    this.parkedWheels.set(n, [parked, parked]);
+    this.movingWheels[n] = [moving, moving];
+    for (const p of [this.pools[n], this.moving[n], parked, moving]) this.scene.add(p.mesh);
     this.addShape(model.shell, n);
-    const live = modelMaterial(model.map, half, true);
-    const wheel = lit(new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.7, map: model.map }), model.map ? texture(model.map, uv()).rgb : vec3(0.07, 0.07, 0.07));
-    this.models.set(n, { model, live, wheel });
+    this.models.set(n, { model, live: modelMaterial(model.map, model.shine, half, true), wheel });
   }
 
   /**
@@ -611,13 +643,18 @@ export class Cars {
 
   private redraw(): void {
     this.pools.forEach((p) => p.clear());
+    for (const [w] of this.parkedWheels.values()) w.clear();
     for (const list of this.tiles.values()) {
       for (let i = 0; i + 6 < list.length; i += 7) {
         const c = Cars.car(list, i);
-        if (!this.gone.has(c.id)) this.pools[c.body]?.add(c.x, c.ground, -c.y, -c.heading, c.pitch, c.paint, c.plate, 0);
+        if (this.gone.has(c.id)) continue;
+        this.pools[c.body]?.add(c.x, c.ground, -c.y, -c.heading, c.pitch, c.paint, c.plate, 0);
+        const wheels = this.parkedWheels.get(c.body);
+        if (wheels) Cars.placeWheels(wheels, CAR_SHAPES[c.body], c.x, c.ground, -c.y, c.heading, c.pitch, 0, 0);
       }
     }
     this.pools.forEach((p) => p.commit());
+    for (const [w] of this.parkedWheels.values()) w.commit();
   }
 
   /** The parked car nearest to a spot on the ground (game x and z), no farther than `reach` from its middle. */
@@ -661,8 +698,8 @@ export class Cars {
       g.userData.picture = true;
       const mesh = new THREE.Mesh(g, made.live);
       mesh.castShadow = mesh.receiveShadow = true;
-      const wheels = [made.model.left, made.model.right, made.model.left, made.model.right].map((w) => {
-        const m = new THREE.Mesh(w, made.wheel);
+      const wheels = [0, 1, 2, 3].map(() => {
+        const m = new THREE.Mesh(made.wheel, this.wheelMaterial);
         m.castShadow = true;
         return m;
       });
@@ -766,20 +803,24 @@ export class Cars {
       const y = c.z + lift(c);
       this.moving[c.body]?.add(c.x, y, -c.y, -c.heading, c.pitch, c.paint, c.plate, (lights ? 1 : 0) + (c.braking ? 2 : 0));
       const wheels = this.movingWheels[c.body], shape = CAR_SHAPES[c.body];
-      if (!wheels || !shape) continue;
-      const sp = Math.sin(c.pitch), cp = Math.cos(c.pitch), st = Math.sin(-c.heading), ct = Math.cos(-c.heading), spin = -c.rolled / shape.wheel;
-      for (let k = 0; k < 2; k++) {
-        // Where the middle of each wheel is: tipped with the car, then turned with it.
-        const az = shape.axles[k], ty = shape.wheel * cp - az * sp, tz = shape.wheel * sp + az * cp;
-        for (const side of [-1, 1]) {
-          const tx = side * shape.track;
-          wheels[side < 0 ? 0 : 1].add(c.x + tx * ct + tz * st, y + ty, -c.y + tz * ct - tx * st, -c.heading, c.pitch, spin, k === 0 ? -c.steer : 0, 0);
-        }
-      }
+      if (wheels && shape) Cars.placeWheels(wheels, shape, c.x, y, -c.y, c.heading, c.pitch, -c.rolled / shape.wheel, c.steer);
     }
     this.moving.forEach((p) => p.commit());
     // A car drawn here has the one pool for both sides: committed twice, which does no harm.
     this.movingWheels.forEach((w) => { w[0].commit(); w[1].commit(); });
+  }
+
+  /** Adds the four wheels of a car standing at (x, y, z) game metres, `heading` (map, clockwise) and `pitch`: rolled by `spin`, the front ones steered by `steer`. */
+  private static placeWheels(pools: [Pool, Pool], shape: CarShape, x: number, y: number, z: number, heading: number, pitch: number, spin: number, steer: number): void {
+    const sp = Math.sin(pitch), cp = Math.cos(pitch), st = Math.sin(-heading), ct = Math.cos(-heading);
+    for (let k = 0; k < 2; k++) {
+      // Where the middle of each wheel is: tipped with the car, then turned with it.
+      const az = shape.axles[k], ty = shape.wheel * cp - az * sp, tz = shape.wheel * sp + az * cp;
+      for (const side of [-1, 1]) {
+        const tx = side * shape.track;
+        pools[side < 0 ? 0 : 1].add(x + tx * ct + tz * st, y + ty, z + tz * ct - tx * st, -heading, pitch, spin, k === 0 ? -steer : 0, 0);
+      }
+    }
   }
 
   get shown(): number {
