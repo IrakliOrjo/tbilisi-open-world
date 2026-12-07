@@ -8,6 +8,8 @@ import { CAR_SHAPES, CAR_SIZE } from './cars.ts';
 import { BODY_MODEL, addModelBody } from './trafficSim.ts';
 import { HANDLING, handlingFor } from './vehicle.ts';
 import type { Handling } from './vehicle.ts';
+import { sitHeight } from './glass.ts';
+import type { Glass } from './glass.ts';
 
 export const VEHICLES = '/vehicles';
 
@@ -32,6 +34,10 @@ export interface VehicleConfig {
   /** Where its own lamps are in its picture, found by looking at it (the import cannot tell). Left out, the import's
    * headlamp discs and the red at its tail serve. */
   lamps?: { head?: LampArea[]; tail?: LampArea[] };
+  /** Step 12.5: where its glass is (see glass.ts); how high a seated figure's feet are put, and how far back the rear seats are (none: false). Left out, worked out from the glass. */
+  glass?: Glass;
+  sit?: number;
+  rear?: number | false;
   /** How it drives (step 11.2): one of the kinds in HANDLINGS ("taxi", "pickup", …), or numbers of its own. Left out, it is guessed from the weight and height. */
   handling?: string | Partial<Handling>;
 }
@@ -101,7 +107,10 @@ export async function loadVehicles(): Promise<VehicleModel[]> {
 /** The tables the driving, the traffic and the bumping read, extended by one body. */
 export function register(body: number, c: VehicleConfig): void {
   CAR_SIZE[body] = [c.length / 2, c.halfWidth, c.height];
-  CAR_SHAPES[body] = { halfLength: c.length / 2, halfWidth: c.halfWidth, height: c.height, wheel: c.wheel, axles: c.axles, track: c.track, seat: c.seat };
+  // Without its glass marked, the whole band from the waist up is taken for glass, which only the bullets use (the car keeps its painted windows).
+  const glass: Glass = c.glass ?? { outline: [[-c.length * 0.2, c.height * 0.6], [-c.length * 0.1, c.height * 0.92], [c.length * 0.35, c.height * 0.92], [c.length * 0.4, c.height * 0.6]], half: c.halfWidth - 0.2 };
+  const top = Math.max(...glass.outline.map((p) => p[1])), rear = c.rear === false ? null : c.rear ?? c.seat + 0.85;
+  CAR_SHAPES[body] = { halfLength: c.length / 2, halfWidth: c.halfWidth, height: c.height, wheel: c.wheel, axles: c.axles, track: c.track, seat: c.seat, glass, sit: c.sit ?? sitHeight(top), rear };
   HANDLING[body] = handlingFor(c.handling, c.mass, c.height);
   addModelBody(body, c.length / 2, c.halfWidth, c.axles[1] - c.axles[0], c.share);
 }

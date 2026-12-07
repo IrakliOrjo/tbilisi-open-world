@@ -15,6 +15,7 @@ import type { CharacterState, CharacterVisual, MoveInput } from './character.ts'
 import { FOREARM, HAIR, HAIRS, SHIRT, SHIRTS, SHOES, SKIN, SKINS, TROUSERS, TROUSER_COLOURS, bodyParts } from './crowd.ts';
 import { Animator } from './figure/animator.ts';
 import type { StateName } from './figure/animator.ts';
+import { tuckLegs } from './figure/humanoid.ts';
 import type { Humanoid } from './figure/humanoid.ts';
 import { STAND_IN, loadFigure } from './figure/load.ts';
 import type { Figure } from './figure/load.ts';
@@ -64,8 +65,12 @@ interface Body {
   down: boolean;
   /** The pistol in its hand, for an armed fighter (step 12.2). */
   gun: THREE.Object3D | null;
-  /** A friend in a car (step 12.3): getting in, sitting, or getting out; how long so far and how long it takes; from where, to where. */
-  ride: { car: Vehicle; stage: 'in' | 'seated' | 'out'; t: number; length: number; from: THREE.Vector3; to: THREE.Vector3 } | null;
+  /**
+   * In a car (step 12.3, a friend; step 12.5, anyone): which seat; getting in, sitting, or getting out; how long so far and how
+   * long it takes; from where, to where. `alert` counts down to getting out (-1: sitting tight); `condition` and `health` are the
+   * car's and the sitter's as last seen, so a knock or a wound is noticed.
+   */
+  ride: { car: Vehicle; seat: Seat; stage: 'in' | 'seated' | 'out'; t: number; length: number; from: THREE.Vector3; to: THREE.Vector3; alert: number; condition: number; health: number } | null;
   /** Seconds a friend has been making for the car door. */
   wait: number;
 }
@@ -75,6 +80,17 @@ const smooth = (v: number): number => { const t = Math.min(1, Math.max(0, v)); r
 const DOOR = 0.8, GIVE_UP = 6, GIVE_UP_NEAR = 3;
 /** A friend makes for the car from no further than this (metres), and only while it goes slower than CAR_WAITS (m/s). */
 const BOARD_FROM = 35, CAR_WAITS = 3;
+
+/** The seats of a car: 0 the driver's, 1 beside it, 2 and 3 behind it (left, right). */
+export type Seat = 0 | 1 | 2 | 3;
+/** A friend takes the first of these that is free. */
+const FRIEND_SEATS: Seat[] = [1, 3, 2];
+/** Step 12.5: those sitting in a car get out when the player comes this near (metres), or on a shot within HEAR metres, a knock or a wound; one after another, the driver first, this many seconds apart. */
+const NOTICE = 12, HEAR = 30, ONE_BY_ONE = 0.45;
+/** Where a seated figure's hips are, from its feet (the "drive" pose, measured). */
+const HIP = new THREE.Vector3(0, 0.6, 0.26);
+/** Out only once the car has slowed below this, m/s. */
+const STOPPED = 2.5;
 
 /** A length of the body a bullet can strike, between two bones (or a bone and a point beyond it), this thick. */
 interface Segment { from: THREE.Object3D; to: THREE.Object3D | null; r: number; part: BodyPart }
@@ -170,7 +186,7 @@ export class Fighters {
     this.sim.update(dt);
     for (const body of this.bodies) {
       const f = body.fighter, w = body.walker, a = body.animator;
-      if (body.ride) { this.carry(body, dt); continue; }
+      if (body.ride) { this.carry(body, dt, px, pz); continue; }
       // ---- a friend punched down gets up
       if (body.down && f.state !== OUT) {
         body.down = false;
@@ -212,10 +228,10 @@ export class Fighters {
       f.heading = w.facing;
       if (f.armed) this.arm(body);
     }
-    // Those long down, far off, are cleared away.
+    // Those long down, far off, are cleared away; and anyone left in a car that has been taken away for good.
     for (let k = this.bodies.length - 1; k >= 0; k--) {
-      const f = this.bodies[k].fighter;
-      if (f.state === OUT && !f.follows && f.since > 60 && Math.hypot(f.x - px, f.y + pz) > 60) this.remove(f);
+      const b = this.bodies[k], f = b.fighter;
+      if ((f.state === OUT && !f.follows && f.since > 60 && Math.hypot(f.x - px, f.y + pz) > 60) || (b.ride && !b.ride.car.object.parent)) this.remove(f);
     }
   }
 
@@ -233,9 +249,10 @@ export class Fighters {
         continue;
       }
       f.goal = null;
-      if (!car || (stage !== 'in' && stage !== 'driving') || f.state === OUT || f.state === REEL) { body.wait = 0; continue; }
-      const door = this.door(car, 1, this.a), d = Math.hypot(door.x - f.x, -door.z - f.y);
-      if (d < DOOR || (d < GIVE_UP_NEAR && body.wait > GIVE_UP)) { this.board(body, car); continue; }
+      const seat = car ? this.free(car, FRIEND_SEATS) : null;
+      if (!car || seat === null || (stage !== 'in' && stage !== 'driving') || f.state === OUT || f.state === REEL) { body.wait = 0; continue; }
+      const door = this.door(car, seat, this.a), d = Math.hypot(door.x - f.x, -door.z - f.y);
+      if (d < DOOR || (d < GIVE_UP_NEAR && body.wait > GIVE_UP)) { this.board(body, car, seat); continue; }
       if (d < BOARD_FROM && Math.abs(car.speed) < CAR_WAITS) { f.goal = { x: door.x, y: -door.z }; body.wait += dt; } else body.wait = 0;
     }
   }
@@ -246,7 +263,7 @@ export class Fighters {
     for (const body of this.bodies) {
       const f = body.fighter;
       if (!f.follows) continue;
-      if (body.ride) { body.ride = null; f.riding = false; body.object.visible = true; if (f.state !== OUT) body.walker.setCarried(false); }
+      if (body.ride) { body.ride = null; f.riding = false; body.object.visible = true; if (f.state !== OUT) body.walker.setCarried(false); body.held = null; body.animator.hold(null, 0); tuckLegs(body.humanoid, false); }
       f.goal = null;
       f.target = null;
       const side = (k++ % 2 ? 1 : -1) * 0.8, bx = x - Math.sin(heading) * 2.5 + Math.cos(heading) * side, by = y - Math.cos(heading) * 2.5 - Math.sin(heading) * side;
@@ -262,12 +279,88 @@ export class Fighters {
     for (const body of this.bodies) if (body.ride?.car === car && body.ride.stage === 'seated') this.sim.knock(body.fighter, amount);
   }
 
-  /** The spot on the ground beside a door (`side` -1 the driver's, 1 the passenger's), in the world. As in driving.ts. */
-  private door(car: Vehicle, side: number, out: THREE.Vector3): THREE.Vector3 {
-    return car.object.localToWorld(out.set(side * (car.shape.halfWidth + 0.5), 0, car.shape.seat));
+  /**
+   * Step 12.5: puts a fighter in a seat of a car at once, sitting there (a mission's car with its people in it). It sits
+   * tight until the player comes near, a shot is heard, or the car or the fighter is hurt; then an opponent gets out and fights.
+   */
+  seat(f: Fighter, car: Vehicle, seat: Seat): void {
+    const body = this.bodies.find((b) => b.fighter === f);
+    if (!body) return;
+    this.board(body, car, seat);
+    body.ride!.stage = 'seated';
+    if (body.animator.has('drive')) { body.animator.hold('drive', 0); body.held = 'drive'; }
+    this.carry(body, 0, Infinity, Infinity);
   }
 
-  private board(body: Body, car: Vehicle): void {
+  /** Who sits in a car: each fighter in it (getting in, sitting or getting out) and their seat. */
+  inside(car: Vehicle): { fighter: Fighter; seat: Seat }[] {
+    return this.bodies.filter((b) => b.ride?.car === car).map((b) => ({ fighter: b.fighter, seat: b.ride!.seat }));
+  }
+
+  /** The first of `seats` in the car that nobody is in. (The player's car: the driver's seat is the player's.) */
+  private free(car: Vehicle, seats: Seat[]): Seat | null {
+    for (const seat of seats) {
+      if (seat >= 2 && car.shape.rear === null) continue;
+      if (!this.bodies.some((b) => b.ride?.car === car && b.ride.seat === seat)) return seat;
+    }
+    return null;
+  }
+
+  /**
+   * The player is getting in at the wheel (step 12.5): whoever sits there makes room. Someone down is put out on the
+   * ground by the driver's door; anyone else gets out.
+   */
+  evict(car: Vehicle, seat: Seat = 0): void {
+    for (const body of this.bodies) {
+      const r = body.ride;
+      if (!r || r.car !== car || r.seat !== seat || r.stage === 'out') continue;
+      if (body.fighter.state !== OUT) { this.alight(body); continue; }
+      // (A step further out than the door, where the player stands.)
+      const spot = car.object.localToWorld(this.a.set((seat % 2 ? 1 : -1) * (car.shape.halfWidth + 1.25), 0, this.row(car, seat))), f = body.fighter, w = body.walker;
+      const down = this.physics.raycast(spot.x, spot.y + 1.3, spot.z, 0, -1, 0, 4, car.collider);
+      body.ride = null;
+      f.riding = false;
+      body.down = true;
+      body.object.visible = true;
+      w.carry(0, spot.x, down === null ? spot.y : spot.y + 1.3 - down, spot.z, car.heading + Math.PI / 2, 0);
+      body.object.rotation.set(0, -w.facing, 0);
+      tuckLegs(body.humanoid, false);
+      if (body.animator.has('die')) { body.animator.hold('die', 0.1); body.held = 'die'; }
+      f.x = w.position.x; f.y = -w.position.z; f.z = w.position.y;
+    }
+  }
+
+  /** A shot was fired at (x, z), game space: anyone sitting in a car within earshot gets out. */
+  heard(x: number, z: number): void {
+    for (const body of this.bodies) {
+      const r = body.ride;
+      if (r?.stage === 'seated' && Math.hypot(body.fighter.x - x, body.fighter.y + z) < HEAR) this.alarm(body);
+    }
+  }
+
+  /** An opponent sitting in a car makes ready to get out: the driver first, the others after. */
+  private alarm(body: Body): void {
+    const r = body.ride!;
+    if (body.fighter.side !== 'foe' || body.fighter.state === OUT || r.alert >= 0) return;
+    r.alert = 0.25 + ONE_BY_ONE * r.seat;
+  }
+
+  /** The spot on the ground beside the door of `seat` (on the left for 0 and 2, the right for 1 and 3), in the world. As in driving.ts. */
+  private door(car: Vehicle, seat: Seat, out: THREE.Vector3, side = seat % 2 ? 1 : -1): THREE.Vector3 {
+    return car.object.localToWorld(out.set(side * (car.shape.halfWidth + 0.5), 0, this.row(car, seat)));
+  }
+
+  /** How far back the row of a seat is. */
+  private row(car: Vehicle, seat: Seat): number {
+    return seat < 2 ? car.shape.seat : car.shape.rear ?? car.shape.seat;
+  }
+
+  /** Where someone sits in `seat`, in the world: the feet, as the seated figure has them. */
+  private chair(car: Vehicle, seat: Seat, out: THREE.Vector3): THREE.Vector3 {
+    return car.object.localToWorld(out.set((seat % 2 ? 1 : -1) * 0.36, car.shape.sit, this.row(car, seat)));
+  }
+
+  private board(body: Body, car: Vehicle, seat: Seat): void {
     const f = body.fighter, w = body.walker, a = body.animator;
     f.riding = true;
     f.goal = null;
@@ -279,16 +372,19 @@ export class Fighters {
     if (body.gun) body.gun.visible = false;
     body.wait = 0;
     w.setCarried(true);
-    body.ride = { car, stage: 'in', t: 0, length: a.length('enterCar') || 0.6, from: w.position.clone(), to: new THREE.Vector3() };
+    body.ride = { car, seat, stage: 'in', t: 0, length: a.length('enterCar') || 0.6, from: w.position.clone(), to: new THREE.Vector3(), alert: -1, condition: car.condition, health: f.health };
     if (a.has('enterCar')) { a.hold('enterCar', 0.15); body.held = 'enterCar'; }
   }
 
-  /** Out by the passenger door, or over the boot when something stands there. */
+  /** Out by the door of the seat, or the other side's when something stands there, or over the boot. */
   private alight(body: Body): void {
-    const r = body.ride!, car = r.car, a = body.animator;
-    const o = car.object.localToWorld(this.a.set(0, 1, car.shape.seat)), d = this.b.set(1, 0, 0).applyQuaternion(car.object.quaternion);
-    const clear = this.physics.raycast(o.x, o.y, o.z, d.x, d.y, d.z, car.shape.halfWidth + 1, car.collider) === null;
-    const spot = clear ? this.door(car, 1, this.a) : car.object.localToWorld(this.a.set(0.6, 0, car.shape.halfLength + 0.7));
+    const r = body.ride!, car = r.car, a = body.animator, own = r.seat % 2 ? 1 : -1;
+    const clear = (side: number): boolean => {
+      const o = car.object.localToWorld(this.a.set(0, 1, this.row(car, r.seat))), d = this.b.set(side, 0, 0).applyQuaternion(car.object.quaternion);
+      return this.physics.raycast(o.x, o.y, o.z, d.x, d.y, d.z, car.shape.halfWidth + 1, car.collider) === null;
+    };
+    const side = clear(own) ? own : clear(-own) ? -own : 0;
+    const spot = side ? this.door(car, r.seat, this.a, side) : car.object.localToWorld(this.a.set(own * 0.6, 0, car.shape.halfLength + 0.7));
     const down = this.physics.raycast(spot.x, spot.y + 1.3, spot.z, 0, -1, 0, 4, car.collider);
     r.to.set(spot.x, down === null ? spot.y : spot.y + 1.3 - down, spot.z);
     r.stage = 'out';
@@ -297,22 +393,39 @@ export class Fighters {
     if (a.has('exitCar')) { a.hold('exitCar', 0.1); body.held = 'exitCar'; }
   }
 
-  /** A friend getting into a car, sitting in it, or getting out: carried along with it, out of sight inside. */
-  private carry(body: Body, dt: number): void {
+  /**
+   * Someone getting into a car, sitting in it, or getting out: carried along with it, seen through its glass (step 12.5).
+   * An opponent sitting there watches for the player (at px, pz) and gets out to fight.
+   */
+  private carry(body: Body, dt: number, px: number, pz: number): void {
     const r = body.ride!, car = r.car, f = body.fighter, w = body.walker, a = body.animator;
     r.t += dt;
-    const seat = car.object.localToWorld(this.b.set(0.36, 0.12, car.shape.seat));
+    const seat = this.chair(car, r.seat, this.b);
     const p = this.a;
+    // Sitting, nobody plays a motion: a hit only costs health.
+    if (r.stage !== 'out') f.motion = null;
+    let upright = false;
     if (r.stage === 'in') {
       const k = smooth(r.t / r.length);
       p.copy(r.from).lerp(seat, k);
-      body.object.visible = k < 0.55;
-      if (r.t >= r.length) { r.stage = 'seated'; body.object.visible = false; if (a.has('drive')) { a.hold('drive', 0.2); body.held = 'drive'; } }
-    } else if (r.stage === 'seated') p.copy(seat);
-    else {
+      // (The figure passes through the side of the car, which has no door to open: out of sight meanwhile.)
+      body.object.visible = k < 0.55 || k > 0.92;
+      upright = k <= 0.92;
+      if (r.t >= r.length) { r.stage = 'seated'; body.object.visible = true; upright = false; if (a.has('drive')) { a.hold('drive', 0.2); body.held = 'drive'; } }
+    } else if (r.stage === 'seated') {
+      p.copy(seat);
+      body.object.visible = true;
+      if (f.side === 'foe' && f.state !== OUT) {
+        if (car.condition < r.condition - 0.004 || f.health < r.health || Math.hypot(f.x - px, f.y + pz) < NOTICE) this.alarm(body);
+        r.condition = car.condition;
+        r.health = f.health;
+        if (r.alert >= 0 && (r.alert -= dt) <= 0 && Math.abs(car.speed) < STOPPED) { this.alight(body); f.target = 'player'; }
+      }
+    } else {
       const k = smooth(r.t / r.length);
       p.copy(seat).lerp(r.to, k);
-      body.object.visible = k > 0.45;
+      body.object.visible = k < 0.08 || k > 0.45;
+      upright = true;
       if (r.t >= r.length) {
         body.ride = null;
         f.riding = false;
@@ -329,10 +442,26 @@ export class Fighters {
           body.held = null;
         }
         f.x = w.position.x; f.y = -w.position.z; f.z = w.position.y; f.heading = w.facing;
+        body.object.rotation.set(0, -w.facing, 0);
+        tuckLegs(body.humanoid, false);
         return;
       }
     }
     w.carry(dt, p.x, p.y, p.z, car.heading, 0);
+    tuckLegs(body.humanoid, !upright);
+    if (upright) body.object.rotation.set(0, -w.facing, 0);
+    else {
+      // Seated, the figure leans and pitches with the car; one who is out slumps forward and towards the middle of the car,
+      // turning about the hips, so that nothing of him comes out through the side.
+      const o = body.object;
+      o.quaternion.copy(car.object.quaternion);
+      if (f.state === OUT) {
+        const hip = this.b.copy(HIP).multiplyScalar(o.scale.y).applyQuaternion(o.quaternion);
+        o.position.add(hip);
+        o.rotateX(-0.3).rotateZ((r.seat % 2 ? 1 : -1) * 0.22);
+        o.position.sub(hip.copy(HIP).multiplyScalar(o.scale.y).applyQuaternion(o.quaternion));
+      }
+    }
     f.x = w.position.x;
     f.y = -w.position.z;
     f.z = w.position.y;
@@ -373,7 +502,8 @@ export class Fighters {
     let best = reach, who: Body | null = null, part: BodyPart = 'torso';
     for (const body of this.bodies) {
       const f = body.fighter;
-      if (f === by || f.state === OUT || f.riding) continue;
+      // (Someone sitting in a car is struck only through its glass: the game lets the bullet on into the car only there.)
+      if (f === by || f.state === OUT || (f.riding && body.ride?.stage !== 'seated')) continue;
       const ox = f.x - from.x, oy = f.z + 0.9 - from.y, oz = -f.y - from.z;
       const along = ox * direction.x + oy * direction.y + oz * direction.z;
       if (along < -2.5 || along > best + 2.5 || ox * ox + oy * oy + oz * oz - along * along > 6.5) continue;
@@ -388,7 +518,7 @@ export class Fighters {
 
   /** Opponents standing within `reach` of (x, map y) and not more than 1.2 m above or below `z`: for the player's fists, which leave friends alone. */
   near(x: number, y: number, z: number, reach: number): Fighter[] {
-    return this.sim.fighters.filter((f) => f.state !== OUT && f.side === 'foe' && Math.hypot(f.x - x, f.y - y) < reach && Math.abs(f.z - z) <= 1.2);
+    return this.sim.fighters.filter((f) => f.state !== OUT && f.side === 'foe' && !f.riding && Math.hypot(f.x - x, f.y - y) < reach && Math.abs(f.z - z) <= 1.2);
   }
 }
 

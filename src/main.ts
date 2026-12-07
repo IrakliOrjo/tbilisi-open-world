@@ -14,6 +14,8 @@ import { Physics } from './game/physics.ts';
 import type { Collider } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
 import { Fighters, GIZHA, bodyStrike, dressFromLook, tracksuit } from './game/fighters.ts';
+import type { Seat } from './game/fighters.ts';
+import { onGlass } from './game/glass.ts';
 import type { Fighter } from './game/fightSim.ts';
 import { FULL as FIGHTER_FULL, OUT as FIGHTER_OUT, PLAYER_PUNCH } from './game/fightSim.ts';
 import { BOARD, DOWN, FLOORED } from './game/peopleSim.ts';
@@ -26,9 +28,8 @@ import { Router } from './game/route.ts';
 import { Words } from './game/words.ts';
 import { Shop } from './game/shop.ts';
 import { Smoke } from './game/smoke.ts';
-import { WORN } from './game/vehicle.ts';
-import type { Vehicle } from './game/vehicle.ts';
-import { CAR_PAINTS, POLICE_PAINT } from './game/cars.ts';
+import { Vehicle, WORN } from './game/vehicle.ts';
+import { CAR_PAINTS, CAR_SHAPES, POLICE_PAINT } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
 import { MAGAZINE } from './game/weapon.ts';
 import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
@@ -117,6 +118,19 @@ async function start(): Promise<void> {
     // A car of the traffic that is struck speeds off, or its driver runs for it; the others near the shot hurry away.
     if (hit) population?.carShot(hit.collider, from.x, from.z);
     population?.shot(from.x, from.z);
+    // Anyone sitting in a car near the shot, or near where it struck, gets out (step 12.5).
+    fighters?.heard(from.x, from.z);
+    fighters?.heard(to.x, to.z);
+  };
+  // Step 12.5: a bullet that strikes a real car's glass goes on into the car, where it can strike whoever sits there.
+  const local = new THREE.Vector3(), facing = new THREE.Vector3(), unturn = new THREE.Quaternion();
+  pistol.glass = (collider, at, normal) => {
+    const car = realCars().find((c) => c.collider.handle === collider.handle);
+    if (!car) return 0;
+    car.object.updateMatrixWorld();
+    car.object.worldToLocal(local.copy(at));
+    facing.copy(normal).applyQuaternion(unturn.copy(car.object.quaternion).invert());
+    return onGlass(car.shape.glass, local.x, local.y, local.z, facing.x, facing.y) ? 2 * car.shape.halfWidth + 0.6 : 0;
   };
   pistol.onShot = (shot) => shotHeard(shot.from, shot.to, shot.hit);
   // Bullets land on a car as it is drawn, not on the plain box that makes it solid.
@@ -215,6 +229,7 @@ async function start(): Promise<void> {
       // (Through the player's plain capsule: the body inside it is what a bullet strikes.)
       const shot = pistol.cast(muzzle, dir, character.collider, flesh);
       if (shot.hit && shot.normal) pistol.mark(shot.to, shot.normal, shot.hit.collider);
+      if (shot.pane) pistol.mark(shot.pane.to, shot.pane.normal, shot.pane.collider);
       streaks.show(muzzle, shot.to);
       shotHeard(muzzle, shot.to, shot.hit);
     };
@@ -222,14 +237,17 @@ async function start(): Promise<void> {
     (window as unknown as { game: Record<string, unknown> }).game.fighters = made;
     // Step 12.3: whoever rides with the player takes the same knocks in a crash.
     health.crashed = (amount) => { if (driving.car) made.jolt(driving.car, amount); };
+    // Step 12.5: whoever sits at the wheel of the car the player gets into makes room.
+    driving.boarding = (car) => made.evict(car, 0);
     // ?test=fight: three of Rezo's men come at you from a little way ahead (the check for step 12.1); ?test=gunfight: two, armed, further off (12.2).
     // ?friend: Gizha is with you from the start (12.3); it goes with either.
     const test = params.get('test');
-    if (test === 'fight' || test === 'gunfight' || params.has('friend')) {
+    // ?test=carfight: three of them sitting in a black four-by-four ahead (12.5).
+    if (test === 'fight' || test === 'gunfight' || test === 'carfight' || params.has('friend')) {
       const begin = (): void => {
         if (!playing || world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(begin, 500); return; }
         if (params.has('friend')) gizha();
-        if (test === 'fight') testFight(3); else if (test === 'gunfight') testFight(2, true);
+        if (test === 'fight') testFight(3); else if (test === 'gunfight') testFight(2, true); else if (test === 'carfight') testCar();
       };
       begin();
     }
@@ -244,6 +262,25 @@ async function start(): Promise<void> {
       const x = p.x + Math.sin(h) * ahead + Math.cos(h) * side, y = -p.z + Math.cos(h) * ahead - Math.sin(h) * side;
       fighters.spawn('foe', x, y, h + Math.PI, tracksuit(k * 3 + 1), 0, armed).target = 'player';
     }
+  };
+  /**
+   * Step 12.5, until the missions bring such cars (Phase 15): Rezo's black four-by-four stands across the way `ahead` metres in
+   * front of the player, with three of his men in it, the driver armed. They sit tight until the player comes within twelve
+   * metres, a shot is heard, or the car or one of them is hurt; then they get out and fight.
+   */
+  const testCar = (ahead = 18): Vehicle | null => {
+    if (!fighters) return null;
+    const cars = world.life.cars, body = cars.bodyNamed('g-class') ?? 2, shape = CAR_SHAPES[body];
+    const p = character.position, h = character.facing, x = p.x + Math.sin(h) * ahead, z = p.z - Math.cos(h) * ahead;
+    // (The ground there, not a roof or a tree over it.)
+    const ground = physics.raycast(x, world.heightAt(x, z) + 2, z, 0, -1, 0, 4, character.collider);
+    const y = ground === null ? world.heightAt(x, z) : world.heightAt(x, z) + 2 - ground;
+    const car = new Vehicle(physics, cars.makeLive(body, CAR_PAINTS.indexOf('black'), 7), shape, body, x, y + 0.02, z, h + Math.PI / 2);
+    driving.adopt(car);
+    car.abandoned = false;
+    const seats: Seat[] = shape.rear === null ? [0, 1] : [0, 1, 2];
+    seats.forEach((seat, k) => fighters!.seat(fighters!.spawn('foe', x, -z, h, tracksuit(k * 3 + 2), 0, seat === 0), car, seat));
+    return car;
   };
   /** Gizha, a few steps behind the player (step 12.3): until the missions bring him (Phase 15), he comes with ?friend or game.gizha(). */
   const gizha = (): Fighter | null => {
@@ -605,7 +642,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, testFight, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, testFight, testCar, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();

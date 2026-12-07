@@ -8,6 +8,8 @@ import { abs, floor, mix, mod, normalGeometry, normalLocal, normalize, positionG
 import { facadeLight } from './facade.ts';
 import { Pool, Shape, farness, ia, ib, paint, randomStream, rgb, tipped, turned } from './instancing.ts';
 import type { Rgba, V3 } from './instancing.ts';
+import { glassLayer, openUp, sitHeight } from './glass.ts';
+import type { Glass } from './glass.ts';
 import { lit } from './light.ts';
 import { ModelCar } from './modelCars.ts';
 import { BODY_BUS, BODY_GERMAN, BODY_MINIBUS, BODY_OLD, BODY_TIPPER, BODY_TOW, BODY_VAN, CODE_KINDS, POLICE_PAINT, POLICE_SHARE, isBus, kindPaint } from './trafficSim.ts';
@@ -83,7 +85,18 @@ const TRIM = rgb('#1b1c1e'), TYRE = rgb('#121212'), HUB = rgb('#6f7275'), LIGHT 
 const WHEEL_INSET = 0.094, TYRE_HALF = 0.106, WHEEL_SIDES = 12;
 
 /** What the driving code needs to know about a body: where its wheels are. Lengths in metres, nose towards -z. */
-export interface CarShape { halfLength: number; halfWidth: number; height: number; wheel: number; axles: [front: number, rear: number]; track: number; /** How far behind the middle of the car the driver sits. */ seat: number }
+export interface CarShape {
+  halfLength: number; halfWidth: number; height: number; wheel: number; axles: [front: number, rear: number]; track: number;
+  /** How far behind the middle of the car the driver sits. */
+  seat: number;
+  /** Step 12.5: where the glass is (glass.ts), how high a seated figure's feet are, and how far back the rear seats are (null: none). */
+  glass: Glass;
+  sit: number;
+  rear: number | null;
+}
+
+/** The rear seats sit this far behind the front ones, when the glasshouse reaches that far back. */
+const REAR_ROW = 0.85;
 
 /** One wheel on its own, centred, with its axle along x: `r` its radius, `half` half its width. */
 function wheelModel(r: number, half = TYRE_HALF): THREE.BufferGeometry {
@@ -142,6 +155,9 @@ function carModel(body: Body, wheels = true, bar = false): THREE.BufferGeometry 
   s.face([waist, a[1], a[0]], [-waist, a[1], a[0]], [-roof, b[1], b[0]], [roof, b[1], b[0]], GLASS);
   s.face([roof, b[1], b[0]], [-roof, b[1], b[0]], [-roof, c[1], c[0]], [roof, c[1], c[0]], PAINT);
   s.face([roof, c[1], c[0]], [-roof, c[1], c[0]], [-waist, d[1], d[0]], [waist, d[1], d[0]], GLASS);
+  // Step 12.5: a dark floor across the foot of the glasshouse, the inside seen through the glass of a real car.
+  const floor = Math.max(a[1], d[1]) + 0.012, za = a[0] + ((floor - a[1]) / (b[1] - a[1])) * (b[0] - a[0]), zd = d[0] + ((floor - d[1]) / (c[1] - d[1])) * (c[0] - d[0]);
+  s.face([-(waist - 0.03), floor, za], [-(waist - 0.03), floor, zd], [waist - 0.03, floor, zd], [waist - 0.03, floor, za], TRIM);
   for (const side of [-1, 1]) {
     const A: V3 = [side * waist, a[1], a[0]], B: V3 = [side * roof, b[1], b[0]], C: V3 = [side * roof, c[1], c[0]], D: V3 = [side * waist, d[1], d[0]];
     if (side > 0) s.face(D, A, B, C, GLASS); else s.face(A, D, C, B, GLASS);
@@ -450,6 +466,14 @@ function truckModel(t: Truck, wheels = true): THREE.BufferGeometry {
   return s.build();
 }
 
+/** Where the driver sits, the glass, and the seats, from a car's glasshouse (step 12.5). */
+function cabinOf(b: Body): Pick<CarShape, 'seat' | 'glass' | 'sit' | 'rear'> {
+  const { a, b: f, c, d, waist } = b.cabin, seat = f[0] + 0.45, rear = seat + REAR_ROW;
+  // (The door pillar, as carModel draws it.)
+  const pillar = (f[0] + c[0]) / 2 + 0.1;
+  return { seat, glass: { outline: [a, f, c, d], pillars: [[pillar - 0.06, pillar + 0.06]], half: waist }, sit: sitHeight(f[1]), rear: rear < d[0] - 0.15 ? rear : null };
+}
+
 /** A kind of vehicle drawn in code: its body with or without its wheels, one wheel by itself, and the shape the driving needs. */
 interface Drawn { model: (wheels: boolean) => THREE.BufferGeometry; wheel: () => THREE.BufferGeometry; shape: CarShape }
 /** By body number: the cars, the minibus (which is driven, but drawn in traffic as buses are), the van and the trucks. */
@@ -459,14 +483,17 @@ for (const [key, b] of Object.entries(BODIES)) {
   DRAWN[body] = {
     model: (wheels) => carModel(b, wheels, body === 0),
     wheel: () => wheelModel(b.wheel),
-    shape: { halfLength, halfWidth, height, wheel: b.wheel, axles: b.axles, track: b.sections[2][1] - WHEEL_INSET, seat: b.cabin.b[0] + 0.45 },
+    shape: { halfLength, halfWidth, height, wheel: b.wheel, axles: b.axles, track: b.sections[2][1] - WHEEL_INSET, ...cabinOf(b) },
   };
 }
 /** A coach's or truck's tyre: half its width, and how far in from the side its middle is. */
 const COACH_TYRE = 0.15, COACH_INSET = 0.143;
 const coachShape = (body: number, c: Coach, seat: number): CarShape => {
   const [halfLength, halfWidth, height] = CAR_SIZE[body];
-  return { halfLength, halfWidth, height, wheel: c.wheel, axles: c.axles, track: c.half - COACH_INSET, seat };
+  // The glass: from the windscreen to the last window, between the foot and the top of the windows.
+  const front = c.nose + (c.bonnet ? c.bonnet[0] : 0), back = c.cab ? c.tail : c.glass[1];
+  const glass: Glass = { outline: [[front, c.waist], [front, c.head], [back, c.head], [back, c.waist]], half: c.half };
+  return { halfLength, halfWidth, height, wheel: c.wheel, axles: c.axles, track: c.half - COACH_INSET, seat, glass, sit: Math.max(c.floor, sitHeight(c.head)), rear: c.cab ? null : seat + 1.0 };
 };
 DRAWN[BODY_MINIBUS] = { model: (wheels) => coachModel(COACHES[1], wheels), wheel: () => wheelModel(COACHES[1].wheel, COACH_TYRE), shape: coachShape(BODY_MINIBUS, COACHES[1], -1.6) };
 DRAWN[BODY_VAN] = { model: (wheels) => coachModel(VAN, wheels), wheel: () => wheelModel(VAN.wheel, COACH_TYRE), shape: coachShape(BODY_VAN, VAN, -0.95) };
@@ -589,8 +616,14 @@ function carMaterial(plates: THREE.Texture, live = false, columns = PLATE_COLUMN
   // A bus's signs are lit from inside, day and night.
   if (lit_) glow = glow.add(sheet.mul(isPlate).mul(1.5));
   m.emissiveNode = glow;
-  return lit(m, color);
+  lit(m, color);
+  // Step 12.5: a real car's glass is drawn by its glass layer, and through it shows the dark inside.
+  if (live) openUp(m, isGlass);
+  return m;
 }
+
+/** 1 where a car drawn in code has glass (its colours say so), as in carMaterial. */
+const glassOf = (): Node => step(0.45, paint.a).mul(step(0.75, paint.a).oneMinus());
 
 /**
  * The wheels of the cars in traffic, each one a copy that rolls and steers by itself (step 8.7).
@@ -628,6 +661,8 @@ export class Cars {
   /** Parked cars that have been driven away: they are no longer drawn where they stood. */
   private readonly gone = new Set<string>();
   private readonly liveMaterial: THREE.Material;
+  /** Step 12.5: the see-through glass of a real car drawn in code. */
+  private readonly liveGlass: THREE.Material;
   /** The material of a minibus that is driven: the buses' own, with their signs (made with them, in addBuses). */
   private liveBusMaterial: THREE.Material | null = null;
   private readonly wheelMaterial: THREE.Material;
@@ -644,6 +679,7 @@ export class Cars {
     const plates = platePicture();
     const material = carMaterial(plates);
     this.liveMaterial = carMaterial(plates, true);
+    this.liveGlass = glassLayer(glassOf());
     const wheelMaterial = wheelPoolMaterial();
     // Every kind drawn in code, by body number (the arrays have gaps: the buses' pools come with addBuses).
     this.pools = []; this.liveBodies = []; this.wheels = []; this.moving = []; this.movingWheels = [];
@@ -779,6 +815,7 @@ export class Cars {
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, isBus(body) && this.liveBusMaterial ? this.liveBusMaterial : this.liveMaterial);
     mesh.castShadow = mesh.receiveShadow = true;
+    mesh.add(new THREE.Mesh(g, this.liveGlass));
     const wheels = [0, 1, 2, 3].map(() => {
       const w = new THREE.Mesh(this.wheels[body], this.wheelMaterial);
       w.castShadow = true;
@@ -790,6 +827,12 @@ export class Cars {
   /** What the cars from model files reflect, from now on (streetEnvironment.ts). */
   setEnvironment(environment: THREE.Texture): void {
     for (const m of this.models.values()) m.setEnvironment(environment);
+  }
+
+  /** The body number of the car made from the model file in public/vehicles/<id>, or null when there is none. */
+  bodyNamed(id: string): number | null {
+    for (const [body, m] of this.models) if (m.model.id === id) return body;
+    return null;
   }
 
   /** Whether any car is made from a model file. */

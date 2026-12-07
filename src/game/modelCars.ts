@@ -7,6 +7,7 @@
 // the same place the drawn cars keep it, so Cars.setLamps serves both.
 import * as THREE from 'three/webgpu';
 import { abs, dot, float, max, min, mix, positionGeometry, step, texture, uv, varying, vec3 } from 'three/tsl';
+import { glassLayer, openUp } from './glass.ts';
 import { ib } from './instancing.ts';
 import { lit } from './light.ts';
 import type { LampArea, VehicleModel } from './vehicles.ts';
@@ -168,18 +169,28 @@ export class ModelCar {
   readonly parked: Fleet;
   readonly moving: Fleet;
   private readonly material: THREE.MeshStandardNodeMaterial;
+  /** Step 12.5: the one driven, or any other real one, has see-through glass where vehicle.json says its windows are. */
+  private readonly liveMaterial: THREE.MeshStandardNodeMaterial;
+  private readonly liveGlass: THREE.MeshStandardNodeMaterial | null;
 
   constructor(scene: THREE.Scene, model: VehicleModel, environment: THREE.Texture | null) {
     this.model = model;
     this.material = material(model, environment);
+    const glass = model.config.glass;
+    this.liveMaterial = glass ? material(model, environment) : this.material;
+    if (glass) openUp(this.liveMaterial, glass);
+    this.liveGlass = glass ? glassLayer(glass, environment) : null;
     this.parked = new Fleet(model, this.material, 96);
     this.moving = new Fleet(model, this.material, 16);
     for (const mesh of [...this.parked.meshes, ...this.moving.meshes]) scene.add(mesh);
   }
 
   setEnvironment(environment: THREE.Texture): void {
-    this.material.envMap = environment;
-    this.material.needsUpdate = true;
+    for (const m of [this.material, this.liveMaterial, this.liveGlass]) {
+      if (!m) continue;
+      m.envMap = environment;
+      m.needsUpdate = true;
+    }
   }
 
   /** The body and the four wheels (front left, front right, back left, back right) of one to drive, each drawn by itself. */
@@ -191,8 +202,15 @@ export class ModelCar {
       return mesh;
     };
     const body = one(this.model.shell);
+    body.material = this.liveMaterial;
     // Its colours are in its pictures: no paint number to change (see Cars.paintable).
     body.geometry.userData.picture = true;
+    if (this.liveGlass) {
+      const glass = new THREE.InstancedMesh(body.geometry, this.liveGlass, 1);
+      glass.setMatrixAt(0, M.identity());
+      glass.frustumCulled = false;
+      body.add(glass);
+    }
     const m = this.model;
     return { body, wheels: [one(m.left), one(m.right), one(m.left), one(m.right)] };
   }

@@ -4,7 +4,10 @@
 // Open /tools/vehicle.html?vehicle=<folder name>.
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { Cars } from '../src/game/cars.ts';
+import { CAR_SHAPES, Cars } from '../src/game/cars.ts';
+import { STAND_IN, loadFigure } from '../src/game/figure/load.ts';
+import type { Figure } from '../src/game/figure/load.ts';
+import { tuckLegs } from '../src/game/figure/humanoid.ts';
 import { StreetEnvironment } from '../src/game/streetEnvironment.ts';
 import { loadVehicles } from '../src/game/vehicles.ts';
 
@@ -80,7 +83,24 @@ async function start(): Promise<void> {
   };
   night.addEventListener('change', lamps);
   brake.addEventListener('change', lamps);
-  Object.assign(window, { check: { v, scene, camera, renderer, orbit, wheels } });
+  // Step 12.5: people in the seats, seen through the glass: the driver, the front passenger and, where there are rear seats, two behind.
+  const shape = CAR_SHAPES[v.body], seated: Figure[] = [];
+  const seats = $<HTMLInputElement>('seats');
+  const sit = async (): Promise<void> => {
+    if (seated.length) { for (const f of seated) f.object.visible = seats.checked; return; }
+    const places: [number, number][] = [[-0.36, shape.seat], [0.36, shape.seat]];
+    if (shape.rear !== null) places.push([-0.36, shape.rear], [0.36, shape.rear]);
+    for (const [x, z] of places) {
+      const f = await loadFigure(STAND_IN);
+      f.object.position.set(x, shape.sit, z);
+      f.animator.hold('drive', 0);
+      scene.add(f.object);
+      seated.push(f);
+    }
+  };
+  seats.addEventListener('change', () => { void sit(); });
+  if (seats.checked) void sit();
+  Object.assign(window, { check: { v, scene, camera, renderer, orbit, wheels, shape, seated } });
   const timer = new THREE.Timer();
   let time = 0, turned = 0;
   const q = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
@@ -96,6 +116,7 @@ async function start(): Promise<void> {
       if (apart.checked) w.position.x += (i % 2 ? 1 : -1) * 1.2;
       w.quaternion.setFromAxisAngle(Y, i < 2 ? -lock : 0).multiply(q.setFromAxisAngle(X, -turned));
     });
+    for (const f of seated) { f.animator.update(dt, { speed: 0, running: false, grounded: true, verticalSpeed: 0 }); tuckLegs(f.rig.humanoid, true); }
     renderer.render(scene, camera);
   });
 }

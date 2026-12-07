@@ -62,6 +62,11 @@ export class Pistol {
    * the bullet's line meets the car as drawn, or null when it passes the car by. Undefined for anything that is not a car.
    */
   surface: ((collider: Collider, from: THREE.Vector3, direction: THREE.Vector3, reach: number) => { distance: number; normal: THREE.Vector3 } | null | undefined) | null = null;
+  /**
+   * Set by the game (step 12.5): a bullet has struck this collider at `at`, on a face turned to `normal` (game space). If that is
+   * a real car's glass, how far beyond it the bullet may still find someone sitting inside; else 0.
+   */
+  glass: ((collider: Collider, at: THREE.Vector3, normal: THREE.Vector3) => number) | null = null;
   /** Set by the game: does a bullet from `from` along `direction` meet a person within `reach` metres? If so, how far off. */
   flesh: ((from: THREE.Vector3, direction: THREE.Vector3, reach: number) => number | null) | null = null;
   /** Shots fired since the game began. */
@@ -153,8 +158,9 @@ export class Pistol {
     const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
     dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
     const origin = camera.position.clone().addScaledVector(dir, this.follow.reach);
-    const { to, hit, normal } = this.cast(origin, dir, this.character.collider);
+    const { to, hit, normal, pane } = this.cast(origin, dir, this.character.collider);
     if (hit && normal) this.mark(to, normal, hit.collider);
+    if (pane) this.mark(pane.to, pane.normal, pane.collider);
 
     // The streak and the flash, seen for a moment.
     const from = this.muzzle();
@@ -177,7 +183,7 @@ export class Pistol {
    * Where a bullet from `origin` along `dir` stops: on a wall, a car as drawn (not the plain box round it), or a
    * person (`flesh`, which hits them). `exclude` is the shooter's own collider. Used for others' shots too (step 12.2).
    */
-  cast(origin: THREE.Vector3, dir: THREE.Vector3, exclude: Collider | undefined, flesh = this.flesh): { to: THREE.Vector3; hit: { distance: number; collider: Collider } | null; normal: THREE.Vector3 | null; body: boolean } {
+  cast(origin: THREE.Vector3, dir: THREE.Vector3, exclude: Collider | undefined, flesh = this.flesh): { to: THREE.Vector3; hit: { distance: number; collider: Collider } | null; normal: THREE.Vector3 | null; body: boolean; pane: { to: THREE.Vector3; normal: THREE.Vector3; collider: Collider } | null } {
     // A car's solid box is bigger than the car: the bullet stops on the bonnet, the glass or the door it would
     // really meet, and flies on past a box whose car it misses (over the bonnet, past a corner).
     const passed = new Set<number>();
@@ -191,10 +197,14 @@ export class Pistol {
       normal = on ? on.normal : new THREE.Vector3(h.normal.x, h.normal.y, h.normal.z);
       break;
     }
-    // Somebody in the way stops it before the wall behind them.
-    const body = flesh?.(origin, dir, hit ? hit.distance : RANGE) ?? null;
+    // Somebody in the way stops it before the wall behind them; through a car's glass, somebody sitting behind it.
+    let through = 0;
+    if (hit && normal && this.glass) through = this.glass(hit.collider, origin.clone().addScaledVector(dir, hit.distance), normal);
+    const body = flesh?.(origin, dir, hit ? hit.distance + through : RANGE) ?? null;
+    // The glass it went through keeps a hole.
+    const pane = body !== null && hit && normal && body > hit.distance ? { to: origin.clone().addScaledVector(dir, hit.distance), normal, collider: hit.collider } : null;
     if (body !== null) hit = normal = null;
-    return { to: origin.clone().addScaledVector(dir, body ?? (hit ? hit.distance : RANGE)), hit, normal, body: body !== null };
+    return { to: origin.clone().addScaledVector(dir, body ?? (hit ? hit.distance : RANGE)), hit, normal, body: body !== null, pane };
   }
 
   /** Each frame, after the character has moved. `onFoot` is false in a car or getting into one. */

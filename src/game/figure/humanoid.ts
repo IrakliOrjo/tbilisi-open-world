@@ -38,6 +38,17 @@ export interface Humanoid {
 }
 
 /** The names accepted under "bones" in character.json. */
+/**
+ * Step 12.5: someone sitting in a car. The seated motion holds the shins straight down, as on a chair; in a car the floor
+ * is higher, so the feet would show under it. Through the windows the legs are out of sight anyway: while seated, the
+ * shins and feet are folded away to nothing. Call after the motion has posed the figure, each frame; `false` undoes it.
+ */
+export function tuckLegs(h: Humanoid | null, tucked: boolean): void {
+  if (!h) return;
+  const s = tucked ? 0.001 : 1;
+  for (const l of [h.left, h.right]) if (l.lowerLeg.scale.x !== s) l.lowerLeg.scale.setScalar(s);
+}
+
 export const NAMEABLE = [
   'hips', 'head',
   'leftShoulder', 'leftUpperArm', 'leftLowerArm', 'leftHand', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'leftToes',

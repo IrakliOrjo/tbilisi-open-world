@@ -7,6 +7,7 @@
 import * as THREE from 'three/webgpu';
 import { CAR_SHAPES } from './cars.ts';
 import type { Character, MoveInput } from './character.ts';
+import { tuckLegs } from './figure/humanoid.ts';
 import { Figure } from './figure/load.ts';
 import type { FollowCamera } from './followCamera.ts';
 import type { Physics } from './physics.ts';
@@ -46,6 +47,8 @@ export class Driving {
    * taken out of the traffic and handed over as a real car, its driver getting out.
    */
   traffic: ((p: THREE.Vector3, reach: number, make: boolean) => Vehicle | boolean) | null = null;
+  /** Set by the game (step 12.5): the player is getting in at the wheel of this car; whoever sits there must make room. */
+  boarding: ((car: Vehicle) => void) | null = null;
   private readonly scene: THREE.Scene;
   private readonly physics: Physics;
   private readonly world: World;
@@ -123,6 +126,7 @@ export class Driving {
     this.car = car;
     car.parked = true;
     car.abandoned = false;
+    this.boarding?.(car);
     car.setMoving(true);
     const c = this.character, p = c.position;
     c.setCarried(true);
@@ -174,6 +178,7 @@ export class Driving {
     if (!car || this.stage === 'foot') return;
     car.parked = true;
     this.character.visual.object.visible = true;
+    this.standUp();
     this.figure?.animator.hold(null, 0);
     this.character.setCarried(false);
     this.left.push(car);
@@ -194,7 +199,19 @@ export class Driving {
   }
 
   private seat(car: Vehicle): THREE.Vector3 {
-    return car.object.localToWorld(this.b.set(-0.36, 0.12, car.shape.seat));
+    return car.object.localToWorld(this.b.set(-0.36, car.shape.sit, car.shape.seat));
+  }
+
+  /** Seated, the figure leans and pitches with the car (step 12.5: it can be seen through the glass). */
+  private sitUp(car: Vehicle): void {
+    this.character.visual.object.quaternion.copy(car.object.quaternion);
+    tuckLegs(this.figure?.rig.humanoid ?? null, true);
+  }
+
+  /** Standing again: upright, with legs. */
+  private standUp(): void {
+    this.character.visual.object.rotation.set(0, -this.character.facing, 0);
+    tuckLegs(this.figure?.rig.humanoid ?? null, false);
   }
 
   /** Puts the driven car somewhere else (the number keys). */
@@ -234,11 +251,13 @@ export class Driving {
         const k = smooth((this.time - this.walk) / this.length);
         const p = this.a.copy(this.door(car, this.side)).lerp(this.seat(car), k);
         c.carry(dt, p.x, p.y, p.z, facing);
-        visual.visible = k < 0.55;
+        visual.visible = k < 0.55 || k > 0.92;
+        if (k > 0.92) this.sitUp(car);
         if (this.time >= this.walk + this.length) {
           this.stage = 'driving';
           car.parked = false;
-          visual.visible = false;
+          visual.visible = true;
+          this.sitUp(car);
           this.figure?.animator.hold('drive', 0.2);
           this.remember(car);
         }
@@ -256,12 +275,15 @@ export class Driving {
       this.follow.trail(dt, car.heading, car.speed);
       const s = this.seat(car);
       c.carry(dt, s.x, s.y, s.z, car.heading);
+      this.sitUp(car);
     } else if (car && this.stage === 'out') {
       this.canToggle = false;
       const k = smooth(this.time / this.length);
       const p = this.a.copy(this.seat(car)).lerp(this.to, k);
       c.carry(dt, p.x, p.y, p.z, car.heading);
-      visual.visible = k > 0.45;
+      // Upright again, whatever the car's lean.
+      this.standUp();
+      visual.visible = k < 0.08 || k > 0.45;
       if (this.time >= this.length) {
         visual.visible = true;
         this.figure?.animator.hold(null, 0.2);
