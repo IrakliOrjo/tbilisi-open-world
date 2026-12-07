@@ -48,6 +48,8 @@ export function pistolModel(): THREE.Group {
 export class Pistol {
   /** In the hand, as opposed to put away. */
   drawn = false;
+  /** The player has one at all (step 13.6: the police take it at an arrest, and Vano hands one back). */
+  owned = true;
   /** Rounds left in the magazine. */
   rounds = MAGAZINE;
   readonly magazine = MAGAZINE;
@@ -124,7 +126,7 @@ export class Pistol {
 
   /** Draws the pistol, or puts it away. */
   toggle(): void {
-    this.drawn = !this.drawn;
+    this.drawn = this.owned && !this.drawn;
     if (!this.drawn) this.putAway();
   }
 

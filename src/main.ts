@@ -182,6 +182,28 @@ async function start(): Promise<void> {
   health.car = (x, z) => population?.carUpon(x, z) ?? null;
 
   // ---------------------------------------------------------------- police heat (step 13.1)
+  // Step 13.6: what it costs. Arrested, the police keep the pistol with every round and a tenth of the money, and the
+  // heat is off. Killed, a twentieth goes on being patched up, and the police lose interest too.
+  const forfeit = (part: number, why: string): number => {
+    const loss = Math.floor(money.value * part);
+    if (loss > 0) money.spend(loss, why);
+    return loss;
+  };
+  health.onArrested = () => {
+    heat.set(0);
+    const loss = forfeit(0.1, 'arrested'), had = pistol.owned;
+    pistol.putAway();
+    pistol.owned = false;
+    pistol.rounds = pistol.spare = 0;
+    words.message('Patrol police', `${had ? 'Pistol and rounds kept as evidence. ' : ''}${loss > 0 ? `${loss} lari "for the paperwork". ` : ''}You are free to go.`, 9);
+    keep();
+  };
+  health.onKilled = () => {
+    heat.set(0);
+    const loss = forfeit(0.05, 'patched up');
+    if (loss > 0) words.message('Clinic', `Stitches, a drip, no questions: ${loss} lari.`, 8);
+    keep();
+  };
   const heat = new Heat();
   heat.on = params.get('police') !== '0';
   /** How far off an ordinary person makes out what the player is doing, metres; a shot is noticed from further. */
@@ -246,9 +268,6 @@ async function start(): Promise<void> {
     };
     // Arrested (step 13.3): the picture goes dark, and the player is let go at the courtyard with the heat off.
     police.onArrest = () => { const c = storyPlace('courtyard'); health.arrest({ name: 'Courtyard', x: c.x, y: c.y, heading: c.heading }); };
-    health.onArrested = () => heat.set(0);
-    // Down and out, the police lose interest too.
-    health.onKilled = () => heat.set(0);
   }
   /** Dots on the minimap for the officers. */
   const policeBlips: { x: number; y: number; colour: string }[] = [];
@@ -490,7 +509,7 @@ async function start(): Promise<void> {
     if (!playing) return;
     progress.money = money.value;
     progress.debt = money.debt;
-    progress.weapon = { has: progress.weapon.has, rounds: pistol.rounds, spare: pistol.spare };
+    progress.weapon = { has: pistol.owned, rounds: pistol.rounds, spare: pistol.spare };
     progress.hours = Math.round(atmosphere.hours * 100) / 100;
     const now = JSON.stringify({ ...progress, savedAt: '' });
     if (now === written) return;
@@ -508,6 +527,7 @@ async function start(): Promise<void> {
   const begin = (d: SaveData): void => {
     progress = d;
     money.restore(d.money, d.debt);
+    pistol.owned = d.weapon.has;
     pistol.rounds = d.weapon.rounds;
     pistol.spare = d.weapon.spare;
     if (!params.has('t')) atmosphere.setTime(d.hours);
@@ -651,6 +671,8 @@ async function start(): Promise<void> {
   const vano = storyPlace('vano');
   markers.add({ x: vano.x, y: vano.y, colour: '#e0a84f', letter: 'V', low: true });
   const openVano = (): void => shop.open("Vano's car boot", [
+    // After an arrest (step 13.6): another pistol, free and empty.
+    ...(pistol.owned ? [] : [{ label: 'A pistol (empty)', price: 0, blocked: () => (pistol.owned ? 'You have one.' : null), buy: () => { pistol.owned = true; keep(); return 'Vano: "They took it? Here. Same model, fewer memories. Rounds you pay for."'; } }]),
     { label: `A magazine (${MAGAZINE} rounds)`, price: 50, buy: () => { pistol.spare += MAGAZINE; return `You carry ${pistol.spare} rounds.`; } },
     { label: `Five magazines (${5 * MAGAZINE} rounds)`, price: 225, buy: () => { pistol.spare += 5 * MAGAZINE; return `You carry ${pistol.spare} rounds. Vano: "Hobbies are important."`; } },
   ], 'Vano: "Cash. No receipts."');
@@ -699,7 +721,7 @@ async function start(): Promise<void> {
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
     // A patrol car's beacons (step 11.5).
     if (e.code === 'KeyB' && !e.repeat && driving.stage === 'driving' && driving.car && world.life.cars.paintable(driving.car.parts as CarParts) && world.life.cars.paintOf(driving.car.parts as CarParts) === POLICE_PAINT) driving.car.beacons = !driving.car.beacons;
-    if (e.code === 'KeyQ' && !e.repeat && driving.stage === 'foot') pistol.toggle();
+    if (e.code === 'KeyQ' && !e.repeat && driving.stage === 'foot') { if (pistol.owned) pistol.toggle(); else toast('No pistol: the police kept it. Vano has another.'); }
     if (e.code === 'KeyR' && !e.repeat) pistol.reload();
     if (e.code === 'KeyP' && !e.repeat) words.togglePhone();
     if (e.code === 'KeyK' && !e.repeat && !health.out) kakha.call();
