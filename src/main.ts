@@ -12,6 +12,9 @@ import { Mannequin } from './game/mannequin.ts';
 import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
+import { Fighters, dressFromLook, tracksuit } from './game/fighters.ts';
+import { PLAYER_PUNCH } from './game/fightSim.ts';
+import { BOARD, DOWN, FLOORED } from './game/peopleSim.ts';
 import { Health } from './game/health.ts';
 import { Money } from './game/money.ts';
 import { Minimap } from './game/minimap.ts';
@@ -129,10 +132,60 @@ async function start(): Promise<void> {
     population.solidMoved = (from, to) => pistol.rebase(from, to);
     driving.traffic = (p, reach, make) => population.takeable(p, reach, make);
   }
-  pistol.flesh = (from, direction, reach) => population?.bullet(from, direction, reach) ?? null;
-  const fists = new Fists(character, () => population?.people ?? null);
+  // People who fight back (Phase 12): they come once their model is ready; the game does not wait for them.
+  let fighters: Fighters | null = null;
+  // The nearest body on the bullet's line is the one hit: someone in a fight, or someone off the street.
+  pistol.flesh = (from, direction, reach) => {
+    const fighter = fighters?.bullet(from, direction, reach) ?? null;
+    const walker = population?.bullet(from, direction, fighter ? fighter.distance : reach) ?? null;
+    if (walker !== null) return walker;
+    fighter?.strike();
+    return fighter ? fighter.distance : null;
+  };
+  const fists = new Fists(character, () => population?.people ?? null, () => fighters);
   const health = new Health(character, driving, manifest.places, $('health-fill'), $('fade'));
   health.car = (x, z) => population?.carUpon(x, z) ?? null;
+  // About one person in four off the street hits back when punched (step 12.1): they become a fighter, in the same clothes.
+  fists.fightsBack = (w) => {
+    const people = population?.people;
+    if (!fighters || !people || w.id % 4 !== 1 || w.state === DOWN || w.state === FLOORED || w.state === BOARD || w.stop >= 0) return null;
+    const p = character.position;
+    const f = fighters.spawn('foe', w.x, w.y, Math.atan2(p.x - w.x, -p.z - w.y), dressFromLook(w.look), w.look);
+    f.fromStreet = true;
+    f.target = 'player';
+    // The punches they have already taken count.
+    f.health -= (w.punches % 3) * PLAYER_PUNCH;
+    people.remove(w);
+    return f;
+  };
+  Fighters.create(scene, physics, world).then((made) => {
+    fighters = made;
+    made.sim.onPlayerPunched = (amount, fx, fy) => {
+      const p = character.position, dx = p.x - fx, dz = p.z + fy, d = Math.hypot(dx, dz) || 1;
+      health.struck(amount, 'punch', Math.random() < 0.5 ? 'hitHead' : 'hitChest', (dx / d) * 1.4, (dz / d) * 1.4);
+    };
+    made.sim.onBlow = (x, y) => population?.people?.alarm(x, y, 7, 18);
+    if (population) population.fighters = () => made.sim.fighters;
+    (window as unknown as { game: Record<string, unknown> }).game.fighters = made;
+    // ?test=fight: three of Rezo's men come at you from a little way ahead (the check for step 12.1).
+    if (params.get('test') === 'fight') {
+      const begin = (): void => {
+        if (!playing || world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(begin, 500); return; }
+        testFight(3);
+      };
+      begin();
+    }
+  }).catch((e) => console.warn('Nobody will fight back: the fighters could not be made ready.', e));
+  /** Puts `n` of Rezo's men about ten metres in front of the player, coming at them. */
+  const testFight = (n: number): void => {
+    if (!fighters) return;
+    const p = character.position, h = character.facing;
+    for (let k = 0; k < n; k++) {
+      const side = (k - (n - 1) / 2) * 1.6, ahead = 10 + (k % 2) * 1.5;
+      const x = p.x + Math.sin(h) * ahead + Math.cos(h) * side, y = -p.z + Math.cos(h) * ahead - Math.sin(h) * side;
+      fighters.spawn('foe', x, y, h + Math.PI, tracksuit(k * 3 + 1)).target = 'player';
+    }
+  };
   const money = new Money($('money'));
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
@@ -446,7 +499,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, testFight, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -475,6 +528,11 @@ async function start(): Promise<void> {
     if (population) population.pistolRaised = pistol.aiming && driving.stage === 'foot' ? follow.heading : null;
     population?.update(dt, camera);
     nika?.update(dt);
+    if (fighters) {
+      const onFoot = driving.stage === 'foot';
+      fighters.sim.player = onFoot ? { x: p.x, y: -p.z, z: p.y, heading: character.facing, down: health.out } : null;
+      fighters.update(dt, p.x, p.z);
+    }
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
     pistol.update(dt, driving.stage === 'foot');

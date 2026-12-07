@@ -72,6 +72,18 @@ export class Health {
     if (this.driving.stage === 'foot') this.figure?.animator.hold('die', 0.12);
   }
 
+  /**
+   * A blow (step 12.1, a punch): takes `amount` and makes the player reel with `motion` for a moment.
+   * `dx`, `dz` (game space) is the way the blow pushes them.
+   */
+  struck(amount: number, cause: string, motion: 'hitHead' | 'hitChest', dx = 0, dz = 0): void {
+    if (this.down >= 0) return;
+    this.take(amount, cause);
+    if (this.driving.stage !== 'foot') return;
+    this.character.push(dx, dz);
+    if (this.down < 0 && this.figure?.animator.has(motion)) { this.figure.animator.hold(motion, 0.07); this.stagger = 0.42; }
+  }
+
   /** Each frame, after the character and the cars have moved. */
   update(dt: number): void {
     const c = this.character, p = c.position, stage = this.driving.stage;

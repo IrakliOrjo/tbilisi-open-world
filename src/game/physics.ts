@@ -7,6 +7,11 @@ export type Collider = RAPIER.Collider;
 export class Physics {
   readonly world: RAPIER.World;
   readonly rapier = RAPIER;
+  /**
+   * Colliders that rays pass through: the people who fight (step 12.1) are solid to walk into, but a bullet is
+   * stopped by their bodies as drawn, not by the plain capsule round them, and the camera does not bump into them.
+   */
+  readonly ghosts = new Set<number>();
 
   private constructor() {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -43,14 +48,17 @@ export class Physics {
    * only the ground and buildings count, not posts, trunks, cars or furniture.
    */
   raycast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, exclude?: Collider, groundOnly = false): number | null {
+    const ghosts = this.ghosts;
     const hit = this.world.castRay(new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz }), max, true, undefined, undefined, exclude, undefined,
-      groundOnly ? (c) => c.shape.type === RAPIER.ShapeType.TriMesh : undefined);
+      groundOnly ? (c) => c.shape.type === RAPIER.ShapeType.TriMesh : ghosts.size ? (c) => !ghosts.has(c.handle) : undefined);
     return hit ? hit.timeOfImpact : null;
   }
 
   /** Like raycast, and also tells what was hit and which way its surface faces there. */
   raycastHit(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, exclude?: Collider, only?: (collider: Collider) => boolean): { distance: number; normal: { x: number; y: number; z: number }; collider: Collider } | null {
-    const hit = this.world.castRayAndGetNormal(new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz }), max, true, undefined, undefined, exclude, undefined, only);
+    const ghosts = this.ghosts;
+    const pass = ghosts.size ? (c: Collider): boolean => !ghosts.has(c.handle) && (!only || only(c)) : only;
+    const hit = this.world.castRayAndGetNormal(new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz }), max, true, undefined, undefined, exclude, undefined, pass);
     return hit ? { distance: hit.timeOfImpact, normal: hit.normal, collider: hit.collider } : null;
   }
 

@@ -22,6 +22,7 @@ import type { CarParts } from './cars.ts';
 import type { Character } from './character.ts';
 import { listAnimals } from './animal.ts';
 import { Crowd } from './crowd.ts';
+import { OUT as FIGHTER_OUT } from './fightSim.ts';
 import { gap } from './driving.ts';
 import type { Driving } from './driving.ts';
 import { randomStream } from './instancing.ts';
@@ -87,6 +88,8 @@ export class Population {
   /** The stray dogs (pets), and their drawing once the dog model has been loaded. */
   readonly strays: Strays | null;
   pack: Pack | null = null;
+  /** Set by the game: the people in a fight (step 12.1), map metres; cars stop for them as for the player, and go round those down. */
+  fighters: () => readonly { x: number; y: number; state: number }[] = () => [];
   /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
   pistolRaised: number | null = null;
   private readonly blood: Blood;
@@ -180,6 +183,7 @@ export class Population {
     // Nobody drives over someone lying in the road.
     // Nor over a driver who has left a car in the road and is still running for the sidewalk.
     // They wait for such a driver; they do not set out to go round one, as they do round a body.
+    for (const f of this.fighters()) obstacles.push(f.state === FIGHTER_OUT ? { x: f.x, y: f.y, r: 0.7, vx: 0, vy: 0 } : { x: f.x, y: f.y, r: 0.6, vx: 0, vy: 0, brief: true });
     const bystanders: Obstacle[] = [];
     if (people) for (const w of people.walkers) {
       if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });

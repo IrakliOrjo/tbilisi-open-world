@@ -30,12 +30,12 @@ type Node = any;
 const RATE = 30;
 /** People nearer than this get the fuller model and cast shadows. */
 const NEAR = 24, RANGE = 170;
-const SKIN = 0, SHIRT = 1, TROUSERS = 2, SHOES = 3, HAIR = 4, FOREARM = 5;
+export const SKIN = 0, SHIRT = 1, TROUSERS = 2, SHOES = 3, HAIR = 4, FOREARM = 5;
 
-const SHIRTS = ['#e8e6e0', '#1d1f24', '#2b3a55', '#7b1f24', '#49614a', '#c8b48a', '#8a8f98', '#d9cfc0', '#3d5a80', '#b56b3a', '#55505c', '#a33b4a', '#e0c35c', '#6f8f9b', '#2f2f33', '#c9d4dc'];
-const TROUSER_COLOURS = ['#23262d', '#2e3b55', '#3a3d42', '#5b5347', '#1b1b1d', '#4a5a73', '#6b6f76', '#3b3228', '#27364a', '#52575f', '#2a2a2e', '#7a6f5d', '#39424e', '#1f2733', '#444037', '#5f6b7a'];
-const SKINS = ['#e6c0a3', '#d2a37f', '#c08e68', '#a8744f'];
-const HAIRS = ['#17120e', '#2a1c12', '#3b2a1c', '#5a3d25', '#1f1f21', '#77705f', '#9a9588', '#231712'];
+export const SHIRTS = ['#e8e6e0', '#1d1f24', '#2b3a55', '#7b1f24', '#49614a', '#c8b48a', '#8a8f98', '#d9cfc0', '#3d5a80', '#b56b3a', '#55505c', '#a33b4a', '#e0c35c', '#6f8f9b', '#2f2f33', '#c9d4dc'];
+export const TROUSER_COLOURS = ['#23262d', '#2e3b55', '#3a3d42', '#5b5347', '#1b1b1d', '#4a5a73', '#6b6f76', '#3b3228', '#27364a', '#52575f', '#2a2a2e', '#7a6f5d', '#39424e', '#1f2733', '#444037', '#5f6b7a'];
+export const SKINS = ['#e6c0a3', '#d2a37f', '#c08e68', '#a8744f'];
+export const HAIRS = ['#17120e', '#2a1c12', '#3b2a1c', '#5a3d25', '#1f1f21', '#77705f', '#9a9588', '#231712'];
 
 interface Clip { first: number; frames: number; seconds: number; stride: number }
 /** A length of the body a bullet can strike: from `a` to `b` (where they are with the figure at rest), `r` thick, moving with one bone. */
@@ -365,7 +365,7 @@ export class Crowd {
 }
 
 /** Says which part of the body a bone belongs to: its own if it is a named one, else that of the nearest named bone above it. */
-function bodyParts(h: Humanoid | null): (bone: THREE.Bone) => number {
+export function bodyParts(h: Humanoid | null): (bone: THREE.Bone) => number {
   const named = new Map<THREE.Object3D, number>();
   if (h) {
     named.set(h.hips, TROUSERS);

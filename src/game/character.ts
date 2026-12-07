@@ -80,6 +80,12 @@ export class Character {
     this.syncVisual();
   }
 
+  /** Takes the character out of the physics world for good (a fighter cleared away). */
+  dispose(physics: Physics): void {
+    physics.world.removeCharacterController(this.controller);
+    physics.world.removeRigidBody(this.body);
+  }
+
   /** A shove (a car has run into them): this much speed, m/s, which walking then wears off. */
   push(vx: number, vz: number): void {
     this.velocity.x += vx;
