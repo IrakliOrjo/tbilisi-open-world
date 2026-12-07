@@ -11,12 +11,17 @@
 // near a lane, where cars would run through it. DOGS=0 leaves them out.
 // FIGHT=60 (step 12.6) puts a fight of three against three in the road on the busiest lane near the place every 60 simulated
 // seconds, with fists and with pistols in turn. The cars must stop for anyone standing in it and go round anyone down.
+// CHASE=2 (step 13.7) runs a chase through each place: a car that drives from lane to lane at 47 km/h with that many patrol
+// cars after it at up to 61 km/h, re-routed to it every second and a half. They are given to the traffic and to the people
+// as the game gives real cars. They are not solid here and keep to their routes whatever is in the way, so the check is
+// of everybody else: no car of the traffic may overlap another or touch a walker because of them.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusService } from '../src/game/buses.ts';
 import { FIGHTER_ROOM, FightSim, OUT as FIGHTER_OUT } from '../src/game/fightSim.ts';
 import { Nav } from '../src/game/nav.ts';
+import { Router } from '../src/game/route.ts';
 import type { NavFile } from '../src/game/nav.ts';
 import { ALIGHT, BOARD, DOWN, PeopleSim, WAIT } from '../src/game/peopleSim.ts';
 import { Strays } from '../src/game/strays.ts';
@@ -30,7 +35,7 @@ const nav = new Nav(JSON.parse(readFileSync(resolve(W, manifest.nav.file), 'utf8
 let seed = Number(process.env.SEED ?? 7);
 const random = (): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const places = manifest.places.map((p): [string, number, number] => [p.name, p.x, p.y]);
-const PANIC = Number(process.env.PANIC ?? 0), FIGHT = Number(process.env.FIGHT ?? 0);
+const PANIC = Number(process.env.PANIC ?? 0), FIGHT = Number(process.env.FIGHT ?? 0), CHASE = Number(process.env.CHASE ?? 0);
 const lanePoint = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
 /** The busiest lane near (cx, cy) that is not in a junction nor a bus lane, at least `long` metres, and its middle; null if none. */
 const busiestNear = (cx: number, cy: number, long: number, beside: boolean): { lane: number; at: number } | null => {
@@ -64,6 +69,16 @@ for (const [name, px, py] of places) {
   let nextFight = 0, began = 0, longest = 0, waited = 0;
   if (ring) nav.lanes.at(ring.lane, ring.at, lanePoint);
   let fights = 0, fightHits = 0, fightPushes = 0, fightOver = 0, firedBefore = 0, decided = -1;
+  // ---- step 13.7: a chase. The first car is the one chased.
+  const router = CHASE > 0 ? new Router(nav) : null;
+  const chase: { x: number; y: number; heading: number; v: number; way: number[] | null; next: number; plan: number; tx: number; ty: number }[] = [];
+  let chaseMetres = 0, chaseNear = 0, chaseFrames = 0;
+  if (router) for (let i = 0; i <= CHASE; i++) for (let k = 0; k < 400; k++) {
+    const at = nav.randomSpot(true, px, py, 20 + i * 30, 60 + i * 30, random, lanePoint);
+    if (!at || nav.laneJunction[at.line] >= 0) continue;
+    chase.push({ x: lanePoint.x, y: lanePoint.y, heading: Math.atan2(lanePoint.dx, lanePoint.dy), v: 0, way: null, next: 3, plan: 0, tx: lanePoint.x, ty: lanePoint.y });
+    break;
+  }
   if (process.env.NOSTEP) people.stepRound = false;
   let through = 0, uprights = 0;
   buses.update(0, px, py, 12, () => true);
@@ -154,7 +169,7 @@ for (const [name, px, py] of places) {
       if (f >= nextFight && !up.length) waited++;
       for (const q of [...fight.fighters]) if ((q.state === FIGHTER_OUT && q.since > 60) || (decided >= 0 && f - decided > 10 * 30 && q.state !== FIGHTER_OUT)) fight.remove(q);
     }
-    if (PANIC > 0 || ring) {
+    if (PANIC > 0 || ring || chase.length) {
       for (let i = people.walkers.length - 1; i >= 0; i--) if (people.walkers[i].state === DOWN && people.walkers[i].since > 60) people.remove(people.walkers[i]);
       traffic.obstacles = people.walkers.filter((w) => w.state === DOWN || people.inRoad(w)).map((w) => ({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0, brief: w.state !== DOWN }));
       // As in the game (population.ts): they wait for anyone standing in a fight, and go round anyone down.
@@ -167,6 +182,43 @@ for (const [name, px, py] of places) {
         if (who || l.until < f) leaving.splice(i, 1);
       }
       for (const a of abandoned) for (let k = -1; k <= 1; k++) traffic.obstacles.push({ x: a.x + Math.sin(a.heading) * a.reach * k, y: a.y + Math.cos(a.heading) * a.reach * k, r: 1, vx: 0, vy: 0 });
+    }
+    if (router && chase.length) {
+      const lead = chase[0], hazards = [];
+      for (let i = 0; i < chase.length; i++) {
+        const c = chase[i], toLead = Math.hypot(lead.x - c.x, lead.y - c.y);
+        if (i === 0) {
+          // On to another lane within 260 m of the place, when this one is reached or cannot be.
+          if (!c.way || Math.hypot(c.tx - c.x, c.ty - c.y) < 25 || c.next >= c.way.length - 3) for (let k = 0; k < 60; k++) {
+            if (!nav.randomSpot(true, px, py, 60, 260, random, lanePoint)) continue;
+            const way = router.find(c.x, c.y, lanePoint.x, lanePoint.y, true, c.heading)?.pts ?? null;
+            if (!way || way.length < 9) continue;
+            c.way = way; c.next = 3; c.tx = lanePoint.x; c.ty = lanePoint.y;
+            break;
+          }
+        } else if (--c.plan <= 0 || !c.way) {
+          c.plan = 45;
+          c.way = router.find(c.x, c.y, lead.x, lead.y, true, c.heading)?.pts ?? null;
+          c.next = 3;
+        }
+        // The chased car at 13 m/s; those after it at 17, and no nearer than ten metres behind.
+        c.v = i === 0 ? 13 : toLead < 10 ? 0 : Math.min(17, 13 + (toLead - 10));
+        let go = c.v * dt;
+        const way = c.way;
+        while (way && go > 0 && c.next <= way.length - 3) {
+          const dx = way[c.next] - c.x, dy = way[c.next + 1] - c.y, d = Math.hypot(dx, dy);
+          if (d > 1e-3) c.heading = Math.atan2(dx, dy);
+          if (d <= go) { c.x = way[c.next]; c.y = way[c.next + 1]; go -= d; c.next += 3; } else { c.x += (dx / d) * go; c.y += (dy / d) * go; go = 0; }
+        }
+        if (go > 0) c.v = 0;
+        const sin = Math.sin(c.heading), cos = Math.cos(c.heading);
+        // As the game gives a real car (population.ts): three discs along its length to the traffic, a box to the people.
+        for (let k = -1; k <= 1; k++) traffic.obstacles.push({ x: c.x + sin * 1.6 * k, y: c.y + cos * 1.6 * k, r: 1, vx: sin * c.v, vy: cos * c.v });
+        if (c.v > 1.5) hazards.push({ x: c.x, y: c.y, heading: c.heading, speed: c.v, halfLength: 2.25, halfWidth: 0.9, others: i > 0 });
+        if (i === 0) chaseMetres += c.v * dt; else { chaseFrames++; if (toLead < 30) chaseNear++; }
+      }
+      people.hazards = hazards;
+      strays.dangers = hazards;
     }
     // As in the game: nobody drives round something over the people a bus has let off on an island.
     traffic.bystanders = people.walkers.filter((w) => w.state === ALIGHT || w.state === BOARD).map((w) => ({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 }));
@@ -262,6 +314,7 @@ for (const [name, px, py] of places) {
   console.log(`${''.padEnd(24)} walkers inside one another ${(100 * through / Math.max(1, uprights)).toFixed(2)}% of the time${people.stepRound ? '' : ' (stepping round switched off)'}`);
   if (DOGS > 0) console.log(`${''.padEnd(24)} dogs: ${dogsPut} put down, ${strays.dogs.length} at the end · in the road ${dogsInRoad} (nearest ${nearestLane.toFixed(1)} m from a lane's middle) · walkers inside a dog ${(100 * intoDogs / Math.max(1, dogLooks)).toFixed(2)}% of the time · frightened ${strays.frightened}, gone after it ${strays.left}`);
   if (people.knocked > 0) console.log(`${''.padEnd(24)} knocked down by traffic cars: ${people.knocked}, of whom ${people.killed} did not get up`);
+  if (chase.length) console.log(`${''.padEnd(24)} chase: ${chase.length - 1} patrol cars after one car for ${(chaseMetres / 1000).toFixed(1)} km, within 30 m of it ${(100 * chaseNear / Math.max(1, chaseFrames)).toFixed(0)}% of the time; people the chase cars knocked down ${people.knocked}, of whom ${people.killed} did not get up`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} fright: a shot every ${PANIC} s; ${people.frightened} people set running, ${(100 * running / Math.max(1, wn)).toFixed(1)}% of walkers running at any time; ${people.fallen} fell, cars drove over a body ${over} times`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} drivers: ${fled} cars struck on the move sped off (${(100 * fleeing / Math.max(1, n)).toFixed(1)}% of cars hurrying at any time); ${drivers} left their cars standing in the road and ran`);
   if (ring) console.log(`${''.padEnd(24)} fight in the road (lane ${ring.lane}): ${fights} fights, ${fight.thrown} punches thrown, ${fight.landed} landed, ${fight.fired} shots, ${fight.downed} fighters down · cars ran into someone standing in a fight ${fightHits} times (and crept into one, pushing him aside, ${fightPushes} times), drove over someone down ${fightOver} times · the longest fight ${longest.toFixed(0)} s; a fight that was due waited ${(waited / 30).toFixed(0)} s in all for the cars to clear the spot`);
@@ -289,7 +342,7 @@ const overlap = (A: Box, B: Box): boolean => {
 };
 const spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
 for (const [name, cx, cy] of places) {
-  if (FIGHT > 0) break;
+  if (FIGHT > 0 || CHASE > 0) break;
   const busiest = busiestNear(cx, cy, 70, true);
   if (!busiest) continue;
   seed = 11;

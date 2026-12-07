@@ -549,6 +549,20 @@ export class Police {
         this.chasers.splice(i, 1);
         continue;
       }
+      // Left a long way behind, or where the ground is no longer loaded: taken away. Left by its crew for good: it stands where it is.
+      if (d > 330 || (d > 120 && !streets.ready(x, y))) {
+        for (const f of aboard) fighters.remove(f);
+        streets.scrap(car);
+        for (const q of this.officers) if (q.ride === c) q.ride = null;
+        this.chasers.splice(i, 1);
+        this.carWait = Math.min(this.carWait, 2);
+        continue;
+      }
+      if (!aboard.length && !this.officers.some((q) => q.ride === c)) {
+        car.pilot = null; car.parked = true; car.abandoned = true;
+        this.chasers.splice(i, 1);
+        continue;
+      }
       c.settle -= dt;
       // A knock against the player's car, counted.
       c.rammed -= dt;
@@ -571,7 +585,7 @@ export class Police {
       }
       car.pilot = this.pedals(c, dt, p, level, d);
       // Stuck for good where nobody is looking, or gone a long way off (the way round a divided avenue): taken away, and another is sent.
-      if ((c.jams >= 4 || (level >= 2 && d > 250)) && this.hidden(x, y)) {
+      if (((c.jams >= 4 || (level >= 2 && d > 250)) && this.hidden(x, y))) {
         for (const f of crew) fighters.remove(f);
         streets.scrap(car);
         for (const q of this.officers) if (q.ride === c) q.ride = null;
@@ -658,6 +672,14 @@ export class Police {
     if (pushing) c.pushing -= dt;
     // (Pushing on: only something right against the bumper stops it, and then the backing out below takes over.)
     if (hit !== null && !(ram && d < look + 4)) want = Math.min(want, pushing ? Math.max(hit < 0.8 ? 0 : 4.5, (hit - 2.2) * 1.3) : Math.max(0, hit - 2.2) * 1.3);
+    // People on foot in its way (step 13.7): it brakes for them as for a car standing there.
+    for (const w of this.people.walkers) {
+      const rx = w.x - x, ry = w.y - y;
+      if (Math.abs(rx) > 40 || Math.abs(ry) > 40 || w.state === DOWN) continue;
+      const along = rx * sin + ry * cos - L, across = rx * cos - ry * sin;
+      if (along < -0.5 || along > look || Math.abs(across) > car.shape.halfWidth + 0.9) continue;
+      want = Math.min(want, Math.max(0, along - 2) * 1.3);
+    }
     // ---- the traffic: how far ahead the first car is in a strip `off` metres to the right of this car's line
     const W = car.shape.halfWidth, traffic = streets.traffic();
     let slowest = 0;
