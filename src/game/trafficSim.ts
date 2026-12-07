@@ -24,6 +24,8 @@ const WHEELBASE = [2.75, 2.5, 2.84, 5.9, 3.75];
 export const BODY_BUS = 3, BODY_MINIBUS = 4;
 /** The body number of the first car made from a model file (public/vehicles, vehicles.ts); the next ones follow. */
 export const BODY_MODEL = 5;
+/** The paint number that makes a saloon (body 0) a patrol car (step 11.5); one saloon in POLICE_SHARE is one. */
+export const POLICE_PAINT = 12, POLICE_SHARE = 80;
 export const isBus = (body: number): boolean => body === BODY_BUS || body === BODY_MINIBUS;
 /** How hard each body pulls away, m/s². */
 const PULL = [1.9, 1.9, 1.9, 1.15, 1.5];
@@ -254,6 +256,8 @@ export class TrafficSim {
       if (r >= edge) { car.body = m.body; break; }
     }
     car.paint = Math.floor(this.random() * 9);
+    // A patrol car now and then, out of the draw that made it a saloon (the random sequence is as it was).
+    if (car.body === 0 && r < 0.45 / POLICE_SHARE) car.paint = POLICE_PAINT;
     car.plate = Math.floor(this.random() * 16);
     car.keen = 0.82 + this.random() * 0.26;
     return this.add(car, lane, s);

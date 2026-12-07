@@ -135,6 +135,8 @@ export class Vehicle {
   readonly parts: VehicleParts;
   /** How this kind drives (step 11.2). */
   readonly handling: Handling;
+  /** Step 11.5: a patrol car's beacons are flashing (B at the wheel of one). */
+  beacons = false;
   /** Step 11.4: what shape the car is in, from 1 (sound) to 0 (the engine has died). */
   condition = 1;
   /** Which tyres are flat: front left, front right, back left, back right. */

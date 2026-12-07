@@ -379,8 +379,9 @@ export class Population {
   private headlamps(p: THREE.Vector3): void {
     const night = nightAmount.value as number, strength = Math.min(1, Math.max(0, (night - 0.3) / 0.25));
     const d = this.driving, cars = this.world.life.cars, driven = d.stage === 'driving' ? d.car : null;
-    for (const car of d.left) cars.setLamps(car.parts as CarParts, false, false);
-    if (d.car) cars.setLamps(d.car.parts as CarParts, driven !== null && night > 0.3, false);
+    // A patrol car keeps its beacons going whether anyone is in it or not.
+    for (const car of d.left) cars.setLamps(car.parts as CarParts, false, false, car.beacons);
+    if (d.car) cars.setLamps(d.car.parts as CarParts, driven !== null && night > 0.3, false, d.car.beacons);
     let n = 0;
     if (strength > 0 && driven) {
       const f = this.forward.set(0, 0, -1).applyQuaternion(driven.object.quaternion), o = driven.object.position;

@@ -4,13 +4,14 @@
 // Step 6.1 adds the car you drive: the same body with its wheels as separate
 // parts, so they can turn and steer.
 import * as THREE from 'three/webgpu';
-import { floor, mix, mod, normalLocal, normalize, positionLocal, step, texture, transformNormalToView, uniformArray, uv, varying, vec2, vec3 } from 'three/tsl';
+import { abs, floor, mix, mod, normalGeometry, normalLocal, normalize, positionGeometry, positionLocal, sin, step, texture, time, transformNormalToView, uniformArray, uv, varying, vec2, vec3 } from 'three/tsl';
 import { facadeLight } from './facade.ts';
 import { Pool, Shape, farness, ia, ib, paint, randomStream, rgb, tipped, turned } from './instancing.ts';
 import type { Rgba, V3 } from './instancing.ts';
 import { lit } from './light.ts';
 import { ModelCar } from './modelCars.ts';
-import { BODY_BUS } from './trafficSim.ts';
+import { BODY_BUS, POLICE_PAINT, POLICE_SHARE } from './trafficSim.ts';
+export { POLICE_PAINT } from './trafficSim.ts';
 import type { VehicleModel } from './vehicles.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
@@ -18,10 +19,12 @@ import type { VehicleModel } from './vehicles.ts';
 type Node = any;
 
 const RANGE = 280;
-// Nine car colours, then the liveries of the city's buses: blue, green, and the blue of the minibuses (BUS_PAINTS in buses.ts).
+// Nine car colours, then the liveries of the city's buses: blue, green, and the blue of the minibuses (BUS_PAINTS in buses.ts);
+// then the patrol car's (step 11.5): white, with a dark blue band along each side and a light bar on the roof.
 /** How many of PAINTS are car colours (the rest are bus liveries), and what they are called. */
 export const CAR_PAINTS = ['white', 'silver', 'grey', 'black', 'dark blue', 'dark red', 'dark green', 'beige', 'pale blue'];
-const PAINTS = ['#e9e9e6', '#b9bcc0', '#6d7074', '#17181a', '#1e2f4d', '#8e1b1b', '#23402f', '#b5a88a', '#7fa3c7', '#2a78bd', '#5c9f34', '#2e88ad'];
+const PAINTS = ['#e9e9e6', '#b9bcc0', '#6d7074', '#17181a', '#1e2f4d', '#8e1b1b', '#23402f', '#b5a88a', '#7fa3c7', '#2a78bd', '#5c9f34', '#2e88ad', '#eeeeea'];
+const BAND = new THREE.Color('#1d3c86');
 const PLATE_COLUMNS = 2, PLATE_ROWS = 8;
 
 interface Body {
@@ -52,8 +55,10 @@ const BODIES: Body[] = [
   },
 ];
 
-// The fourth colour number says what a surface is: 1 body paint, 0.5 glass, 0.1 a headlamp, 0.2 a tail lamp, 0 anything else.
+// The fourth colour number says what a surface is: 1 body paint, 0.5 glass, 0.1 a headlamp, 0.2 a tail lamp, 0.3 and 0.4 the
+// red and blue halves of a patrol car's light bar, 0 anything else.
 const PAINT: Rgba = [1, 1, 1, 1], GLASS: Rgba = [0.03, 0.04, 0.05, 0.5];
+const BEACON_RED = rgb('#5e0b0b', 0.3), BEACON_BLUE = rgb('#0b1d5e', 0.4);
 const TRIM = rgb('#1b1c1e'), TYRE = rgb('#121212'), HUB = rgb('#6f7275'), LIGHT = rgb('#e6e4d8', 0.1), RED = rgb('#7a0f0f', 0.2);
 
 /** How far the middle of a tyre sits inside the widest part of the body. */
@@ -90,8 +95,11 @@ function wheelModel(body: Body): THREE.BufferGeometry {
   return s.build();
 }
 
-/** `wheels: false` leaves the wheels out (the dark arches behind them stay), for the car that is driven. */
-function carModel(body: Body, wheels = true): THREE.BufferGeometry {
+/**
+ * `wheels: false` leaves the wheels out (the dark arches behind them stay), for the car that is driven. `bar` adds a
+ * light bar on the roof, which the shader shows only on a patrol car.
+ */
+function carModel(body: Body, wheels = true, bar = false): THREE.BufferGeometry {
   const s = new Shape(), S = body.sections;
   const SILL = 0.15;
   for (let i = 1; i < S.length; i++) {
@@ -172,6 +180,13 @@ function carModel(body: Body, wheels = true): THREE.BufferGeometry {
   s.face([0.26, py, zf - 2 * e], [-0.26, py, zf - 2 * e], [-0.26, py + 0.112, zf - 2 * e], [0.26, py + 0.112, zf - 2 * e], [1, 1, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]]);
   const ry = br + SILL + 0.04;
   s.face([-0.26, ry, zr + 2 * e], [0.26, ry, zr + 2 * e], [0.26, ry + 0.112, zr + 2 * e], [-0.26, ry + 0.112, zr + 2 * e], [1, 1, 1, 0], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  if (bar) {
+    // Across the roof a little ahead of its middle: a dark foot, and a red half on the left and a blue one on the right.
+    const { b: rb, c: rc, roof } = body.cabin, z = rb[0] + (rc[0] - rb[0]) * 0.3, y = rb[1], w = roof - 0.08;
+    s.box(-w, w, y, y + 0.04, z - 0.14, z + 0.14, TRIM);
+    s.box(-w, -0.02, y + 0.04, y + 0.13, z - 0.12, z + 0.12, BEACON_RED);
+    s.box(0.02, w, y + 0.04, y + 0.13, z - 0.12, z + 0.12, BEACON_BLUE);
+  }
   return s.build();
 }
 
@@ -416,14 +431,22 @@ function platePicture(): THREE.CanvasTexture {
  */
 function carMaterial(plates: THREE.Texture, live = false, columns = PLATE_COLUMNS, rows = PLATE_ROWS, lit_ = false): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
+  // A patrol car (step 11.5): its light bar is drawn; on any other car the bar is folded away to nothing.
+  const isPolice: Node = step(POLICE_PAINT - 0.5, ib.y).mul(step(ib.y, POLICE_PAINT + 0.5));
+  const isRed: Node = step(0.27, paint.a).mul(step(paint.a, 0.35)), isBlue: Node = step(0.35, paint.a).mul(step(paint.a, 0.45));
+  const local: Node = positionLocal.mul(isRed.add(isBlue).mul(isPolice.oneMinus()).oneMinus());
   if (!live) {
     const shown: Node = step(farness(), RANGE);
-    m.positionNode = ia.xyz.add(turned(tipped(positionLocal, ib.x), ia.w).mul(shown));
+    m.positionNode = ia.xyz.add(turned(tipped(local, ib.x), ia.w).mul(shown));
     m.normalNode = transformNormalToView(normalize(varying(turned(tipped(normalLocal, ib.x), ia.w))));
-  }
-  const isPaint: Node = step(0.75, paint.a), isGlass: Node = step(0.25, paint.a).mul(isPaint.oneMinus()), isPlate: Node = step(0, uv().x);
+  } else m.positionNode = local;
+  const isPaint: Node = step(0.75, paint.a), isGlass: Node = step(0.45, paint.a).mul(isPaint.oneMinus()), isPlate: Node = step(0, uv().x);
   const paints = uniformArray(PAINTS.map((p) => new THREE.Color(p)));
-  const coat: Node = (paints as Node).element(ib.y.add(0.5).toInt());
+  let coat: Node = (paints as Node).element(ib.y.add(0.5).toInt());
+  // The patrol car's band: along both sides, between the sill and the windows. (The car's own shape: positionLocal
+  // is where the copy stands once it has been placed.)
+  const side: Node = varying(abs(normalGeometry.x)), height: Node = varying(positionGeometry.y);
+  coat = mix(coat, vec3(BAND.r, BAND.g, BAND.b), isPolice.mul(step(0.6, side)).mul(step(0.5, height)).mul(step(height, 0.7)));
   const n: Node = ib.z.add(0.5).floor();
   const plateUv: Node = vec2(uv().x.add(mod(n, columns)).div(columns), uv().y.add(floor(n.div(columns))).div(rows));
   let color: Node = mix(paint.rgb, coat, isPaint);
@@ -435,8 +458,14 @@ function carMaterial(plates: THREE.Texture, live = false, columns = PLATE_COLUMN
   m.roughnessNode = mix(mix(0.75, 0.32, isPaint), 0.08, isGlass);
   // Lamps: white at the nose when the lights are on; red at the tail, brighter under braking.
   const isHead: Node = step(0.05, paint.a).mul(step(paint.a, 0.15)), isTail: Node = step(0.15, paint.a).mul(step(paint.a, 0.25));
-  const braking: Node = step(1.5, ib.w), lightsOn: Node = step(0.5, ib.w.sub(braking.mul(2)));
+  // ib.w: 1 lights on, plus 2 braking, plus 4 the beacons flashing.
+  const flashing: Node = step(3.5, ib.w), lamps: Node = ib.w.sub(flashing.mul(4));
+  const braking: Node = step(1.5, lamps), lightsOn: Node = step(0.5, lamps.sub(braking.mul(2)));
   let glow: Node = vec3(1, 0.93, 0.78).mul(isHead.mul(lightsOn).mul(2.6)).add(vec3(1, 0.04, 0.02).mul(isTail.mul(lightsOn.mul(0.55).add(braking.mul(2.4)))));
+  // The beacons: red and blue in turn, a double flash each, about twice a second.
+  const beat: Node = sin(time.mul(Math.PI * 2 * 2.1)), flick: Node = step(0, sin(time.mul(Math.PI * 2 * 8.4)));
+  glow = glow.add(vec3(1, 0.02, 0.01).mul(isRed.mul(step(0, beat)).mul(flick).mul(flashing).mul(3)));
+  glow = glow.add(vec3(0.02, 0.12, 1).mul(isBlue.mul(step(beat, 0)).mul(flick).mul(flashing).mul(3.5)));
   // A bus's signs are lit from inside, day and night.
   if (lit_) glow = glow.add(sheet.mul(isPlate).mul(1.5));
   m.emissiveNode = glow;
@@ -490,11 +519,11 @@ export class Cars {
   constructor(scene: THREE.Scene, vehicles: readonly VehicleModel[] = [], environment: THREE.Texture | null = null) {
     const plates = platePicture();
     const material = carMaterial(plates);
-    const models = BODIES.map((b) => carModel(b));
+    const models = BODIES.map((b, i) => carModel(b, true, i === 0));
     this.pools = models.map((model) => new Pool(model, material, 1400, true));
     models.forEach((model, n) => this.addShape(model, n));
     this.liveMaterial = carMaterial(plates, true);
-    this.liveBodies = BODIES.map((b) => carModel(b, false));
+    this.liveBodies = BODIES.map((b, i) => carModel(b, false, i === 0));
     this.wheels = BODIES.map(wheelModel);
     // Cars in traffic are drawn without wheels, and their wheels apart, so that they turn.
     this.moving = this.liveBodies.map((model) => new Pool(model, material, 96, true));
@@ -517,11 +546,12 @@ export class Cars {
    * and only where it has room: the same ones every time the tile arrives. Changes the body numbers in `cars`.
    */
   adopt(cars: number[]): void {
-    if (!this.models.size) return;
     for (let i = 0; i + 6 < cars.length; i += 7) {
       if (cars[i + 5] >= BODY_BUS) continue;
       // A number in 0..1 that belongs to this spot.
       const h = Math.abs(Math.sin(cars[i] * 12.9898 + cars[i + 1] * 78.233) * 43758.5453) % 1;
+      // A few saloons are patrol cars (step 11.5): taken from the far end of the same number, so the model cars stay where they were.
+      if (cars[i + 5] === 0 && h > 1 - 1 / POLICE_SHARE) { cars[i + 6] = POLICE_PAINT; continue; }
       let edge = 0;
       for (const { model } of this.models.values()) {
         edge += model.config.share;
@@ -656,9 +686,10 @@ export class Cars {
     ib.needsUpdate = true;
   }
 
-  /** Turns the lamps of a car made by `makeLive` on or off, and its brake lights. */
-  setLamps(parts: CarParts, on: boolean, braking: boolean): void {
-    const ib = (parts.body.geometry as THREE.BufferGeometry).getAttribute('ib') as THREE.InstancedBufferAttribute, lamps = (on ? 1 : 0) + (braking ? 2 : 0);
+  /** Turns the lamps of a car made by `makeLive` on or off, its brake lights, and a patrol car's beacons. */
+  setLamps(parts: CarParts, on: boolean, braking: boolean, beacons = false): void {
+    const g = parts.body.geometry as THREE.BufferGeometry, ib = g.getAttribute('ib') as THREE.InstancedBufferAttribute;
+    const lamps = (on ? 1 : 0) + (braking ? 2 : 0) + (beacons && !g.userData.picture ? 4 : 0);
     if (ib.getW(0) === lamps) return;
     ib.setW(0, lamps);
     ib.needsUpdate = true;

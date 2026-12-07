@@ -22,7 +22,7 @@ import { Shop } from './game/shop.ts';
 import { Smoke } from './game/smoke.ts';
 import { WORN } from './game/vehicle.ts';
 import type { Vehicle } from './game/vehicle.ts';
-import { CAR_PAINTS } from './game/cars.ts';
+import { CAR_PAINTS, POLICE_PAINT } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
 import { MAGAZINE } from './game/weapon.ts';
 import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
@@ -306,6 +306,8 @@ async function start(): Promise<void> {
       let next = Math.floor(Math.random() * (CAR_PAINTS.length - 1));
       if (next >= was) next++;
       world.life.cars.repaint(parts, next);
+      // A patrol car resprayed is a patrol car no more.
+      driving.car!.beacons = false;
       pistol.dropMarks(driving.car!.body.handle);
       return `Resprayed ${CAR_PAINTS[next]}.`;
     } },
@@ -342,6 +344,8 @@ async function start(): Promise<void> {
       else void identify();
     }
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
+    // A patrol car's beacons (step 11.5).
+    if (e.code === 'KeyB' && !e.repeat && driving.stage === 'driving' && driving.car && world.life.cars.paintable(driving.car.parts as CarParts) && world.life.cars.paintOf(driving.car.parts as CarParts) === POLICE_PAINT) driving.car.beacons = !driving.car.beacons;
     if (e.code === 'KeyQ' && !e.repeat && driving.stage === 'foot') pistol.toggle();
     if (e.code === 'KeyR' && !e.repeat) pistol.reload();
     if (e.code === 'KeyP' && !e.repeat) words.togglePhone();
