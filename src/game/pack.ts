@@ -21,8 +21,9 @@ import { lit } from './light.ts';
 type Node = any;
 
 /** Frames baked of each loop, and how far the head turns to look aside or bows to cower (radians). */
-const FRAMES = 48, TURN = 0.75, BOW = 0.55;
-export const AHEAD = 0, LEFT = 1, RIGHT = 2, COWER = 3;
+const FRAMES = 48, TURN = 0.75, BOW = 0.55, SLEEP = 0.85, PROUD = -0.35, GAPE = 0.4;
+export const AHEAD = 0, LEFT = 1, RIGHT = 2, COWER = 3, ASLEEP = 4, BARK = 5, WALK = 6, RUN = 7, RUN_BARK = 8;
+const LOOPS = 9;
 /** Animals nearer than this get the fuller model and cast shadows; none are drawn beyond RANGE. */
 const NEAR = 22, RANGE = 140;
 /** Bones whose idle movement is kept: the rest stay as the model sits. */
@@ -30,8 +31,11 @@ const MOVING = /^(head|neck|jaw|tail)/i;
 /** Fur shades: the picture's colours times one of these. The first is the model as made. */
 const TINTS = ['#ffffff', '#e8d2b0', '#b9a58c', '#8f8476', '#f2e6d6', '#c49a6c', '#6e6258', '#d8c8b8'];
 
-/** One animal as the drawing needs it. Map metres; `heading` clockwise from north; `look` -1…1 to its right…left; `bow` 0…1. */
-export interface Posed { x: number; y: number; z: number; heading: number; phase: number; look: number; bow: number; looks: number }
+/**
+ * One animal as the drawing needs it. Map metres; `heading` clockwise from north; `look` -1…1 to its right…left; `bow`,
+ * `sleep`, `bark` 0…1; `gait` 0 still, 1 walking, 2 running; `cycle` 0…1 how far through its stride.
+ */
+export interface Posed { x: number; y: number; z: number; heading: number; phase: number; look: number; bow: number; looks: number; gait: number; cycle: number; sleep: number; bark: number }
 
 export class Pack {
   private readonly near: Pool;
@@ -71,7 +75,6 @@ export class Pack {
       frames.push(bones.map((b) => b.quaternion.clone()));
     }
     action.stop();
-    mixer.uncacheRoot(root);
     const moving = bones.map((b) => MOVING.test(b.name));
     const mean = bones.map((_, j) => {
       const sum = new THREE.Vector4(), first = frames[0][j];
@@ -79,6 +82,20 @@ export class Pack {
       return new THREE.Quaternion(sum.x, sum.y, sum.z, sum.w).normalize().invert();
     });
     const neck = bones.find((b) => /^neck1$/i.test(b.name)) ?? bones.find((b) => /neck/i.test(b.name)) ?? bones.find((b) => /head/i.test(b.name)) ?? null;
+    const jaw = bones.find((b) => /jaw|mouth/i.test(b.name)) ?? null;
+    // The walk and the run, whole (every bone), sampled the same way.
+    const sample = (c: THREE.AnimationClip | null): THREE.Quaternion[][] | null => {
+      if (!c) return null;
+      const out: THREE.Quaternion[][] = [], a = mixer.clipAction(c).play();
+      for (let f = 0; f < FRAMES; f++) {
+        mixer.setTime((f / FRAMES) * c.duration * 0.9999);
+        out.push(bones.map((b) => b.quaternion.clone()));
+      }
+      a.stop();
+      return out;
+    };
+    const walking = sample(animal.walk), running = sample(animal.run) ?? walking;
+    mixer.uncacheRoot(root);
 
     // The animal at rest: which way its nose points, how big it is and where its feet are, so it can be turned to
     // face -z (as everything in the game does), sized, and stood on the ground.
@@ -95,7 +112,7 @@ export class Pack {
     const unfit = fit.clone().invert();
 
     // ---- the poses, one row of the picture each
-    const width = bones.length * 3, rows = 1 + 4 * FRAMES, data = new Float32Array(width * rows * 4);
+    const width = bones.length * 3, rows = 1 + LOOPS * FRAMES, data = new Float32Array(width * rows * 4);
     const rootInverse = new THREE.Matrix4().copy(root.matrixWorld).invert(), m = new THREE.Matrix4();
     // Its own left, as the file has it: up × forward.
     const up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3().crossVectors(up, alongZ ? new THREE.Vector3(0, 0, ahead) : new THREE.Vector3(ahead, 0, 0));
@@ -107,13 +124,19 @@ export class Pack {
         for (let k = 0; k < 3; k++) data.set([e[k], e[4 + k], e[8 + k], e[12 + k]], (row * width + slot * 3 + k) * 4);
       });
     };
-    const pose = (f: number, lookLeft: number, down: number): void => {
+    const pose = (f: number, lookLeft: number, down: number, gape = 0, gait: THREE.Quaternion[][] | null = null): void => {
       bones.forEach((b, j) => {
         b.position.copy(restP[j]);
         b.scale.copy(restS[j]);
         b.quaternion.copy(restQ[j]);
-        if (moving[j]) b.quaternion.multiply(mean[j]).multiply(frames[f][j]);
+        if (gait) b.quaternion.copy(gait[f][j]);
+        else if (moving[j]) b.quaternion.multiply(mean[j]).multiply(frames[f][j]);
       });
+      if (jaw && gape) {
+        root.updateMatrixWorld(true);
+        jaw.parent!.getWorldQuaternion(pw);
+        jaw.quaternion.premultiply(pw).premultiply(bow.setFromAxisAngle(side, gape)).premultiply(pw.invert());
+      }
       if (neck && (lookLeft || down)) {
         // Turned about the world's up (a positive turn is to its left), bowed about its own left-right line (nose down).
         root.updateMatrixWorld(true);
@@ -124,8 +147,18 @@ export class Pack {
     };
     skeleton.pose();
     write(0);
-    for (const [loop, lookLeft, down] of [[AHEAD, 0, 0], [LEFT, TURN, 0], [RIGHT, -TURN, 0], [COWER, 0, BOW]]) {
-      for (let f = 0; f < FRAMES; f++) { pose(f, lookLeft, down); write(1 + loop * FRAMES + f); }
+    // Still: ahead, looking aside, cowering, asleep with its head down, barking with it up (the mouth opening and
+    // shutting through the loop). Moving: walking, running, running and barking.
+    const loops: [number, number, number, number, THREE.Quaternion[][] | null][] = [
+      [AHEAD, 0, 0, 0, null], [LEFT, TURN, 0, 0, null], [RIGHT, -TURN, 0, 0, null], [COWER, 0, BOW, 0, null], [ASLEEP, 0, SLEEP, 0, null],
+      [BARK, 0, PROUD, GAPE, null], [WALK, 0, 0, 0, walking], [RUN, 0, 0, 0, running], [RUN_BARK, 0, PROUD * 0.6, GAPE, running],
+    ];
+    for (const [loop, lookLeft, down, gape, gait] of loops) {
+      for (let f = 0; f < FRAMES; f++) {
+        // (A bark is two snaps of the jaw a loop.)
+        pose(f, lookLeft, down, gape * Math.max(0, Math.sin((f / FRAMES) * Math.PI * 4)), gait);
+        write(1 + loop * FRAMES + f);
+      }
     }
     skeleton.pose();
     const picture = new THREE.DataTexture(data, width, rows, THREE.RGBAFormat, THREE.FloatType);
@@ -167,10 +200,10 @@ export class Pack {
     return new Pack(scene, near, far, packMaterial(picture, animal.map), clip.duration);
   }
 
-  /** The first row of a loop, and which frame of it now. */
+  /** The row of a loop for now: by the time for a still pose, by how far through its stride for a moving one. */
   private row(loop: number, a: Posed, time: number): number {
-    const t = (time + a.phase) / this.loop;
-    return 1 + loop * FRAMES + Math.floor((t - Math.floor(t)) * FRAMES);
+    const t = loop >= WALK ? a.cycle : (time + a.phase) / this.loop;
+    return 1 + loop * FRAMES + Math.min(FRAMES - 1, Math.floor((t - Math.floor(t)) * FRAMES));
   }
 
   /** Draws the animals where they are this frame. `time` is seconds since the game began. */
@@ -185,8 +218,13 @@ export class Pack {
       if (d > RANGE) continue;
       this.sphere.center.set(a.x, a.z + 0.4, -a.y);
       if (!this.frustum.intersectsSphere(this.sphere)) continue;
+      // Two poses and how much of the second: the shader mixes them.
       let rowA = this.row(AHEAD, a, time), rowB = rowA, amount = 0;
-      if (a.bow > 0.02) { rowB = this.row(COWER, a, time); amount = Math.min(1, a.bow); }
+      if (a.gait > 1.02) { rowA = this.row(RUN, a, time); rowB = this.row(a.bark > 0.02 ? RUN_BARK : WALK, a, time); amount = a.bark > 0.02 ? a.bark : Math.max(0, 2 - a.gait); }
+      else if (a.gait > 0.02) { rowB = this.row(WALK, a, time); amount = Math.min(1, a.gait); }
+      else if (a.bark > 0.02) { rowB = this.row(BARK, a, time); amount = Math.min(1, a.bark); }
+      else if (a.sleep > 0.02) { rowB = this.row(ASLEEP, a, time); amount = Math.min(1, a.sleep); }
+      else if (a.bow > 0.02) { rowB = this.row(COWER, a, time); amount = Math.min(1, a.bow); }
       else if (Math.abs(a.look) > 0.02) { rowB = this.row(a.look > 0 ? LEFT : RIGHT, a, time); amount = Math.min(1, Math.abs(a.look)); }
       (d < NEAR ? this.near : this.far).add(a.x, a.z, -a.y, -a.heading, rowA, rowB, amount, a.looks);
     }

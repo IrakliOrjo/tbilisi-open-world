@@ -8,7 +8,7 @@ import { viewer } from './instancing.ts';
 import { Lamps } from './lamps.ts';
 import { LampField } from './light.ts';
 import type { Collider, Physics } from './physics.ts';
-import { disposeBoards, makeBoards } from './signs.ts';
+import { PLATE, disposeBoards, makeBoards } from './signs.ts';
 import { disposePaint, makePaint } from './paint.ts';
 import { Trees, trunkRadius } from './trees.ts';
 import { loadVehicles } from './vehicles.ts';
@@ -30,6 +30,8 @@ export class StreetLife {
   /** Which parked car a box belongs to, by the box's number: x, ground, z, turn, tilt, body. */
   private readonly boxCars = new Map<number, number[]>();
   private readonly tileCars = new Map<string, string[]>();
+  /** Step 14.2: the shop doors of each tile (where a sign hangs over the street), three numbers each: x, map y, the way out. */
+  private readonly doors = new Map<string, number[]>();
 
   private constructor(scene: THREE.Scene, physics: Physics, manifest: Manifest, trees: Float32Array, lamps: Float32Array, anisotropy: number, vehicles: VehicleModel[]) {
     this.scene = scene;
@@ -93,6 +95,9 @@ export class StreetLife {
     }
     this.tileCars.set(id, here);
     this.cars.setTile(id, cars);
+    const doors: number[] = [];
+    for (const b of props.boards ?? []) if (b.k !== PLATE) doors.push(b.x, b.y, b.a);
+    this.doors.set(id, doors);
     const mesh = makeBoards(props.boards ?? [], this.anisotropy);
     if (mesh) {
       this.boards.set(id, mesh);
@@ -104,6 +109,15 @@ export class StreetLife {
       this.scene.add(paint);
     }
     return solid;
+  }
+
+  /** Shop doors within `reach` of a point (map metres): three numbers each, x, map y and the way out of the shop. */
+  doorsNear(x: number, y: number, reach: number): number[] {
+    const out: number[] = [];
+    for (const list of this.doors.values()) for (let i = 0; i < list.length; i += 3) {
+      if (Math.abs(list[i] - x) < reach && Math.abs(list[i + 1] - y) < reach) out.push(list[i], list[i + 1], list[i + 2]);
+    }
+    return out;
   }
 
   /** The parked car a solid box stands for: its kind and where it is drawn. Null for any other box. */
@@ -130,6 +144,7 @@ export class StreetLife {
     }
     this.tileCars.delete(id);
     this.cars.setTile(id, null);
+    this.doors.delete(id);
     const mesh = this.boards.get(id);
     if (mesh) {
       this.scene.remove(mesh);

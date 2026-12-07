@@ -1,33 +1,53 @@
-// Pets: the stray dogs of the sidewalks. Vake has plenty: big dogs with a tag
-// in one ear, lying or sitting by shop doors and in the yards, watching people
-// go by. Here they sit at the edge of a walkway, now and then look about,
-// turn their heads to follow someone on foot who comes close, and cower at a
-// shot or a car mounting the sidewalk. One that has been frightened is gone
-// the next time nobody is looking at it.
+// Phase 14: the stray dogs of the sidewalks. Vake has plenty: big dogs with a
+// tag in one ear, asleep by shop doors and bus stops, trotting along the
+// pavements alone or in threes, waiting at a crossing until somebody crosses
+// and going over with them, and running after a marshrutka barking.
 //
-// The dog model sits (see pack.ts): there is no walking yet, so they keep
-// their places. New ones are put down where the player cannot see, and those
-// left far behind are taken away, as with the people.
+// A dog is at rest (sitting or asleep at the edge of a walkway), on the move
+// along the walkways as the people are (nav.paths), waiting at a kerb, crossing
+// behind a person, chasing a marshrutka along the pavement, or running from a
+// shot. It never steps into the road by itself: only over a crossing, close
+// behind someone who is walking over it, so the cars are already stopping.
+// Two more dogs may follow one: they keep to its trail.
+//
+// New dogs are put down where the player cannot see, and those left far
+// behind, or frightened, are taken away unseen, as with the people.
 //
 // Nothing here draws: pack.ts does that from the positions worked out here.
 import type { Nav, Spot } from './nav.ts';
-import { PATH_CROSSING, PATH_FOOT, PATH_SIDEWALK, PATH_YARD } from './nav.ts';
+import { PATH_CROSSING, PATH_FOOT, PATH_LINK, PATH_SIDEWALK, PATH_STEPS, PATH_YARD } from './nav.ts';
 import type { Posed } from './pack.ts';
+import { DOWN, FLOORED, HURT, WALK as WALKING } from './peopleSim.ts';
+import type { Walker } from './peopleSim.ts';
+import { BODY_MINIBUS } from './trafficSim.ts';
+import type { Car } from './trafficSim.ts';
 
-/** A shot within NEAR metres makes a dog cower and leave; within HEARD it looks towards it. */
+/** A shot within NEAR metres sends a dog running; within HEARD it looks towards it. */
 const NEAR = 35, HEARD = 80;
-/** A dog watches someone on foot nearer than this, m. */
-const WATCH = 8;
-/** No two dogs (other than a pair put down together) nearer than this, and none this near a crossing or a bus stop, m. */
-const APART = 9, KERB = 6, STOP = 5;
-/** No dog nearer the middle of a lane than this, m: half a lane is about 1.6 m, and a car's mirror reaches past it. */
+/** A dog watches someone on foot nearer than this, m; one asleep wakes for someone nearer than WAKE. */
+const WATCH = 8, WAKE = 2.5;
+/** No two dogs at rest nearer than this, and none this near a crossing's kerb; dogs lie this far from a bus stop's pole, m. */
+const APART = 9, KERB = 6, STOP = [4, 7];
+/** No dog at rest nearer the middle of a lane than this, m: half a lane is about 1.6 m, and a car's mirror reaches past it. */
 const ROAD = 3;
 /** How far round a dog's head turns (radians) when it looks fully aside: as baked in pack.ts. */
 const TURN = 0.75;
+/** Paces, m/s: an amble, a trot, flat out. */
+export const AMBLE = 1.1, TROT = 2.6, RUN = 5.4;
+/** Seconds a dog waits at a kerb for someone to cross with before it goes another way. */
+const PATIENCE = 30;
+/** A marshrutka nearer than this sets a dog off; it gives up when the bus is this far ahead or after this many seconds. */
+const BUS_NEAR = 10, BUS_GONE = 28, BUS_TIME = 7;
+/** Metres between the dogs of a group along the leader's trail. */
+const GAP = 1.5;
+/** How much of the leader's trail is kept: one point every STEP metres. */
+const STEP = 0.3, TRAIL = 24;
+
+export const REST = 0, ROAM = 1, KERB_WAIT = 2, CROSS = 3, CHASE = 4, FLEE = 5;
 
 export class Stray implements Posed {
   id = 0;
-  /** Map metres; `z` the height it sits at (the walkway's, then the real ground's once the game has found it). */
+  /** Map metres; `z` the height it stands at (the walkway's, then the real ground's once the game has found it). */
   x = 0;
   y = 0;
   z = 0;
@@ -37,29 +57,89 @@ export class Stray implements Posed {
   look = 0;
   bow = 0;
   looks = 0;
+  /** 0 standing still, 1 walking, 2 running, in between when changing pace: for the drawing. */
+  gait = 0;
+  /** How far through its stride, 0–1, for the drawing. */
+  cycle = 0;
+  /** How far the real ground is above the walkway's height here (found by the game), m. */
+  lift = 0;
+  /** 0–1: lying asleep; 0–1: barking. */
+  sleep = 0;
+  bark = 0;
   /** Where it would look now (-1 fully right … 1 fully left), and seconds until it looks somewhere else. */
   want = 0;
   glance = 0;
-  /** Seconds of cowering left. */
+  /** Seconds of fright left. */
   fear = 0;
+  dangerX = 0;
+  dangerY = 0;
   /** Frightened: goes as soon as nobody is looking. */
   leaving = false;
   alive = true;
+
+  state = REST;
+  /** Asleep (at rest). */
+  asleep = false;
+  /** On the move: the walkway, which way along it (1 or -1), metres along it, and how far to the right of its line. */
+  path = -1;
+  dir = 1;
+  s = 0;
+  edge = 0;
+  speed = 0;
+  /** Seconds until it next changes its mind (gets up, lies down), or gives up waiting or chasing. */
+  timer = 0;
+  /** The crossing it is waiting to take; the person it is crossing behind; the marshrutka it is after. */
+  next = -1;
+  guide: Walker | null = null;
+  bus: Car | null = null;
+  /** The last bus that came by, chased or not: each is thought about once. */
+  seen: Car | null = null;
+  /** Followers: the dog it follows and its place behind (1, 2). Leaders: their trail, newest point last. */
+  lead: Stray | null = null;
+  rank = 0;
+  trail: number[] = [];
+  private walked = 0;
+
+  /** Metres walked, for the stride and the trail. */
+  moved(m: number): void {
+    this.walked += m;
+    this.cycle = (this.cycle + m / (this.gait > 1.5 ? 1.6 : 0.9)) % 1;
+  }
+  /** Records the trail every STEP metres walked. */
+  mark(): void {
+    const t = this.trail, n = t.length;
+    if (n >= 2 && Math.hypot(this.x - t[n - 2], this.y - t[n - 1]) < STEP) return;
+    t.push(this.x, this.y);
+    if (t.length > TRAIL * 2) t.splice(0, 2);
+  }
 }
 
 /** Someone the dogs watch (map metres). */
 export interface Passer { x: number; y: number }
 /** A car that frightens a dog it comes near (the player's): map metres, m/s. */
 export interface Danger { x: number; y: number; speed: number }
+/** Somewhere in the road a dog is, for the cars: map metres. */
+export interface DogInRoad { x: number; y: number; r: number; vx: number; vy: number; brief?: boolean }
 
 export class Strays {
   readonly dogs: Stray[] = [];
+  /** The dogs standing or lying still on the walkways, for the people to step round (kept up to date each frame). */
+  readonly still: Stray[] = [];
   /** Set each frame: the player when on foot, and the cars that frighten dogs. */
   player: Passer | null = null;
   dangers: Danger[] = [];
-  /** For the checks: dogs frightened so far, and dogs that have left after it. */
+  /** Set once by the game: the people (dogs cross behind them) and the traffic (dogs chase its marshrutkas). */
+  walkers: readonly Walker[] = [];
+  cars: readonly Car[] = [];
+  /** Set by the game: shop doors near a point, three numbers each (x, y, the way the shop faces). */
+  doors: (x: number, y: number, reach: number) => number[] = () => [];
+  /** For the checks: dogs frightened, dogs gone after it, crossings made behind somebody and alone, kerbs given up, buses chased. */
   frightened = 0;
   left = 0;
+  crossed = 0;
+  crossedAlone = 0;
+  gaveUp = 0;
+  chased = 0;
   private nextId = 1;
   private readonly nav: Nav;
   private readonly random: () => number;
@@ -79,29 +159,48 @@ export class Strays {
     }
   }
 
+  // ---------------------------------------------------------------- coming and going
+
   /** Keeps about `target` dogs around a point (map metres). `hidden` says where one may appear or go unseen. Call every frame. */
   populate(x: number, y: number, target: number, hidden: (x: number, y: number) => boolean, tries = 6): void {
     let staying = 0;
     for (let i = this.dogs.length - 1; i >= 0; i--) {
       const d = this.dogs[i], far = Math.hypot(d.x - x, d.y - y);
-      if (far > 170 || (d.leaving && far > 12 && hidden(d.x, d.y)) || (staying >= target && far > 60 && hidden(d.x, d.y))) {
+      if (d.lead) { staying++; continue; }
+      const gone = far > 170 || (d.leaving && far > 12 && hidden(d.x, d.y) && d.state !== CROSS) || (staying >= target && far > 60 && hidden(d.x, d.y) && d.state !== CROSS);
+      if (gone) {
         if (d.leaving && far <= 170) this.left++;
         this.remove(d);
       } else staying++;
     }
     for (let k = 0; k < tries && staying < target; k++) {
-      const dog = this.place(x, y, hidden);
+      const dog = this.random() < 0.45 ? this.placeResting(x, y, hidden) : this.placeRoaming(x, y, hidden);
       if (!dog) continue;
       staying++;
-      // A stray often has company.
+      // A stray often has company: lying beside it, or two more trotting after it.
       if (staying < target && this.random() < 0.3) {
-        const friend = this.make(), a = dog.heading + Math.PI / 2 + (this.random() - 0.5);
-        const r = 0.9 + this.random() * 0.5;
-        friend.x = dog.x + Math.sin(a) * r;
-        friend.y = dog.y + Math.cos(a) * r;
-        friend.z = dog.z;
-        friend.heading = dog.heading + (this.random() - 0.5) * 1.6;
-        if (hidden(friend.x, friend.y) && this.nav.fromLanes(friend.x, friend.y, friend.z, ROAD) >= ROAD) { this.dogs.push(friend); staying++; }
+        if (dog.state === REST) {
+          const friend = this.make(), a = dog.heading + Math.PI / 2 + (this.random() - 0.5);
+          const r = 0.9 + this.random() * 0.5;
+          friend.x = dog.x + Math.sin(a) * r;
+          friend.y = dog.y + Math.cos(a) * r;
+          friend.z = dog.z;
+          friend.heading = dog.heading + (this.random() - 0.5) * 1.6;
+          friend.asleep = dog.asleep || this.random() < 0.4;
+          if (hidden(friend.x, friend.y) && this.nav.fromLanes(friend.x, friend.y, friend.z, ROAD) >= ROAD) { this.dogs.push(friend); staying++; }
+        } else for (let rank = 1; rank <= 2 && staying < target; rank++) {
+          const f = this.make();
+          f.lead = dog;
+          f.rank = rank;
+          f.state = ROAM;
+          f.x = dog.x - Math.sin(dog.heading) * GAP * rank;
+          f.y = dog.y - Math.cos(dog.heading) * GAP * rank;
+          f.z = dog.z;
+          f.heading = dog.heading;
+          if (this.nav.fromLanes(f.x, f.y, f.z, ROAD) < ROAD) break;
+          this.dogs.push(f);
+          staying++;
+        }
       }
     }
   }
@@ -111,6 +210,12 @@ export class Strays {
     d.alive = false;
     const i = this.dogs.indexOf(d);
     if (i >= 0) this.dogs.splice(i, 1);
+    // Its followers go on alone, or with it if it went unseen far off.
+    for (const f of this.dogs) if (f.lead === d) {
+      f.lead = null;
+      f.rank = 0;
+      if (!this.onto(f, 6)) this.rest(f);
+    }
   }
 
   private make(): Stray {
@@ -123,52 +228,161 @@ export class Strays {
     return d;
   }
 
-  /** Puts a dog down at the edge of a walkway somewhere around (x, y), out of sight; null when the spot tried will not do. */
-  private place(x: number, y: number, hidden: (x: number, y: number) => boolean): Stray | null {
-    const nav = this.nav, at = nav.randomSpot(false, x, y, 16, 130, this.random, this.peek);
+  /** May a dog walk this walkway? (Not crossings, which are taken only behind somebody.) */
+  private walkable(path: number): boolean {
+    const k = this.nav.pathKind[path];
+    return k === PATH_SIDEWALK || k === PATH_FOOT || k === PATH_YARD || k === PATH_STEPS || k === PATH_LINK;
+  }
+
+  /**
+   * Puts a dog down at rest somewhere around (x, y), out of sight: by a shop door, near a bus stop, or at the edge
+   * of a walkway away from the road. Null when the spot tried will not do.
+   */
+  private placeResting(x: number, y: number, hidden: (x: number, y: number) => boolean): Stray | null {
+    const nav = this.nav, r = this.random, at = nav.randomSpot(false, x, y, 16, 130, r, this.peek);
     if (!at) return null;
     const kind = nav.pathKind[at.line], length = nav.paths.length[at.line];
     if (kind !== PATH_SIDEWALK && kind !== PATH_FOOT && kind !== PATH_YARD) return null;
     if (length < 4 || (this.kerb[at.line * 2] && at.s < KERB) || (this.kerb[at.line * 2 + 1] && length - at.s < KERB)) return null;
     const p = nav.paths.at(at.line, at.s, this.spot);
-    // To one side of the walkway, facing more or less across it: mostly the side away from the road (by the walls
-    // and fences), and never near enough a lane for a car to run through it.
-    const room = nav.pathRoom[at.line], out = Math.max(0, room * 0.85);
-    const road = (k: number): number => nav.fromLanes(p.x + p.dy * out * k, p.y - p.dx * out * k, p.z, 12);
-    const right = road(1), left = road(-1);
-    const side = this.random() < 0.8 ? (right >= left ? 1 : -1) : this.random() < 0.5 ? 1 : -1;
-    if ((side > 0 ? right : left) < ROAD) return null;
-    const px = p.x + p.dy * out * side, py = p.y - p.dx * out * side;
-    if (!hidden(px, py)) return null;
+    let px = 0, py = 0, heading = 0;
+    // By a shop door, facing out of it, where there is one near; else near a bus stop; else at the walkway's edge.
+    const doors = this.doors(p.x, p.y, 25), stops = nav.stops;
+    let stop = -1;
+    for (let i = 0; i < stops.length; i += 4) if (Math.hypot(stops[i] - p.x, stops[i + 1] - p.y) < 25) { stop = i; break; }
+    if (doors.length && r() < 0.7) {
+      const k = Math.floor(r() * (doors.length / 3)) * 3, a = doors[k + 2], off = 0.9 + r() * 0.5, along = (r() - 0.5) * 2.4;
+      px = doors[k] + Math.sin(a) * off + Math.cos(a) * along;
+      py = doors[k + 1] + Math.cos(a) * off - Math.sin(a) * along;
+      heading = a + (r() - 0.5) * 2.2;
+    } else if (stop >= 0 && r() < 0.6) {
+      // Along the walkway from the pole, at the back of it: the people waiting stand by the pole.
+      const near = nav.nearestPath(stops[stop], stops[stop + 1], 8, this.spot);
+      if (!near || !this.walkable(near.line)) return null;
+      const s = near.s + (r() < 0.5 ? -1 : 1) * (STOP[0] + r() * (STOP[1] - STOP[0]));
+      if (s < 0 || s > nav.paths.length[near.line]) return null;
+      const q = nav.paths.at(near.line, s, this.spot), side = this.farSide(q, nav.pathRoom[near.line] * 0.85);
+      px = q.x + q.dy * side;
+      py = q.y - q.dx * side;
+      heading = Math.atan2(-q.dy * Math.sign(side), q.dx * Math.sign(side)) + (r() - 0.5) * 1.4;
+    } else {
+      // To one side of the walkway, facing more or less across it: mostly the side away from the road (by the walls
+      // and fences).
+      const side = this.farSide(p, nav.pathRoom[at.line] * 0.85, 0.2);
+      px = p.x + p.dy * side;
+      py = p.y - p.dx * side;
+      heading = Math.atan2(-p.dy * Math.sign(side || 1), p.dx * Math.sign(side || 1)) + (r() - 0.5) * 1.4;
+    }
+    if (!hidden(px, py) || nav.fromLanes(px, py, p.z, ROAD) < ROAD) return null;
     for (const o of this.dogs) if (Math.hypot(o.x - px, o.y - py) < APART) return null;
-    const stops = nav.stops;
-    for (let i = 0; i < stops.length; i += 4) if (Math.hypot(stops[i] - px, stops[i + 1] - py) < STOP) return null;
+    for (let i = 0; i < stops.length; i += 4) if (Math.hypot(stops[i] - px, stops[i + 1] - py) < STOP[0]) return null;
     const d = this.make();
     d.x = px;
     d.y = py;
     d.z = p.z;
-    // Facing in towards the walkway (and whatever is beyond it), give or take.
-    d.heading = Math.atan2(-p.dy * side, p.dx * side) + (this.random() - 0.5) * 1.4;
+    d.heading = heading;
+    d.state = REST;
+    // In the day most lie in the sun asleep; the rest sit and watch.
+    d.asleep = r() < 0.6;
+    d.sleep = d.asleep ? 1 : 0;
+    d.timer = 30 + r() * 120;
     this.dogs.push(d);
     return d;
   }
+
+  /** Puts a dog down trotting along a walkway somewhere around (x, y), out of sight. */
+  private placeRoaming(x: number, y: number, hidden: (x: number, y: number) => boolean): Stray | null {
+    const nav = this.nav, r = this.random, at = nav.randomSpot(false, x, y, 20, 130, r, this.peek);
+    if (!at || !this.walkable(at.line) || nav.pathKind[at.line] === PATH_STEPS) return null;
+    const d = this.make();
+    d.state = ROAM;
+    d.path = at.line;
+    d.s = at.s;
+    d.dir = r() < 0.5 ? 1 : -1;
+    d.timer = 20 + r() * 90;
+    this.keepSide(d);
+    this.place(d, 1);
+    if (!hidden(d.x, d.y) || this.nav.fromLanes(d.x, d.y, d.z, ROAD) < ROAD) return null;
+    for (const o of this.dogs) if (Math.hypot(o.x - d.x, o.y - d.y) < 4) return null;
+    d.mark();
+    this.dogs.push(d);
+    return d;
+  }
+
+  /**
+   * Which side of a walkway (+ right of its line, - left; times `out`) is further from the road; `chance` of
+   * the other side anyway.
+   */
+  private farSide(p: Spot, out: number, chance = 0): number {
+    const nav = this.nav;
+    const road = (k: number): number => nav.fromLanes(p.x + p.dy * out * k, p.y - p.dx * out * k, p.z, 12);
+    const right = road(1), left = road(-1);
+    const side = right >= left ? 1 : -1;
+    return (this.random() < chance ? -side : side) * out;
+  }
+
+  /** Keeps to the half of its walkway away from the road, a little in from the edge. */
+  private keepSide(d: Stray): void {
+    const p = this.nav.paths.at(d.path, d.s, this.peek);
+    d.edge = this.farSide(p, this.nav.pathRoom[d.path] * (0.3 + this.random() * 0.35));
+  }
+
+  /** Gets a dog that has been lying or sitting onto the nearest walkway to walk on; false if there is none near. */
+  private onto(d: Stray, reach: number): boolean {
+    const near = this.nav.nearestPath(d.x, d.y, reach, this.spot);
+    if (!near || !this.walkable(near.line)) return false;
+    d.path = near.line;
+    d.s = near.s;
+    // The way it is facing, near enough.
+    d.dir = Math.sin(d.heading) * this.spot.dx + Math.cos(d.heading) * this.spot.dy >= 0 ? 1 : -1;
+    // Where it is across the walkway (it steps back onto the line from there).
+    const p = this.spot;
+    d.edge = Math.max(-1.5, Math.min(1.5, (d.x - p.x) * p.dy - (d.y - p.y) * p.dx));
+    d.state = ROAM;
+    d.asleep = false;
+    return true;
+  }
+
+  private rest(d: Stray): void {
+    d.state = REST;
+    d.speed = 0;
+    d.guide = null;
+    d.bus = null;
+    d.asleep = this.random() < 0.5;
+    d.timer = 30 + this.random() * 120;
+  }
+
+  // ---------------------------------------------------------------- what scares them
 
   /** A shot was fired here (map metres). */
   alarm(x: number, y: number): void {
     for (const d of this.dogs) {
       const far = Math.hypot(d.x - x, d.y - y);
-      if (far < NEAR) this.frighten(d, 8 + this.random() * 6);
+      if (far < NEAR) this.frighten(d, x, y, 8 + this.random() * 6);
       else if (far < HEARD && d.fear <= 0) {
+        d.asleep = false;
         d.want = this.towards(d, x, y);
         d.glance = 2 + this.random() * 2;
       }
     }
   }
 
-  private frighten(d: Stray, seconds: number): void {
+  private frighten(d: Stray, x: number, y: number, seconds: number): void {
     if (!d.leaving) this.frightened++;
     d.fear = Math.max(d.fear, seconds);
+    d.dangerX = x;
+    d.dangerY = y;
     d.leaving = true;
+    d.asleep = false;
+    d.bus = null;
+    // In the middle of a crossing it keeps going over (fast); anywhere else it runs.
+    if (d.state === CROSS || d.lead) return;
+    if (d.state === REST && !this.onto(d, 8)) return;
+    d.state = FLEE;
+    d.guide = null;
+    // Away from it.
+    const p = this.nav.paths.at(d.path, d.s, this.peek), along = (p.x - x) * p.dx + (p.y - y) * p.dy;
+    d.dir = along >= 0 ? 1 : -1;
   }
 
   /** How far round (-1 right … 1 left, as `look`) a dog has to turn its head to see a spot. */
@@ -179,24 +393,372 @@ export class Strays {
     return Math.max(-1, Math.min(1, -rel / TURN));
   }
 
-  update(dt: number): void {
-    const player = this.player, r = this.random;
-    for (const d of this.dogs) {
-      for (const c of this.dangers) if (c.speed > 3 && Math.hypot(c.x - d.x, c.y - d.y) < 7) this.frighten(d, 4 + r() * 3);
-      if (d.fear > 0) {
-        d.fear -= dt;
-        d.want = 0;
-      } else if (player && Math.hypot(player.x - d.x, player.y - d.y) < WATCH) {
-        d.want = this.towards(d, player.x, player.y);
-        d.glance = 1 + r() * 2;
-      } else if ((d.glance -= dt) <= 0) {
-        // Mostly ahead; now and then a look to one side.
-        const k = r();
-        d.want = k < 0.45 ? 0 : k < 0.72 ? 0.5 + r() * 0.5 : -(0.5 + r() * 0.5);
-        d.glance = 2.5 + r() * 6;
+  // ---------------------------------------------------------------- the way on
+
+  private ahead(d: Stray): number {
+    return d.dir > 0 ? this.nav.pathB[d.path] : this.nav.pathA[d.path];
+  }
+
+  /**
+   * Which walkway to take from the corner ahead: onward rather than back, away from danger when frightened,
+   * along a bus's way when chasing. Crossings only when `crossings`. -1 for none (turn back).
+   */
+  private choose(d: Stray, crossings: boolean, towardsX = 0, towardsY = 0, not = -1): number {
+    const nav = this.nav, P = nav.paths, node = this.ahead(d), options = nav.nodePaths[node];
+    const here = P.at(d.path, d.dir > 0 ? P.length[d.path] : 0, this.spot), hx = here.dx * d.dir, hy = here.dy * d.dir;
+    const aim = towardsX || towardsY ? Math.hypot(towardsX, towardsY) : 0;
+    let total = 0;
+    const weights: number[] = [];
+    for (const o of options) {
+      let w = 0;
+      const crossing = nav.pathKind[o] === PATH_CROSSING;
+      if (o !== d.path && o !== not && (crossing ? crossings : this.walkable(o))) {
+        w = Math.max(0.05, nav.pathWeight[o]);
+        if (crossing) w *= 0.6;
+        else if (nav.pathKind[o] === PATH_STEPS) w *= 0.4;
+        const from = nav.pathA[o] === node, there = P.at(o, from ? 0 : P.length[o], this.peek), sign = from ? 1 : -1;
+        if (aim > 0) w = Math.max(w, 0.2) * (0.02 + (((there.dx * towardsX + there.dy * towardsY) / aim * sign + 1) / 2) ** 4);
+        else w *= 0.15 + 0.85 * (((there.dx * hx + there.dy * hy) * sign + 1) / 2) ** 2;
+        const far = from ? nav.pathB[o] : nav.pathA[o];
+        if (nav.nodePaths[far].length === 1 && P.length[o] < 30) w *= 0.1;
       }
-      d.look += (d.want - d.look) * Math.min(1, 2.5 * dt);
-      d.bow += ((d.fear > 0 ? 1 : 0) - d.bow) * Math.min(1, (d.fear > 0 ? 8 : 1.5) * dt);
+      weights.push(w);
+      total += w;
     }
+    if (total <= 0) return -1;
+    let r = this.random() * total;
+    for (let i = 0; i < options.length; i++) {
+      r -= weights[i];
+      if (weights[i] > 0 && r <= 0) return options[i];
+    }
+    return -1;
+  }
+
+  /** Steps onto a walkway from the corner ahead (or turns back on the same one). */
+  private enter(d: Stray, next: number): void {
+    const nav = this.nav, node = this.ahead(d);
+    if (next < 0 || next === d.path) d.dir = -d.dir;
+    else {
+      d.dir = nav.pathA[next] === node ? 1 : -1;
+      d.path = next;
+      d.s = d.dir > 0 ? 0 : nav.paths.length[next];
+      if (nav.pathKind[next] === PATH_CROSSING) d.edge = 0;
+      else this.keepSide(d);
+    }
+  }
+
+  /** Where a dog on a walkway is, from its place on it. `snap` 1 puts it there at once; less, eases it across. */
+  private place(d: Stray, snap: number): void {
+    const p = this.nav.paths.at(d.path, d.s, this.spot);
+    // Drawn in towards the line where the walkway meets a crossing: its width there may reach over the kerb.
+    const len = this.nav.paths.length[d.path], into = Math.min(d.s, len - d.s);
+    const edge = (this.kerb[d.path * 2] && d.s < 4) || (this.kerb[d.path * 2 + 1] && len - d.s < 4) ? d.edge * Math.max(0.15, into / 4) : d.edge;
+    const tx = p.x + p.dy * edge, ty = p.y - p.dx * edge;
+    d.x += (tx - d.x) * snap;
+    d.y += (ty - d.y) * snap;
+    d.z += (p.z + d.lift - d.z) * Math.min(1, snap * 1.5);
+  }
+
+  /** Walks a dog `v` m/s along its walkway for `dt`; true when it has come to the corner at the end. */
+  private walk(d: Stray, v: number, dt: number): boolean {
+    const len = this.nav.paths.length[d.path];
+    d.speed += (v - d.speed) * Math.min(1, 3 * dt);
+    d.s += d.dir * d.speed * dt;
+    const end = d.dir > 0 ? d.s >= len : d.s <= 0;
+    if (end) d.s = d.dir > 0 ? len : 0;
+    const x = d.x, y = d.y;
+    this.place(d, Math.min(1, 6 * dt));
+    this.face(d, x, y, dt);
+    return end;
+  }
+
+  /** Turns a dog to the way it has just moved, and counts the stride. */
+  private face(d: Stray, x: number, y: number, dt: number): void {
+    const mx = d.x - x, my = d.y - y, m = Math.hypot(mx, my);
+    if (m > 0.002) {
+      const want = Math.atan2(mx, my);
+      let turn = want - d.heading;
+      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      d.heading += turn * Math.min(1, 10 * dt);
+    }
+    d.moved(m);
+    const pace = m / Math.max(dt, 1e-4);
+    d.gait += (Math.min(2, pace < 0.15 ? 0 : pace < TROT ? 1 : 1 + (pace - TROT) / (RUN - TROT)) - d.gait) * Math.min(1, 6 * dt);
+  }
+
+  // ---------------------------------------------------------------- each frame
+
+  update(dt: number): void {
+    const player = this.player;
+    this.still.length = 0;
+    // Leaders first: their followers walk their trails.
+    for (const d of this.dogs) if (!d.lead) this.think(d, dt, player);
+    for (const d of this.dogs) if (d.lead) this.follow(d, dt, player);
+    for (const d of this.dogs) {
+      d.look += (d.want - d.look) * Math.min(1, 2.5 * dt);
+      d.bow += ((d.fear > 0 && d.state === REST ? 1 : 0) - d.bow) * Math.min(1, (d.fear > 0 ? 8 : 1.5) * dt);
+      d.sleep += ((d.asleep && d.state === REST ? 1 : 0) - d.sleep) * Math.min(1, (d.asleep ? 0.8 : 4) * dt);
+      d.bark += ((d.bus || (d.lead?.bus ?? null) ? (Math.sin(d.phase * 7 + d.cycle * 6.283) > -0.2 ? 1 : 0) : 0) - d.bark) * Math.min(1, 12 * dt);
+      if (d.state === REST && d.speed < 0.05) this.still.push(d);
+    }
+  }
+
+  /** What a dog that leads (or is alone) does this frame. */
+  private think(d: Stray, dt: number, player: Passer | null): void {
+    const r = this.random, nav = this.nav;
+    for (const c of this.dangers) if (c.speed > 3 && Math.hypot(c.x - d.x, c.y - d.y) < 7) this.frighten(d, c.x, c.y, 4 + r() * 3);
+    if (d.fear > 0) d.fear -= dt;
+    // A marshrutka going by: half the dogs awake run after it, barking.
+    if (!d.bus && !d.leaving && (d.state === REST || d.state === ROAM)) {
+      for (const c of this.cars) {
+        if (c.body !== BODY_MINIBUS || c.v < 2.5 || c === d.seen || Math.abs(c.x - d.x) > BUS_NEAR || Math.abs(c.y - d.y) > BUS_NEAR) continue;
+        if (Math.hypot(c.x - d.x, c.y - d.y) > BUS_NEAR) continue;
+        d.seen = c;
+        if ((d.asleep ? 0.3 : 0.65) > r() && (d.state === ROAM || this.onto(d, 6))) {
+          d.bus = c;
+          d.state = CHASE;
+          d.timer = BUS_TIME;
+          this.chased++;
+          const p = nav.paths.at(d.path, d.s, this.peek);
+          d.dir = p.dx * Math.sin(c.heading) + p.dy * Math.cos(c.heading) >= 0 ? 1 : -1;
+        }
+        break;
+      }
+    }
+    switch (d.state) {
+      case REST: {
+        d.speed = 0;
+        d.gait += (0 - d.gait) * Math.min(1, 6 * dt);
+        if (d.asleep) {
+          d.want = 0;
+          if (player && Math.hypot(player.x - d.x, player.y - d.y) < WAKE) { d.asleep = false; d.timer = Math.max(d.timer, 6); }
+        } else if (d.fear > 0) d.want = 0;
+        else this.lookAbout(d, dt, player);
+        // In time it gets up and wanders off (not while anyone looks: a dog getting up is fine to see, but one
+        // frightened has already gone).
+        if ((d.timer -= dt) <= 0 && d.fear <= 0) {
+          if (!this.onto(d, 6)) d.timer = 20 + r() * 40;
+          else d.timer = 25 + r() * 90;
+        }
+        break;
+      }
+      case ROAM: {
+        this.lookAbout(d, dt, player);
+        if (this.walk(d, d.leaving ? TROT : AMBLE + (d.id % 3) * 0.35, dt)) {
+          const next = this.choose(d, !d.leaving);
+          // Over the road only with somebody: it waits at the kerb when someone is coming to cross or already
+          // waiting there, now and then on its own for a while; otherwise it goes on along this side.
+          const company = next >= 0 && nav.pathKind[next] === PATH_CROSSING ? this.coming(next, this.ahead(d)) : false;
+          if (next >= 0 && nav.pathKind[next] === PATH_CROSSING && (company || r() < 0.12)) {
+            d.state = KERB_WAIT;
+            d.next = next;
+            d.timer = company ? PATIENCE : 10 + r() * 12;
+          } else this.enter(d, next >= 0 && nav.pathKind[next] === PATH_CROSSING ? this.choose(d, false, 0, 0, next) : next);
+        }
+        // Time for a lie-down: at the edge of the walkway, away from the road, if no other dog is lying there.
+        if ((d.timer -= dt) <= 0 && !d.leaving) {
+          const len = nav.paths.length[d.path];
+          const nearKerb = (this.kerb[d.path * 2] && d.s < KERB) || (this.kerb[d.path * 2 + 1] && len - d.s < KERB);
+          if (nearKerb || nav.pathKind[d.path] === PATH_STEPS || this.dogs.some((o) => o !== d && !o.lead && o.state === REST && Math.hypot(o.x - d.x, o.y - d.y) < 4)) d.timer = 5;
+          else this.lieDown(d);
+        }
+        break;
+      }
+      case KERB_WAIT: {
+        d.speed = 0;
+        d.gait += (0 - d.gait) * Math.min(1, 6 * dt);
+        const node = this.ahead(d), guide = this.guideAt(d.next, node);
+        // Looking across, or at whoever comes.
+        if (guide) {
+          d.guide = guide;
+          d.state = CROSS;
+          this.enter(d, d.next);
+          d.next = -1;
+          this.crossed++;
+          break;
+        }
+        this.lookAbout(d, dt, player);
+        if ((d.timer -= dt) <= 0 || d.leaving) {
+          this.gaveUp++;
+          const other = this.choose(d, false, 0, 0, d.next);
+          d.next = -1;
+          d.state = ROAM;
+          this.enter(d, other);
+        }
+        break;
+      }
+      case CROSS: {
+        this.cross(d, dt);
+        break;
+      }
+      case CHASE: {
+        const c = d.bus!;
+        const ahead = !c.alive ? Infinity : (c.x - d.x) * Math.sin(c.heading) + (c.y - d.y) * Math.cos(c.heading);
+        d.want = Math.max(-1, Math.min(1, this.towards(d, c.x, c.y)));
+        if ((d.timer -= dt) <= 0 || ahead > BUS_GONE || Math.hypot(c.x - d.x, c.y - d.y) > BUS_GONE + 6) {
+          d.bus = null;
+          d.state = ROAM;
+          d.timer = 10 + r() * 30;
+          break;
+        }
+        // Alongside it or a little behind, as fast as it goes (as fast as a dog can).
+        const v = Math.min(RUN + 0.8, Math.max(TROT, c.v + (ahead > 2 ? 1.2 : -0.5)));
+        if (this.walk(d, v, dt)) {
+          // Onward along the bus's way, never into the road: at the kerb it stands and barks.
+          const next = this.choose(d, false, Math.sin(c.heading), Math.cos(c.heading));
+          if (next < 0) { d.speed = 0; d.dir = -d.dir; d.timer = Math.min(d.timer, 1.5); }
+          else this.enter(d, next);
+        }
+        break;
+      }
+      case FLEE: {
+        d.want = 0;
+        if (this.walk(d, d.fear > 0 ? RUN : TROT, dt)) {
+          const next = this.choose(d, false, d.fear > 0 ? d.x - d.dangerX : 0, d.fear > 0 ? d.y - d.dangerY : 0);
+          this.enter(d, next);
+        }
+        if (d.fear <= 0) { d.state = ROAM; d.timer = 60; }
+        break;
+      }
+    }
+    if (d.state !== REST && d.state !== KERB_WAIT) d.mark();
+  }
+
+  /** Turns the head now and then, and towards someone on foot close by. */
+  private lookAbout(d: Stray, dt: number, player: Passer | null): void {
+    const r = this.random;
+    if (player && Math.hypot(player.x - d.x, player.y - d.y) < WATCH) {
+      d.want = this.towards(d, player.x, player.y);
+      d.glance = 1 + r() * 2;
+    } else if ((d.glance -= dt) <= 0) {
+      // Mostly ahead; now and then a look to one side.
+      const k = r();
+      d.want = k < 0.45 ? 0 : k < 0.72 ? 0.5 + r() * 0.5 : -(0.5 + r() * 0.5);
+      d.glance = 2.5 + r() * 6;
+    }
+  }
+
+  private lieDown(d: Stray): void {
+    // Over to the edge first: it lies where it stands, moved to the side of the walkway away from the road.
+    const p = this.nav.paths.at(d.path, d.s, this.peek), side = this.farSide(p, this.nav.pathRoom[d.path] * 0.85);
+    const x = p.x + p.dy * side, y = p.y - p.dx * side;
+    if (this.nav.fromLanes(x, y, p.z, ROAD) < ROAD) { d.timer = 5; return; }
+    d.x = x;
+    d.y = y;
+    this.rest(d);
+  }
+
+  /** Is anybody about to cross by walkway `path` from corner `node`: waiting at it, or walking up to it? */
+  private coming(path: number, node: number): boolean {
+    const nav = this.nav, fromA = nav.pathA[path] === node, p = nav.paths.at(path, fromA ? 0 : nav.paths.length[path], this.peek);
+    const crossing = nav.pathCrossing[path];
+    for (const w of this.walkers) {
+      if (Math.abs(w.x - p.x) > 15 || Math.abs(w.y - p.y) > 15) continue;
+      const far = Math.hypot(w.x - p.x, w.y - p.y);
+      if ((w.next === path && far < 15) || (crossing >= 0 && w.waitingAt === crossing && far < 5)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Someone setting off over crossing walkway `path` from corner `node`, a dog's companion over it: walking, not
+   * hurt, still on the first few metres.
+   */
+  private guideAt(path: number, node: number): Walker | null {
+    const nav = this.nav, fromA = nav.pathA[path] === node, len = nav.paths.length[path];
+    for (const w of this.walkers) {
+      // (Not every crossing is one the cars are told about: a lane-less one counts too.)
+      if (w.path !== path || w.state !== WALKING) continue;
+      if ((w.dir > 0) !== fromA) continue;
+      const done = fromA ? w.s : len - w.s;
+      if (done > 0.2 && done < 3.5) return w;
+    }
+    return null;
+  }
+
+  /** Over a crossing, a metre or so behind the person it went with; alone, quickly, if they are no longer there. */
+  private cross(d: Stray, dt: number): void {
+    const g = d.guide;
+    const with_ = g !== null && g.alive && g.path === d.path && g.dir === d.dir && g.state !== HURT && g.state !== DOWN && g.state !== FLOORED;
+    let done: boolean;
+    if (with_) {
+      const want = g.s - d.dir * 1.1, gap = (want - d.s) * d.dir;
+      done = this.walk(d, Math.max(0, Math.min(RUN, g.speed + gap * 1.5)), dt);
+    } else {
+      // (Left with more than a couple of metres still to go: the person turned back, or fell.)
+      if (g) { d.guide = null; if ((d.dir > 0 ? this.nav.paths.length[d.path] - d.s : d.s) > 2.5) this.crossedAlone++; }
+      done = this.walk(d, d.fear > 0 ? RUN : TROT + 0.6, dt);
+    }
+    if (!done) return;
+    d.guide = null;
+    const nav = this.nav, node = this.ahead(d);
+    // Out in the middle of the road nobody stops: from an island with only crossings off it, on over with the same
+    // person, or alone and quickly.
+    if (nav.nodePaths[node].every((o) => nav.pathKind[o] === PATH_CROSSING)) {
+      const onward = g && g.alive && g.path !== d.path && nav.pathKind[g.path] === PATH_CROSSING ? g.path : this.choose(d, true);
+      if (onward >= 0 && onward !== d.path) {
+        d.guide = g && g.path === onward ? g : null;
+        if (!d.guide) this.crossedAlone++;
+        this.enter(d, onward);
+        return;
+      }
+    }
+    // Over: on along the walkways. (Never back over the road alone, unless there is no other way on.)
+    let next = this.choose(d, false);
+    if (next < 0) {
+      next = this.choose(d, true);
+      if (next >= 0) this.crossedAlone++;
+    }
+    d.state = d.fear > 0 ? FLEE : ROAM;
+    this.enter(d, next);
+  }
+
+  /** A follower walks the trail of the dog it follows, GAP metres apart, and stops and lies down when it does. */
+  private follow(d: Stray, dt: number, player: Passer | null): void {
+    const lead = d.lead!, t = lead.trail;
+    d.fear = Math.max(d.fear - dt, lead.fear);
+    d.leaving = lead.leaving;
+    if (lead.state === REST) {
+      // Settles where it is, near the leader.
+      if (d.state !== REST) { d.state = REST; d.asleep = lead.asleep || this.random() < 0.5; }
+      d.speed = 0;
+      d.gait += (0 - d.gait) * Math.min(1, 6 * dt);
+      if (d.asleep) d.want = 0; else this.lookAbout(d, dt, player);
+      return;
+    }
+    d.state = lead.state === CROSS ? CROSS : ROAM;
+    d.asleep = false;
+    // The point GAP × rank metres back along the trail from the leader.
+    let want = GAP * d.rank, px = lead.x, py = lead.y, tx = px, ty = py;
+    for (let i = t.length - 2; i >= 0; i -= 2) {
+      const step = Math.hypot(t[i] - px, t[i + 1] - py);
+      if (step >= want) { const k = want / step; tx = px + (t[i] - px) * k; ty = py + (t[i + 1] - py) * k; want = 0; break; }
+      want -= step;
+      px = tx = t[i];
+      py = ty = t[i + 1];
+    }
+    const x = d.x, y = d.y, gap = Math.hypot(tx - x, ty - y);
+    // Catches up quickly when behind; never runs past.
+    const most = Math.max(lead.speed * 1.3, gap > 1 ? TROT : AMBLE) * dt;
+    const k = gap > most ? most / gap : 1;
+    d.x += (tx - x) * k;
+    d.y += (ty - y) * k;
+    d.z += (lead.z - d.z) * Math.min(1, 4 * dt);
+    d.speed = Math.hypot(d.x - x, d.y - y) / Math.max(dt, 1e-4);
+    this.face(d, x, y, dt);
+    if (lead.bus) d.want = this.towards(d, lead.bus.x, lead.bus.y);
+    else this.lookAbout(d, dt, player);
+    // On a crossing as its leader is: it is in the road too.
+    d.path = lead.path;
+  }
+
+  /** The dogs out in the road (on a crossing), for the cars to stop for as they do for people. */
+  inTheRoad(out: DogInRoad[] = []): DogInRoad[] {
+    const nav = this.nav;
+    for (const d of this.dogs) {
+      if (d.state !== CROSS && !(d.path >= 0 && nav.pathKind[d.path] === PATH_CROSSING && d.state !== REST)) continue;
+      out.push({ x: d.x, y: d.y, r: 0.5, vx: Math.sin(d.heading) * d.speed, vy: Math.cos(d.heading) * d.speed, brief: true });
+    }
+    return out;
   }
 }

@@ -22,7 +22,8 @@ const STYLES: [string, string][][] = [
   [['#111111', '#ffffff'], ['#ffffff', '#111111'], ['#e9d8d0', '#5a2a3a']],
   [['#263238', '#ffffff'], ['#1565c0', '#ffffff'], ['#eeeeee', '#222222'], ['#5d4037', '#fff3e0'], ['#00695c', '#ffffff']],
 ];
-const PLATE = 9;
+/** The kind of board that is a street name plate, not a shop sign. */
+export const PLATE = 9;
 
 function hashOf(text: string): number {
   let h = 2166136261;

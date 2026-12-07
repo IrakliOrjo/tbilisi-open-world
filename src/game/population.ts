@@ -134,8 +134,13 @@ export class Population {
     this.traffic = options.traffic > 0 ? new TrafficSim(nav, random) : null;
     this.people = options.people > 0 ? new PeopleSim(nav, this.traffic, random) : null;
     this.strays = options.dogs > 0 ? new Strays(nav, random) : null;
-    // People step round the dogs sitting on the walkways (the list is the dogs' own, kept up to date).
-    if (this.people && this.strays) this.people.others = this.strays.dogs;
+    // People step round the dogs sitting or lying on the walkways (the list is the dogs' own, kept up to date).
+    // The dogs cross the road behind people, chase the traffic's marshrutkas and lie by the shop doors.
+    if (this.strays) {
+      if (this.people) { this.people.others = this.strays.still; this.strays.walkers = this.people.walkers; }
+      if (this.traffic) this.strays.cars = this.traffic.cars;
+      this.strays.doors = (x, y, reach) => world.life.doorsNear(x, y, reach);
+    }
     this.buses = this.traffic && nav.routes.length ? new BusService(nav, this.traffic, random) : null;
     if (this.buses) world.life.cars.addBuses(scene, this.buses.signs);
     this.lights = this.traffic ? new SignalHeads(scene, nav) : null;
@@ -207,6 +212,8 @@ export class Population {
       traffic.obstacles = obstacles;
       traffic.bystanders = bystanders;
       traffic.crossers = people ? people.inTheRoad() : [];
+      // A dog crossing the road behind somebody is stopped for as they are (step 14.2).
+      if (this.strays && this.pack) for (const o of this.strays.inTheRoad(traffic.crossers)) obstacles.push(o);
       const hidden = unseen(150);
       this.buses?.update(dt, px, py, this.atmosphere.hours, (x, y) => hidden(x, y) && ready(x, y));
       traffic.populate(px, py, Math.round(CARS * carShare * this.options.traffic), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 10);
@@ -503,7 +510,11 @@ export class Population {
     for (const d of this.strays!.dogs) {
       if ((d.id + this.tick) % 4 || Math.abs(d.x - px) > GROUNDED || Math.abs(d.y - py) > GROUNDED) continue;
       const hit = this.physics.raycast(d.x, d.z + 1.2, -d.y, 0, -1, 0, 3, undefined, true);
-      if (hit !== null) d.z += (1.2 - hit) * 0.5;
+      if (hit === null) continue;
+      // (One on the move keeps the difference, as its walkway's height changes under it.)
+      const off = (1.2 - hit) * 0.5;
+      d.z += off;
+      d.lift += off;
     }
   }
 

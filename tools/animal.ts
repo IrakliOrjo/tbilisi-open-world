@@ -78,9 +78,10 @@ async function start(): Promise<void> {
   // ---- on the right, as the street draws them: in a row, each doing something else, and a few further off
   const pack = await Pack.create(scene, id);
   const posed: Posed[] = [];
-  const row: [string, number][] = [['looks about', 0], ['looks left', 1], ['looks right', 2], ['cowers', 3], ['bigger, darker', 4], ['smaller, lighter', 5]];
-  row.forEach(([, k], i) => posed.push({ x: 2 + i * 1.1, y: 0, z: 0, heading: Math.PI / 2, phase: i * 0.37, look: 0, bow: 0, looks: k === 4 ? 7 + 8 * 6 : k === 5 ? 0 + 8 * 4 : 3 }));
-  for (let i = 0; i < 8; i++) posed.push({ x: 4 + i * 1.5, y: 26 + (i % 3) * 2, z: 0, heading: i * 0.8, phase: i, look: 0, bow: 0, looks: i * 9 });
+  const row: [string, number][] = [['looks about', 0], ['looks left', 1], ['looks right', 2], ['cowers', 3], ['asleep', 6], ['barks', 7], ['walks', 8], ['runs', 9], ['runs barking', 10], ['bigger, darker', 4], ['smaller, lighter', 5]];
+  const still = { gait: 0, cycle: 0, sleep: 0, bark: 0 };
+  row.forEach(([, k], i) => posed.push({ x: 2 + i * 1.1, y: 0, z: 0, heading: Math.PI / 2, phase: i * 0.37, look: 0, bow: 0, looks: k === 4 ? 7 + 8 * 6 : k === 5 ? 0 + 8 * 4 : 3, ...still }));
+  for (let i = 0; i < 8; i++) posed.push({ x: 4 + i * 1.5, y: 26 + (i % 3) * 2, z: 0, heading: i * 0.8, phase: i, look: 0, bow: 0, looks: i * 9, ...still });
   $('report').append(el('div', `On the street: ${pack.triangles[0]} triangles near, ${pack.triangles[1]} far · idle ${pack.loop.toFixed(2)} s · right of the model, left to right: ${row.map(([label]) => label).join(', ')}`, 'row'));
 
   Object.assign(window, { check: { animal, scene, camera, renderer, orbit, play, mixer, pack, posed } });
@@ -95,6 +96,14 @@ async function start(): Promise<void> {
     posed[1].look = 1;
     posed[2].look = -1;
     posed[3].bow = 1;
+    posed[4].sleep = 1;
+    posed[5].bark = 1;
+    // Walking at 1.1 m/s, running at 5.4 (strides of 0.9 and 1.6 m, as strays.ts counts them).
+    posed[6].gait = 1;
+    posed[6].cycle = (time * 1.1 / 0.9) % 1;
+    posed[7].gait = posed[8].gait = 2;
+    posed[7].cycle = posed[8].cycle = (time * 5.4 / 1.6) % 1;
+    posed[8].bark = 1;
     pack.draw(posed, camera, time);
     renderer.render(scene, camera);
   });

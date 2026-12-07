@@ -58,8 +58,13 @@ if (process.env.VEHICLES !== '0' && existsSync(vehicleList)) {
 const minutes = Number(process.argv[2] ?? 10), CARS = Number(process.argv[3] ?? 45), PEOPLE = Number(process.argv[4] ?? 80), DOGS = Number(process.env.DOGS ?? 12);
 for (const [name, px, py] of places) {
   const traffic = new TrafficSim(nav, random), people = new PeopleSim(nav, traffic, random), buses = new BusService(nav, traffic, random), strays = new Strays(nav, random);
-  people.others = strays.dogs;
-  let dogsPut = 0, dogsInRoad = 0, nearestLane = Infinity, intoDogs = 0, dogLooks = 0;
+  // As in the game (population.ts): people step round the dogs lying still; the dogs cross behind people and chase marshrutkas.
+  people.others = strays.still;
+  strays.walkers = people.walkers;
+  strays.cars = traffic.cars;
+  let dogsPut = 0, dogsInRoad = 0, nearestLane = Infinity, intoDogs = 0, intoMoving = 0, dogLooks = 0, movingLooks = 0, dogsHit = 0, dogFrames = 0, dogsMoving = 0;
+  const dogsHitBy = new Set<string>(), dogInRoadSince = new Map<number, number>();
+  let dogRoadFrames = 0, dogRoadLongest = 0;
   const dogsSeen = new Set<number>();
   // ---- step 12.6: a fight in the road
   const fight = new FightSim(random);
@@ -223,6 +228,17 @@ for (const [name, px, py] of places) {
     // As in the game: nobody drives round something over the people a bus has let off on an island.
     traffic.bystanders = people.walkers.filter((w) => w.state === ALIGHT || w.state === BOARD).map((w) => ({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 }));
     traffic.crossers = people.inTheRoad();
+    // Step 14.2: a dog crossing behind somebody is stopped for as they are.
+    if (!(PANIC > 0 || ring || chase.length)) traffic.obstacles = [];
+    const dogsOut = strays.inTheRoad();
+    for (const o of dogsOut) { traffic.obstacles.push(o); traffic.crossers.push(o); }
+    // How long each dog is out in the road at a stretch: only then can it hold a car up.
+    dogRoadFrames += dogsOut.length;
+    for (const d of strays.dogs) {
+      const out = dogsOut.some((o) => o.x === d.x && o.y === d.y);
+      if (!out) dogInRoadSince.delete(d.id);
+      else { if (!dogInRoadSince.has(d.id)) dogInRoadSince.set(d.id, f); dogRoadLongest = Math.max(dogRoadLongest, (f - dogInRoadSince.get(d.id)!) / 30); }
+    }
     strays.populate(px, py, DOGS, (x, y) => Math.hypot(x - px, y - py) > 40);
     strays.update(dt);
     traffic.update(dt);
@@ -235,6 +251,20 @@ for (const [name, px, py] of places) {
       nearestLane = Math.min(nearestLane, lane);
       // Half a lane is about 1.6 m, and a car's side mirror reaches a little past it.
       if (lane < 2.2) { dogsInRoad++; if (process.env.SHOW) console.log(`    dog #${d.id} put down ${lane.toFixed(1)} m from the middle of a lane, at ${d.x.toFixed(0)}, ${d.y.toFixed(0)}`); }
+    }
+    // Step 14.2: no car of the traffic may touch a dog (one about 0.3 m across).
+    for (const d of strays.dogs) {
+      dogFrames++;
+      if (d.speed > 0.3) dogsMoving++;
+      for (const c of traffic.cars) {
+        if (c.v < 0.5 || Math.abs(c.x - d.x) > 6 || Math.abs(c.y - d.y) > 6) continue;
+        const ox = d.x - c.x, oy = d.y - c.y, sin = Math.sin(c.heading), cos = Math.cos(c.heading);
+        if (Math.abs(ox * sin + oy * cos) < c.halfLength + 0.15 && Math.abs(ox * cos - oy * sin) < c.halfWidth + 0.15 && !dogsHitBy.has(`${c.id}:${d.id}`)) {
+          dogsHitBy.add(`${c.id}:${d.id}`);
+          dogsHit++;
+          if (process.env.SHOW) console.log(`    dog #${d.id} (state ${d.state}, on walkway ${d.path} kind ${d.path >= 0 ? nav.pathKind[d.path] : -1}${d.lead ? ', following' : ''}) touched by car #${c.id} at ${c.v.toFixed(1)} m/s, ${(f / 30).toFixed(0)} s, at ${d.x.toFixed(0)}, ${d.y.toFixed(0)}`);
+        }
+      }
     }
     for (const c of traffic.cars) if (c.arrived) halts++;
     maxCars = Math.max(maxCars, traffic.cars.length);
@@ -284,9 +314,12 @@ for (const [name, px, py] of places) {
       if (w.state === DOWN || w.stop >= 0 || w.state === BOARD || w.state === ALIGHT) continue;
       uprights++;
       for (const o of people.walkers) if (o !== w && o.state !== DOWN && o.stop < 0 && Math.abs(o.x - w.x) < 0.35 && Math.abs(o.y - w.y) < 0.35 && Math.hypot(o.x - w.x, o.y - w.y) < 0.35) { through++; break; }
-      // A sitting dog is about 0.3 m across: a walker's middle nearer than 0.35 m to it is walking through it.
+      // A sitting dog is about 0.3 m across: a walker's middle nearer than 0.35 m to it is walking through it. (Those
+      // still are stepped round; those on the move are counted apart.)
       dogLooks++;
-      for (const d of strays.dogs) if (Math.abs(d.z - w.z) < 1.5 && Math.hypot(d.x - w.x, d.y - w.y) < 0.35) { intoDogs++; break; }
+      for (const d of strays.still) if (Math.abs(d.z - w.z) < 1.5 && Math.hypot(d.x - w.x, d.y - w.y) < 0.35) { intoDogs++; break; }
+      movingLooks++;
+      for (const d of strays.dogs) if (d.speed > 0.3 && Math.abs(d.z - w.z) < 1.5 && Math.hypot(d.x - w.x, d.y - w.y) < 0.35) { intoMoving++; break; }
     }
     for (const q of fight.fighters) {
       if (!Number.isFinite(q.x + q.y + q.health)) nan++;
@@ -312,7 +345,7 @@ for (const [name, px, py] of places) {
   console.log(`${''.padEnd(24)} lights: cars stood at red ${(100 * redFrames / n).toFixed(1)}% of the time, the longest wait ${maxRed.toFixed(0)} s`);
   // Step 8.8: a walker a traffic car runs into is pushed aside or knocked down. Every one of these is a fault of the traffic.
   console.log(`${''.padEnd(24)} walkers inside one another ${(100 * through / Math.max(1, uprights)).toFixed(2)}% of the time${people.stepRound ? '' : ' (stepping round switched off)'}`);
-  if (DOGS > 0) console.log(`${''.padEnd(24)} dogs: ${dogsPut} put down, ${strays.dogs.length} at the end · in the road ${dogsInRoad} (nearest ${nearestLane.toFixed(1)} m from a lane's middle) · walkers inside a dog ${(100 * intoDogs / Math.max(1, dogLooks)).toFixed(2)}% of the time · frightened ${strays.frightened}, gone after it ${strays.left}`);
+  if (DOGS > 0) console.log(`${''.padEnd(24)} dogs: ${dogsPut} put down, ${strays.dogs.length} at the end · in the road ${dogsInRoad} (nearest ${nearestLane.toFixed(1)} m from a lane's middle) · walkers inside a dog lying still ${(100 * intoDogs / Math.max(1, dogLooks)).toFixed(2)}%, one on the move ${(100 * intoMoving / Math.max(1, movingLooks)).toFixed(2)}% of the time · on the move ${(100 * dogsMoving / Math.max(1, dogFrames)).toFixed(0)}% · crossed behind someone ${strays.crossed} (finished alone ${strays.crossedAlone}), gave up at a kerb ${strays.gaveUp} · out in the road ${(dogRoadFrames / 30).toFixed(0)} s in all, the longest ${dogRoadLongest.toFixed(1)} s at once · marshrutkas chased ${strays.chased} · touched by a car ${dogsHit} · frightened ${strays.frightened}, gone after it ${strays.left}`);
   if (people.knocked > 0) console.log(`${''.padEnd(24)} knocked down by traffic cars: ${people.knocked}, of whom ${people.killed} did not get up`);
   if (chase.length) console.log(`${''.padEnd(24)} chase: ${chase.length - 1} patrol cars after one car for ${(chaseMetres / 1000).toFixed(1)} km, within 30 m of it ${(100 * chaseNear / Math.max(1, chaseFrames)).toFixed(0)}% of the time; people the chase cars knocked down ${people.knocked}, of whom ${people.killed} did not get up`);
   if (PANIC > 0) console.log(`${''.padEnd(24)} fright: a shot every ${PANIC} s; ${people.frightened} people set running, ${(100 * running / Math.max(1, wn)).toFixed(1)}% of walkers running at any time; ${people.fallen} fell, cars drove over a body ${over} times`);
