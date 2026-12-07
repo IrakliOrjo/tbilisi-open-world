@@ -15,8 +15,8 @@
 // What is done to the model:
 //   - turned so its nose points to -z, scaled to --length, its wheels on y = 0 and its middle over x = z = 0, as the game's own cars are;
 //   - its wheels found (where it touches the ground, and the circle of the tyre), measured and cut out of the body, with the loose
-//     bits of arch the cut leaves, so that the game can turn and steer them. The front ones are kept, one for each side, and serve
-//     for the back as well;
+//     bits of arch the cut leaves, so that the game can turn and steer them. The rims of the back ones are kept (a model's front
+//     wheels are often turned), one for each side, centred on the hub and cut round inside a drawn tyre; they serve for all four;
 //   - a dark disc put behind each wheel (the cut leaves holes there), and a pale disc for each headlamp, which the game shows and
 //     lights only at night. Better, once the car has been looked at: "lamps" in its vehicle.json, where its own lamps are
 //     (see LampArea in src/game/vehicles.ts); the discs are then hidden, and the lamps' own glass glows;
@@ -266,24 +266,56 @@ for (let i = 0; i < count; i++) if (P[3 * i + 1] < height * 0.55) halfWidth = Ma
   }
 
   // A round tyre for the two wheels that are kept: a remeshed model's own is many-sided, and its outline is what shows.
-  // The model's rim stays (what lies within 70 % of the radius); round it a smooth tread and two tyre walls.
+  // The model's rim stays, cut round at RIM of the radius; round it a smooth tread and two tyre walls.
+  const RIM = 0.6;
+  // The rims are taken from the back wheels: a model's front wheels are often turned a little, as a parked car's are,
+  // and a turned rim spun on a straight axle wobbles. Only what lies within the tyre's width is kept: further in are
+  // bits of the arch and the suspension, cut out with the wheel, which turned with it and showed as broken discs.
+  const pair = wheelTris[2].length >= 180 && wheelTris[3].length >= 180 ? 2 : 0;
   for (const k of [0, 1]) {
-    const side = k ? 1 : -1, az = axles[0], before = wheelTris[k].length;
-    const kept: number[] = [];
-    for (let t = 0; t < wheelTris[k].length; t += 3) {
-      const tri = wheelTris[k].slice(t, t + 3);
-      if (tri.every((v) => (P[3 * v + 2] - az) ** 2 + (P[3 * v + 1] - wheel) ** 2 < (wheel * 0.7) ** 2)) kept.push(...tri);
+    const from = pair + k, side = k ? 1 : -1, az = axles[pair ? 1 : 0], before = wheelTris[from].length;
+    const across = (v: number): boolean => side * P[3 * v] >= outer - tyre - 0.02 && side * P[3 * v] <= outer + 0.06;
+    const near: number[] = [];
+    for (let t = 0; t < wheelTris[from].length; t += 3) {
+      const tri = wheelTris[from].slice(t, t + 3);
+      if (tri.every((v) => across(v) && Math.hypot(P[3 * v + 2] - az, P[3 * v + 1] - wheel) < wheel * 0.8)) near.push(...tri);
     }
-    wheelTris[k] = [...kept];
+    // Its middle: the hub and the spokes round it, on the rim's outer face, which are even all round, as its edge, its
+    // inside and the tyre wall (with lettering on one side) often are not. A rim a few centimetres off the axle the
+    // wheel turns about runs out of true.
+    const used = [...new Set(near)];
+    let cy = wheel, cz = az;
+    for (let pass = 0; pass < 4; pass++) {
+      const hub = used.filter((v) => Math.hypot(P[3 * v + 2] - cz, P[3 * v + 1] - cy) < wheel * 0.45);
+      const face = Math.max(...hub.map((v) => side * P[3 * v]));
+      const front = hub.filter((v) => side * P[3 * v] > face - 0.04);
+      if (!front.length) break;
+      cy = front.reduce((n, v) => n + P[3 * v + 1], 0) / front.length;
+      cz = front.reduce((n, v) => n + P[3 * v + 2], 0) / front.length;
+    }
+    const off = Math.hypot(cy - wheel, cz - az), centred = off < 0.06;
+    // Put on the front axle, where the drawn wheels are made, centred on it.
+    for (const v of used) {
+      P[3 * v + 1] += centred ? wheel - cy : 0;
+      P[3 * v + 2] += axles[0] - (centred ? cz : az);
+    }
+    // Cut round: beyond this the model's rim meets its own tyre wall, which the drawn tyre stands in for.
+    const kept: number[] = [];
+    for (let t = 0; t < near.length; t += 3) {
+      const tri = near.slice(t, t + 3);
+      if (tri.every((v) => Math.hypot(P[3 * v + 2] - axles[0], P[3 * v + 1] - wheel) < wheel * RIM)) kept.push(...tri);
+    }
+    wheelTris[k] = kept;
+    console.log(`Wheel ${k ? 'right' : 'left'}: the ${pair ? 'back' : 'front'} rim (${kept.length / 3} of ${before / 3} triangles), ${(off * 100).toFixed(1)} cm off its axle${centred ? ' and put back on it' : ': too far to be a mistake, left so'}, in a round tyre.`);
     // The tyre's cross-section, from the rim on the outside round to the rim on the inside: (how far in from its outer
     // face, how far out from the axle as a share of the radius). Its walls bulge a little and its shoulders are round.
     const R = wheel, w = tyre;
     const profile: [number, number][] = [
-      [0.012, 0.64], [0, 0.78], [0.004, 0.92], [0.03, 0.985], [0.065, 1],
-      [w - 0.065, 1], [w - 0.03, 0.985], [w - 0.004, 0.92], [w, 0.78], [w - 0.012, 0.64],
+      [0.012, RIM - 0.02], [0, 0.78], [0.004, 0.92], [0.03, 0.985], [0.065, 1],
+      [w - 0.065, 1], [w - 0.03, 0.985], [w - 0.004, 0.92], [w, 0.78], [w - 0.012, RIM - 0.02],
     ];
     const TYRE_SIDES = 40, mid = [w / 2, 0.82];
-    const at = (d: number, r: number, a: number): number[] => [side * (outer - d), wheel + Math.cos(a) * r * R, az + Math.sin(a) * r * R];
+    const at = (d: number, r: number, a: number): number[] => [side * (outer - d), wheel + Math.cos(a) * r * R, axles[0] + Math.sin(a) * r * R];
     for (let q = 0; q + 1 < profile.length; q++) {
       const [d0, r0] = profile[q], [d1, r1] = profile[q + 1];
       // The segment's normal in the (outwards along the axle, out from the axle) plane, pointing away from the middle of the section.
@@ -305,7 +337,6 @@ for (let i = 0; i < count; i++) if (P[3 * i + 1] < height * 0.55) halfWidth = Ma
         else wheelTris[k].push(v[0], v[2], v[1], v[0], v[3], v[2]);
       }
     }
-    console.log(`Wheel ${k ? 'right' : 'left'}: the model's rim (${kept.length / 3} of ${before / 3} triangles) in a round tyre.`);
   }
 
   // Headlamps: the model's own are only painted on, often dark, so a pale disc is laid on each side of the nose, about halfway
