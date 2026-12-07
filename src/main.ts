@@ -234,6 +234,8 @@ async function start(): Promise<void> {
       shotHeard(muzzle, shot.to, shot.hit);
     };
     if (population) population.fighters = () => made.sim.fighters;
+    // Step 12.6: a moving car runs into them as into the player, the car the player drives as well.
+    made.cars = (x, z) => population?.carUpon(x, z, true) ?? null;
     (window as unknown as { game: Record<string, unknown> }).game.fighters = made;
     // Step 12.3: whoever rides with the player takes the same knocks in a crash.
     health.crashed = (amount) => { if (driving.car) made.jolt(driving.car, amount); };
@@ -243,11 +245,13 @@ async function start(): Promise<void> {
     // ?friend: Gizha is with you from the start (12.3); it goes with either.
     const test = params.get('test');
     // ?test=carfight: three of them sitting in a black four-by-four ahead (12.5).
-    if (test === 'fight' || test === 'gunfight' || test === 'carfight' || params.has('friend')) {
+    // ?test=brawl and ?test=shootout: three against three, you, Gizha and a second friend against three of them, with fists or pistols (12.6).
+    if (test === 'fight' || test === 'gunfight' || test === 'carfight' || test === 'brawl' || test === 'shootout' || params.has('friend')) {
       const begin = (): void => {
         if (!playing || world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(begin, 500); return; }
         if (params.has('friend')) gizha();
         if (test === 'fight') testFight(3); else if (test === 'gunfight') testFight(2, true); else if (test === 'carfight') testCar();
+        else if (test === 'brawl' || test === 'shootout') testThrees(test === 'shootout');
       };
       begin();
     }
@@ -262,6 +266,18 @@ async function start(): Promise<void> {
       const x = p.x + Math.sin(h) * ahead + Math.cos(h) * side, y = -p.z + Math.cos(h) * ahead - Math.sin(h) * side;
       fighters.spawn('foe', x, y, h + Math.PI, tracksuit(k * 3 + 1), 0, armed).target = 'player';
     }
+  };
+  /**
+   * Step 12.6: three against three. Gizha and a second friend (in a grey shirt, only for this check) come with the player,
+   * and three of Rezo's men come at them from ahead, with fists, or with pistols when `armed` (the friends carry pistols too).
+   */
+  const testThrees = (armed = false): void => {
+    if (!fighters) return;
+    gizha();
+    const p = character.position, h = character.facing;
+    const second = fighters.spawn('friend', p.x - Math.sin(h) * 2.5 - Math.cos(h) * 1.6, -p.z - Math.cos(h) * 2.5 + Math.sin(h) * 1.6, h, { ...GIZHA, shirt: '#8a8d93', hair: '#2a1d14', size: 1.01 }, 0, true);
+    second.follows = true;
+    testFight(3, armed);
   };
   /**
    * Step 12.5, until the missions bring such cars (Phase 15): Rezo's black four-by-four stands across the way `ahead` metres in
@@ -642,7 +658,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, testFight, testCar, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();

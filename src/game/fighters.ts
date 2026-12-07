@@ -7,6 +7,10 @@
 //
 // Step 12.3: a friend gets into the car the player gets into, by the
 // passenger door, and out again with them.
+//
+// Step 12.6: a bullet leaves a mark where it struck, which moves with that
+// part of the body, and someone shot down bleeds on the ground, as people off
+// the street do (blood.ts). A car that runs into a fighter knocks him about.
 import * as THREE from 'three/webgpu';
 import { attribute, mix, step, uniform } from 'three/tsl';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
@@ -22,6 +26,7 @@ import type { Figure } from './figure/load.ts';
 import type { Stage } from './driving.ts';
 import { AIM, CLOSE, FightSim, GUARD, OUT, REEL, WAIT } from './fightSim.ts';
 import type { BodyPart, Fighter, Side } from './fightSim.ts';
+import { RANGE, STAIN_AFTER, bloodMeshes, markSize, stainRadius } from './blood.ts';
 import { lit } from './light.ts';
 import type { Physics } from './physics.ts';
 import type { Vehicle } from './vehicle.ts';
@@ -73,7 +78,19 @@ interface Body {
   ride: { car: Vehicle; seat: Seat; stage: 'in' | 'seated' | 'out'; t: number; length: number; from: THREE.Vector3; to: THREE.Vector3; alert: number; condition: number; health: number } | null;
   /** Seconds a friend has been making for the car door. */
   wait: number;
+  /** Where bullets struck (step 12.6): the bone, and the spot and a point just outside it, in the bone's own space. */
+  wounds: { bone: THREE.Object3D; at: THREE.Vector3; out: THREE.Vector3 }[];
+  /** Thrown down (by a car): how fast he still slides along the ground, game space m/s. */
+  slide: THREE.Vector3;
+  /** Shot down: where the stain under him lies, once found (null: no ground for one). */
+  stain: { at: THREE.Vector3; turn: THREE.Quaternion; size: number } | null | undefined;
 }
+
+/** Marks a fighter carries at most; marks and stains drawn at once. */
+const WOUNDS = 4, MARKS = 48, STAINS = 12;
+
+/** A car that has run into someone: how fast, which way (game space, length 1), and whether the player drives it. */
+export interface CarHit { speed: number; dx: number; dz: number; player: boolean }
 
 const smooth = (v: number): number => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
 /** A friend gets in from this close to the passenger door (metres); or from within GIVE_UP_NEAR once he has tried for GIVE_UP seconds. */
@@ -107,6 +124,11 @@ export class Fighters {
   private readonly input: MoveInput = { forward: 0, right: 0, run: false, jump: false };
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
+  private readonly q = new THREE.Quaternion();
+  private readonly m = new THREE.Matrix4();
+  private readonly blood: { marks: THREE.InstancedMesh; stains: THREE.InstancedMesh };
+  /** Set by the game: is a moving car upon this spot (game space)? Step 12.6. */
+  cars: ((x: number, z: number) => CarHit | null) | null = null;
 
   private constructor(scene: THREE.Scene, physics: Physics, world: World, source: Figure) {
     this.scene = scene;
@@ -114,6 +136,7 @@ export class Fighters {
     this.world = world;
     this.source = source;
     this.sim = new FightSim();
+    this.blood = bloodMeshes(scene, MARKS, STAINS);
     // Which part of the body each corner of the model belongs to, for colouring the clothes: worked out once,
     // on the model the fighters are copied from (they share its shape).
     markParts(source);
@@ -160,11 +183,14 @@ export class Fighters {
     const visual: CharacterVisual = { object, update: (dt: number, s: CharacterState) => animator.update(dt, s) };
     const walker = new Character(this.physics, visual, this.source.capsule);
     this.physics.ghosts.add(walker.collider.handle);
+    // A car is not stopped by a fighter as by a post: the solver leaves him out (step 12.6), and `cars` throws him instead.
+    // His own walking still keeps him out of cars and walls.
+    walker.collider.setSolverGroups(0);
     walker.teleport(x, z, -y, heading);
     this.scene.add(object);
     let gun: THREE.Object3D | null = null;
     if (armed) { gun = pistolModel(); gun.visible = false; this.scene.add(gun); }
-    this.bodies.push({ fighter: f, object, animator, humanoid, walker, held: null, down: false, gun, ride: null, wait: 0 });
+    this.bodies.push({ fighter: f, object, animator, humanoid, walker, held: null, down: false, gun, ride: null, wait: 0, wounds: [], stain: undefined, slide: new THREE.Vector3() });
     return f;
   }
 
@@ -183,6 +209,13 @@ export class Fighters {
 
   /** Each frame, before the physics step. */
   update(dt: number, px: number, pz: number): void {
+    // ---- a car running into someone standing (step 12.6)
+    if (this.cars) for (const body of this.bodies) {
+      const f = body.fighter;
+      if (f.state === OUT || body.ride || f.spared > 0) continue;
+      const hit = this.cars(body.walker.position.x, body.walker.position.z);
+      if (hit) this.sim.car(f, hit.speed, hit.dx, -hit.dz, hit.player ? 'player' : null);
+    }
     this.sim.update(dt);
     for (const body of this.bodies) {
       const f = body.fighter, w = body.walker, a = body.animator;
@@ -212,10 +245,22 @@ export class Fighters {
       }
       // ---- where it goes
       const i = this.input;
-      if (f.shoveX || f.shoveY) { w.push(f.shoveX, -f.shoveY); f.shoveX = f.shoveY = 0; }
+      if ((f.shoveX || f.shoveY) && f.state !== OUT) { w.push(f.shoveX, -f.shoveY); f.shoveX = f.shoveY = 0; }
       if (f.state === OUT) {
         if (!body.down) { body.down = true; w.setCarried(true); }
-        w.carry(dt, w.position.x, w.position.y, w.position.z, w.facing, 0);
+        // A push that put him down (a car) throws him: he slides on along the ground, slowing, for a moment.
+        if (f.shoveX || f.shoveY) { body.slide.set(f.shoveX, 0, -f.shoveY); f.shoveX = f.shoveY = 0; }
+        const p = this.a.copy(w.position), sl = body.slide;
+        if (sl.lengthSq() > 0.01) {
+          // (Not through a wall, a tree or a car: he stops against it.)
+          const speed = sl.length(), into = this.physics.raycast(p.x, p.y + 0.4, p.z, sl.x / speed, 0, sl.z / speed, speed * dt + 0.35, body.walker.collider);
+          if (into !== null) sl.set(0, 0, 0);
+          p.addScaledVector(sl, dt);
+          sl.multiplyScalar(Math.exp(-3.5 * dt));
+          const down = this.physics.raycast(p.x, p.y + 1, p.z, 0, -1, 0, 3, undefined, true);
+          if (down !== null) p.y += 1 - down;
+        }
+        w.carry(dt, p.x, p.y, p.z, w.facing, 0);
       } else {
         i.forward = f.wantSpeed > 0.1 ? 1 : 0;
         i.run = f.running;
@@ -233,6 +278,44 @@ export class Fighters {
       const b = this.bodies[k], f = b.fighter;
       if ((f.state === OUT && !f.follows && f.since > 60 && Math.hypot(f.x - px, f.y + pz) > 60) || (b.ride && !b.ride.car.object.parent)) this.remove(f);
     }
+    this.bleed(px, pz);
+  }
+
+  /** Puts the marks of the bullets on the bodies as they are posed now, and the stains under those shot down. */
+  private bleed(px: number, pz: number): void {
+    let marks = 0, stains = 0;
+    const { marks: M, stains: S } = this.blood, a = this.a, b = this.b;
+    for (const body of this.bodies) {
+      const f = body.fighter, o = body.object;
+      if (!o.visible || Math.abs(o.position.x - px) > RANGE || Math.abs(o.position.z - pz) > RANGE) continue;
+      if (body.wounds.length) o.updateMatrixWorld(true);
+      for (let i = 0; i < body.wounds.length && marks < MARKS; i++) {
+        const w = body.wounds[i];
+        w.bone.localToWorld(a.copy(w.at));
+        w.bone.localToWorld(b.copy(w.out));
+        b.sub(a).normalize();
+        a.addScaledVector(b, 0.012);
+        const size = markSize(f.id, i);
+        M.setMatrixAt(marks++, this.m.compose(a, this.q.setFromUnitVectors(UP_Z, b), b.set(size, size, size)));
+      }
+      if (!f.shotDown || f.state !== OUT || body.ride || f.since < STAIN_AFTER || stains >= STAINS) continue;
+      if (body.stain === undefined) {
+        // Under the middle of the body, lying the way the ground does there.
+        const hips = body.humanoid?.hips;
+        if (hips) { o.updateMatrixWorld(true); a.setFromMatrixPosition(hips.matrixWorld); } else a.set(f.x, f.z + 0.2, -f.y);
+        const hit = this.physics.raycastHit(a.x, a.y + 0.8, a.z, 0, -1, 0, 3);
+        body.stain = hit && hit.normal.y > 0.5
+          ? { at: new THREE.Vector3(a.x, a.y + 0.8 - hit.distance + 0.012, a.z), turn: new THREE.Quaternion().setFromUnitVectors(UP_Z, b.set(hit.normal.x, hit.normal.y, hit.normal.z)), size: 0.8 + ((f.id * 13) % 7) * 0.06 }
+          : null;
+      }
+      const st = body.stain;
+      if (!st) continue;
+      const r = stainRadius(f.since, st.size);
+      S.setMatrixAt(stains++, this.m.compose(st.at, st.turn, b.set(r, r * 0.86, r)));
+    }
+    M.count = marks;
+    S.count = stains;
+    M.instanceMatrix.needsUpdate = S.instanceMatrix.needsUpdate = true;
   }
 
   /**
@@ -499,7 +582,7 @@ export class Fighters {
    * nearer on the line, off the street, can be hit instead).
    */
   bullet(from: THREE.Vector3, direction: THREE.Vector3, reach: number, by: Fighter | 'player' = 'player'): { distance: number; strike: () => void } | null {
-    let best = reach, who: Body | null = null, part: BodyPart = 'torso';
+    let best = reach, who: Body | null = null, part: BodyPart = 'torso', mark: Strike | null = null;
     for (const body of this.bodies) {
       const f = body.fighter;
       // (Someone sitting in a car is struck only through its glass: the game lets the bullet on into the car only there.)
@@ -509,11 +592,17 @@ export class Fighters {
       if (along < -2.5 || along > best + 2.5 || ox * ox + oy * oy + oz * oz - along * along > 6.5) continue;
       body.object.updateMatrixWorld(true);
       const s = bodyStrike(body.humanoid, body.object.scale.y, from, direction, best);
-      if (s) { best = s.distance; who = body; part = s.part; }
+      if (s) { best = s.distance; who = body; part = s.part; mark = s; }
     }
     if (!who) return null;
-    const hit = who.fighter;
-    return { distance: best, strike: () => this.sim.shot(hit, part, by) };
+    const hit = who.fighter, wound = mark!;
+    return {
+      distance: best,
+      strike: () => {
+        this.sim.shot(hit, part, by);
+        if (who!.wounds.length < WOUNDS) who!.wounds.push({ bone: wound.bone, at: wound.bone.worldToLocal(wound.point.clone()), out: wound.bone.worldToLocal(wound.point.clone().add(wound.normal)) });
+      },
+    };
   }
 
   /** Opponents standing within `reach` of (x, map y) and not more than 1.2 m above or below `z`: for the player's fists, which leave friends alone. */
@@ -530,22 +619,33 @@ function swinging(held: StateName | null, a: Animator): boolean {
 }
 
 const sa = new THREE.Vector3(), sb = new THREE.Vector3();
+const UP_Z = new THREE.Vector3(0, 0, 1);
+
+/** Where a bullet met a body: how far along, which part, the bone of that length of the body, and the spot and the way out from it (game space). */
+export interface Strike { distance: number; part: BodyPart; bone: THREE.Object3D; point: THREE.Vector3; normal: THREE.Vector3 }
 
 /**
  * Where a bullet's line first meets a body posed as its bones are now (their world matrices must be up to date),
  * within `reach` metres: how far, and which part. `scale` is the figure's size. Used for the player too (step 12.2).
  */
-export function bodyStrike(h: Humanoid | null, scale: number, from: THREE.Vector3, direction: THREE.Vector3, reach: number): { distance: number; part: BodyPart } | null {
-  let best = reach, part: BodyPart | null = null;
+export function bodyStrike(h: Humanoid | null, scale: number, from: THREE.Vector3, direction: THREE.Vector3, reach: number): Strike | null {
+  let best = reach, hit: Segment | null = null;
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
   for (const seg of segments(h)) {
     sa.setFromMatrixPosition(seg.from.matrixWorld);
     if (seg.to) sb.setFromMatrixPosition(seg.to.matrixWorld);
     // The head: from the bone up past the crown.
     else sb.set(0, 0.2 * scale, 0).add(sa);
     const d = rayCapsule(from, direction, sa, sb, seg.r * scale);
-    if (d < best) { best = d; part = seg.part; }
+    if (d < best) { best = d; hit = seg; a.copy(sa); b.copy(sb); }
   }
-  return part ? { distance: best, part } : null;
+  if (!hit) return null;
+  // The way out from the body there: from the nearest point of the bone's line to where the bullet met it.
+  const point = from.clone().addScaledVector(direction, best), ab = b.sub(a), k = Math.max(0, Math.min(1, point.clone().sub(a).dot(ab) / Math.max(1e-9, ab.lengthSq())));
+  const normal = point.clone().sub(a.addScaledVector(ab, k));
+  if (normal.lengthSq() < 1e-10) normal.copy(direction).negate();
+  normal.normalize().multiplyScalar(0.05);
+  return { distance: best, part: hit.part, bone: hit.from, point, normal };
 }
 
 const segmentCache = new WeakMap<Humanoid, Segment[]>();

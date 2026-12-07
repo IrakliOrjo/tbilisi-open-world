@@ -22,7 +22,7 @@ import type { CarParts } from './cars.ts';
 import type { Character } from './character.ts';
 import { listAnimals } from './animal.ts';
 import { Crowd } from './crowd.ts';
-import { OUT as FIGHTER_OUT } from './fightSim.ts';
+import { FIGHTER_ROOM, OUT as FIGHTER_OUT } from './fightSim.ts';
 import { gap } from './driving.ts';
 import type { Driving } from './driving.ts';
 import { randomStream } from './instancing.ts';
@@ -183,7 +183,7 @@ export class Population {
     // Nobody drives over someone lying in the road.
     // Nor over a driver who has left a car in the road and is still running for the sidewalk.
     // They wait for such a driver; they do not set out to go round one, as they do round a body.
-    for (const f of this.fighters()) if (!f.riding) obstacles.push(f.state === FIGHTER_OUT ? { x: f.x, y: f.y, r: 0.7, vx: 0, vy: 0 } : { x: f.x, y: f.y, r: 0.6, vx: 0, vy: 0, brief: true });
+    for (const f of this.fighters()) if (!f.riding) obstacles.push(f.state === FIGHTER_OUT ? { x: f.x, y: f.y, r: 0.7, vx: 0, vy: 0 } : { x: f.x, y: f.y, r: FIGHTER_ROOM, vx: 0, vy: 0, brief: true });
     const bystanders: Obstacle[] = [];
     if (people) for (const w of people.walkers) {
       if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
@@ -447,18 +447,20 @@ export class Population {
    * Is a moving car upon this spot (game space)? The traffic's, or a real one that is rolling with nobody at the wheel.
    * The answer is how fast it is going and which way (step 8.9: the player is hit).
    */
-  carUpon(x: number, z: number): { speed: number; dx: number; dz: number } | null {
+  carUpon(x: number, z: number, driven = false): { speed: number; dx: number; dz: number; player: boolean } | null {
     // (The reach is a little more than the player's own width: the solid box of the car slides them off its corner as it arrives.)
     const y = -z, reach = 0.5;
     if (this.traffic) for (const c of this.traffic.cars) {
       if (c.v < 1 || Math.abs(c.x - x) > 9 || Math.abs(c.y - y) > 9) continue;
       const ox = x - c.x, oy = y - c.y, sin = Math.sin(c.heading), cos = Math.cos(c.heading);
-      if (Math.abs(ox * sin + oy * cos) < c.halfLength + reach && Math.abs(ox * cos - oy * sin) < c.halfWidth + reach) return { speed: c.v, dx: sin, dz: -cos };
+      if (Math.abs(ox * sin + oy * cos) < c.halfLength + reach && Math.abs(ox * cos - oy * sin) < c.halfWidth + reach) return { speed: c.v, dx: sin, dz: -cos, player: false };
     }
-    for (const car of this.driving.left) {
+    // With `driven`, the car the player drives as well (step 12.6: for someone else on foot).
+    const d = this.driving, cars = driven && d.car && d.stage === 'driving' ? [d.car, ...d.left] : d.left;
+    for (const car of cars) {
       const o = car.object.position, v = car.body.linvel(), speed = Math.hypot(v.x, v.z);
       if (speed < 1 || Math.abs(o.x - x) > 9 || Math.abs(o.z - z) > 9) continue;
-      if (gap(x, z, o.x, o.z, car.heading, car.shape.halfWidth, car.shape.halfLength) < reach) return { speed, dx: v.x / speed, dz: v.z / speed };
+      if (gap(x, z, o.x, o.z, car.heading, car.shape.halfWidth, car.shape.halfLength) < reach) return { speed, dx: v.x / speed, dz: v.z / speed, player: car === d.car };
     }
     return null;
   }
