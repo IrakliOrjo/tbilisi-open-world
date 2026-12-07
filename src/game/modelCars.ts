@@ -78,6 +78,7 @@ function areas(list: LampArea[], end: number, model: VehicleModel, picture: Node
     grey: step(colour, 0.3),
     dim: step(colour, 0.35).mul(step(luma, 0.8)),
     light: step(0.35, luma),
+    bright: step(0.6, luma),
     red: reddish,
     all: float(1),
   };

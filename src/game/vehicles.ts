@@ -40,14 +40,15 @@ export interface VehicleConfig {
  * A lamp on each side of the car, mirrored: how far out from the middle (|x|) and how high (y) it is, in metres,
  * within `depth` metres of the car's nose or tail (default 0.6). Inside it, the parts of the picture that `pick`
  * says are the lamp glow when the lights are on: "grey" what has little colour (the glass and chrome of a lamp
- * on coloured paint), "dim" what is neither white nor coloured (a lamp on white paint), "light" what is bright,
- * "red" what is red, "all" everything.
+ * on coloured paint), "dim" what is neither white nor coloured (a lamp on white paint), "light" what is not dark
+ * (a lamp on black paint), "bright" only what is bright (a lamp on grey or silver paint), "red" what is red, "all"
+ * everything.
  */
 export interface LampArea {
   x: [number, number];
   y: [number, number];
   depth?: number;
-  pick?: 'grey' | 'dim' | 'light' | 'red' | 'all';
+  pick?: 'grey' | 'dim' | 'light' | 'bright' | 'red' | 'all';
 }
 
 export interface VehicleModel {
