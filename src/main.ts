@@ -11,8 +11,10 @@ import { Inspector } from './game/inspect.ts';
 import { Mannequin } from './game/mannequin.ts';
 import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
+import type { Collider } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
-import { Fighters, dressFromLook, tracksuit } from './game/fighters.ts';
+import { Fighters, bodyStrike, dressFromLook, tracksuit } from './game/fighters.ts';
+import type { Fighter } from './game/fightSim.ts';
 import { PLAYER_PUNCH } from './game/fightSim.ts';
 import { BOARD, DOWN, FLOORED } from './game/peopleSim.ts';
 import { Health } from './game/health.ts';
@@ -31,7 +33,7 @@ import { MAGAZINE } from './game/weapon.ts';
 import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
 import type { SaveData } from './game/save.ts';
 import { Actions, STORY_PLACES, storyPlace } from './game/spots.ts';
-import { Pistol } from './game/weapon.ts';
+import { Pistol, Streaks } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
@@ -107,13 +109,15 @@ async function start(): Promise<void> {
   /** The real cars there are (the one driven and those left about), for the smoke and the bullets (step 11.4). */
   const realCars = (): Vehicle[] => (driving.car ? [driving.car, ...driving.left] : driving.left);
   const smoke = new Smoke(scene);
-  pistol.onShot = (shot) => {
+  /** What any shot does besides the hole it leaves: to cars it strikes, and to the people and drivers who hear it. */
+  const shotHeard = (from: THREE.Vector3, to: THREE.Vector3, hit: { collider: Collider } | null): void => {
     // A bullet into a real car wears it, or lets the air out of a tyre.
-    if (shot.hit) realCars().find((c) => c.collider.handle === shot.hit!.collider.handle)?.shot(shot.to);
+    if (hit) realCars().find((c) => c.collider.handle === hit.collider.handle)?.shot(to);
     // A car of the traffic that is struck speeds off, or its driver runs for it; the others near the shot hurry away.
-    if (shot.hit) population?.carShot(shot.hit.collider, shot.from.x, shot.from.z);
-    population?.shot(shot.from.x, shot.from.z);
+    if (hit) population?.carShot(hit.collider, from.x, from.z);
+    population?.shot(from.x, from.z);
   };
+  pistol.onShot = (shot) => shotHeard(shot.from, shot.to, shot.hit);
   // Bullets land on a car as it is drawn, not on the plain box that makes it solid.
   const placed = new THREE.Matrix4();
   pistol.surface = (collider, from, direction, reach) => {
@@ -165,25 +169,74 @@ async function start(): Promise<void> {
       health.struck(amount, 'punch', Math.random() < 0.5 ? 'hitHead' : 'hitChest', (dx / d) * 1.4, (dz / d) * 1.4);
     };
     made.sim.onBlow = (x, y) => population?.people?.alarm(x, y, 7, 18);
+    // Step 12.2: their shots.
+    made.sim.onPlayerShot = (amount, part, fx, fy) => {
+      const p = character.position, dx = p.x - fx, dz = p.z + fy, d = Math.hypot(dx, dz) || 1;
+      health.struck(amount, 'shot', part === 'head' ? 'hitHead' : 'hitChest', (dx / d) * 0.6, (dz / d) * 0.6);
+    };
+    const eye = new THREE.Vector3(), chest = new THREE.Vector3();
+    /** Where on a target a fighter aims: the middle of the chest (game space). */
+    const chestOf = (t: Fighter | 'player', out: THREE.Vector3): THREE.Vector3 => (t === 'player'
+      ? out.set(character.position.x, character.position.y + 1.25, character.position.z)
+      : out.set(t.x, t.z + 1.25, -t.y));
+    made.sim.sees = (f, t) => {
+      eye.set(f.x, f.z + 1.5, -f.y);
+      const d = chestOf(t, chest).sub(eye), far = d.length();
+      if (far < 0.5) return true;
+      d.divideScalar(far);
+      const hit = physics.raycast(eye.x, eye.y, eye.z, d.x, d.y, d.z, far, character.collider);
+      return hit === null || hit > far - 0.4;
+    };
+    const muzzle = new THREE.Vector3();
+    made.sim.onFire = (f, t, spread) => {
+      made.muzzle(f, muzzle);
+      const dir = chestOf(t, chest).sub(muzzle).normalize();
+      const up = new THREE.Vector3(0, 1, 0), right = new THREE.Vector3().crossVectors(dir, up).normalize();
+      up.crossVectors(right, dir);
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
+      dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
+      // Whoever is nearest on the line is hit: the player, another fighter, or someone off the street.
+      const flesh = (from: THREE.Vector3, direction: THREE.Vector3, reach: number): number | null => {
+        let me: { distance: number; part: 'head' | 'torso' | 'arm' | 'leg' } | null = null;
+        if (driving.stage === 'foot' && !health.out) {
+          const fig = character.visual instanceof Figure ? character.visual : null;
+          fig?.object.updateMatrixWorld(true);
+          me = fig ? bodyStrike(fig.rig.humanoid, 1, from, direction, reach) : null;
+        }
+        const other = made.bullet(from, direction, me ? me.distance : reach, f);
+        const walker = population?.bullet(from, direction, other ? other.distance : me ? me.distance : reach) ?? null;
+        if (walker !== null) return walker;
+        if (other) { other.strike(); return other.distance; }
+        if (me) { made.sim.playerShot(f, me.part); return me.distance; }
+        return null;
+      };
+      // (Through the player's plain capsule: the body inside it is what a bullet strikes.)
+      const shot = pistol.cast(muzzle, dir, character.collider, flesh);
+      if (shot.hit && shot.normal) pistol.mark(shot.to, shot.normal, shot.hit.collider);
+      streaks.show(muzzle, shot.to);
+      shotHeard(muzzle, shot.to, shot.hit);
+    };
     if (population) population.fighters = () => made.sim.fighters;
     (window as unknown as { game: Record<string, unknown> }).game.fighters = made;
-    // ?test=fight: three of Rezo's men come at you from a little way ahead (the check for step 12.1).
-    if (params.get('test') === 'fight') {
+    // ?test=fight: three of Rezo's men come at you from a little way ahead (the check for step 12.1); ?test=gunfight: two, armed, further off (12.2).
+    const test = params.get('test');
+    if (test === 'fight' || test === 'gunfight') {
       const begin = (): void => {
         if (!playing || world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(begin, 500); return; }
-        testFight(3);
+        if (test === 'fight') testFight(3); else testFight(2, true);
       };
       begin();
     }
   }).catch((e) => console.warn('Nobody will fight back: the fighters could not be made ready.', e));
-  /** Puts `n` of Rezo's men about ten metres in front of the player, coming at them. */
-  const testFight = (n: number): void => {
+  const streaks = new Streaks(scene);
+  /** Puts `n` of Rezo's men in front of the player, coming at them: about ten metres off, or twenty when `armed`. */
+  const testFight = (n: number, armed = false): void => {
     if (!fighters) return;
     const p = character.position, h = character.facing;
     for (let k = 0; k < n; k++) {
-      const side = (k - (n - 1) / 2) * 1.6, ahead = 10 + (k % 2) * 1.5;
+      const side = (k - (n - 1) / 2) * (armed ? 4 : 1.6), ahead = (armed ? 20 : 10) + (k % 2) * 1.5;
       const x = p.x + Math.sin(h) * ahead + Math.cos(h) * side, y = -p.z + Math.cos(h) * ahead - Math.sin(h) * side;
-      fighters.spawn('foe', x, y, h + Math.PI, tracksuit(k * 3 + 1)).target = 'player';
+      fighters.spawn('foe', x, y, h + Math.PI, tracksuit(k * 3 + 1), 0, armed).target = 'player';
     }
   };
   const money = new Money($('money'));
@@ -530,12 +583,13 @@ async function start(): Promise<void> {
     nika?.update(dt);
     if (fighters) {
       const onFoot = driving.stage === 'foot';
-      fighters.sim.player = onFoot ? { x: p.x, y: -p.z, z: p.y, heading: character.facing, down: health.out } : null;
+      fighters.sim.player = onFoot ? { x: p.x, y: -p.z, z: p.y, heading: character.facing, down: health.out, speed: character.state.speed } : null;
       fighters.update(dt, p.x, p.z);
     }
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
     pistol.update(dt, driving.stage === 'foot');
+    streaks.update(dt);
     fists.update(dt, driving.stage === 'foot');
     health.update(dt);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';

@@ -15,10 +15,11 @@ import type { StateName } from './figure/animator.ts';
 import type { Humanoid } from './figure/humanoid.ts';
 import { STAND_IN, loadFigure } from './figure/load.ts';
 import type { Figure } from './figure/load.ts';
-import { CLOSE, FightSim, GUARD, OUT, WAIT } from './fightSim.ts';
+import { AIM, CLOSE, FightSim, GUARD, OUT, WAIT } from './fightSim.ts';
 import type { BodyPart, Fighter, Side } from './fightSim.ts';
 import { lit } from './light.ts';
 import type { Physics } from './physics.ts';
+import { pistolModel, placeInHand } from './weapon.ts';
 import type { World } from './world.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
@@ -53,6 +54,8 @@ interface Body {
   held: StateName | null;
   /** Lying down: no longer solid. */
   down: boolean;
+  /** The pistol in its hand, for an armed fighter (step 12.2). */
+  gun: THREE.Object3D | null;
 }
 
 /** A length of the body a bullet can strike, between two bones (or a bone and a point beyond it), this thick. */
@@ -69,7 +72,6 @@ export class Fighters {
   private readonly source: Figure;
   private readonly input: MoveInput = { forward: 0, right: 0, run: false, jump: false };
   private readonly a = new THREE.Vector3();
-  private readonly b = new THREE.Vector3();
 
   private constructor(scene: THREE.Scene, physics: Physics, world: World, source: Figure) {
     this.scene = scene;
@@ -92,17 +94,18 @@ export class Fighters {
   }
 
   /** Puts a fighter at (x, map y), standing on the ground there, facing `heading` (clockwise from north). */
-  spawn(side: Side, x: number, y: number, heading: number, dress: Dress, look = 0): Fighter {
+  spawn(side: Side, x: number, y: number, heading: number, dress: Dress, look = 0, armed = false): Fighter {
     const ground = this.physics.raycast(x, this.world.heightAt(x, -y) + 3, -y, 0, -1, 0, 8, undefined, true);
     const z = ground === null ? this.world.heightAt(x, -y) : this.world.heightAt(x, -y) + 3 - ground;
     const f = this.sim.add(side, x, y, z, heading, look);
+    f.armed = armed;
     const object = cloneSkinned(this.source.object);
     // The clone's bones, found by walking both trees side by side.
     const map = new Map<THREE.Object3D, THREE.Object3D>();
     const pair = (a: THREE.Object3D, b: THREE.Object3D): void => { map.set(a, b); a.children.forEach((c, i) => pair(c, b.children[i])); };
     pair(this.source.object, object);
     const h = this.source.rig.humanoid, bone = <T extends THREE.Object3D | undefined>(o: T): T => (o ? (map.get(o) as T) : o);
-    const limbs = (l: Humanoid['left']): Humanoid['left'] => ({ shoulder: bone(l.shoulder), upperArm: bone(l.upperArm), lowerArm: bone(l.lowerArm), hand: bone(l.hand), upperLeg: bone(l.upperLeg), lowerLeg: bone(l.lowerLeg), foot: bone(l.foot), toes: bone(l.toes), fingers: {} });
+    const limbs = (l: Humanoid['left']): Humanoid['left'] => ({ shoulder: bone(l.shoulder), upperArm: bone(l.upperArm), lowerArm: bone(l.lowerArm), hand: bone(l.hand), upperLeg: bone(l.upperLeg), lowerLeg: bone(l.lowerLeg), foot: bone(l.foot), toes: bone(l.toes), fingers: Object.fromEntries(Object.entries(l.fingers).map(([k, v]) => [k, v.map(bone)])) });
     const humanoid: Humanoid | null = h ? { hips: bone(h.hips), spine: h.spine.map(bone), neck: h.neck.map(bone), head: bone(h.head), left: limbs(h.left), right: limbs(h.right) } : null;
 
     const material = clothes(dress);
@@ -124,7 +127,9 @@ export class Fighters {
     this.physics.ghosts.add(walker.collider.handle);
     walker.teleport(x, z, -y, heading);
     this.scene.add(object);
-    this.bodies.push({ fighter: f, object, animator, humanoid, walker, held: null, down: false });
+    let gun: THREE.Object3D | null = null;
+    if (armed) { gun = pistolModel(); gun.visible = false; this.scene.add(gun); }
+    this.bodies.push({ fighter: f, object, animator, humanoid, walker, held: null, down: false, gun });
     return f;
   }
 
@@ -133,6 +138,7 @@ export class Fighters {
     if (i < 0) return;
     const body = this.bodies[i];
     this.scene.remove(body.object);
+    if (body.gun) this.scene.remove(body.gun);
     this.physics.ghosts.delete(body.walker.collider.handle);
     body.walker.dispose(this.physics);
     body.animator.mixer.stopAllAction();
@@ -150,6 +156,9 @@ export class Fighters {
         const name = f.motion as StateName;
         if (a.has(name)) { a.hold(name, name === 'guard' ? 0.2 : name === 'die' ? 0.12 : 0.07); body.held = name; }
         f.motion = null;
+      } else if (f.armed) {
+        // A reel over: back to the pistol.
+        if (body.held && body.held !== 'die' && !swinging(body.held, a)) { a.hold(null, 0.2); body.held = null; }
       } else if ((f.state === CLOSE || f.state === WAIT) && body.held && f.wantSpeed > 0.1) {
         // Off after someone: walking again.
         a.hold(null, 0.2);
@@ -173,12 +182,38 @@ export class Fighters {
       f.y = -w.position.z;
       f.z = w.position.y;
       f.heading = w.facing;
+      if (f.armed) this.arm(body);
     }
     // Those long down, far off, are cleared away.
     for (let k = this.bodies.length - 1; k >= 0; k--) {
       const f = this.bodies[k].fighter;
       if (f.state === OUT && f.since > 60 && Math.hypot(f.x - px, f.y + pz) > 60) this.remove(f);
     }
+  }
+
+  /** The pistol of an armed fighter: in the hand, raised when it aims, the kick of a shot and the reload. */
+  private arm(body: Body): void {
+    const f = body.fighter, a = body.animator, gun = body.gun;
+    const drawn = f.drawn && f.state !== OUT;
+    a.armed = drawn;
+    a.aiming = drawn && f.state === AIM && f.reloadLeft <= 0;
+    a.pitch = 0;
+    if (f.firedNow) { a.fire(); f.firedNow = false; }
+    if (f.reloadNow) { a.reload(); f.reloadNow = false; }
+    if (!gun) return;
+    const hand = body.humanoid?.right;
+    gun.visible = drawn && !!hand;
+    if (!gun.visible || !hand) return;
+    body.object.updateMatrixWorld(true);
+    const aim = a.aiming ? this.a.set(Math.sin(f.heading), 0, -Math.cos(f.heading)) : null;
+    placeInHand(gun, hand, aim, 1);
+  }
+
+  /** Where a fighter's bullet leaves its pistol (game space): the muzzle, or the chest when the pistol is not drawn. */
+  muzzle(f: Fighter, out = new THREE.Vector3()): THREE.Vector3 {
+    const gun = this.bodies.find((b) => b.fighter === f)?.gun;
+    if (gun?.visible) return gun.localToWorld(out.set(0, 0.018, -0.16));
+    return out.set(f.x + Math.sin(f.heading) * 0.4, f.z + 1.35, -f.y - Math.cos(f.heading) * 0.4);
   }
 
   /**
@@ -195,14 +230,8 @@ export class Fighters {
       const along = ox * direction.x + oy * direction.y + oz * direction.z;
       if (along < -2.5 || along > best + 2.5 || ox * ox + oy * oy + oz * oz - along * along > 6.5) continue;
       body.object.updateMatrixWorld(true);
-      for (const seg of segments(body.humanoid)) {
-        const a = this.a.setFromMatrixPosition(seg.from.matrixWorld);
-        if (seg.to) this.b.setFromMatrixPosition(seg.to.matrixWorld);
-        // The head: from the bone up past the crown.
-        else this.b.set(0, 0.2 * body.object.scale.y, 0).add(a);
-        const d = rayCapsule(from, direction, a, this.b, seg.r * body.object.scale.y);
-        if (d < best) { best = d; who = body; part = seg.part; }
-      }
+      const s = bodyStrike(body.humanoid, body.object.scale.y, from, direction, best);
+      if (s) { best = s.distance; who = body; part = s.part; }
     }
     if (!who) return null;
     const hit = who.fighter;
@@ -220,6 +249,25 @@ function swinging(held: StateName | null, a: Animator): boolean {
   if (held !== 'jab' && held !== 'cross' && held !== 'hitHead' && held !== 'hitChest') return false;
   const action = a.mixer.existingAction(a.motions[held]!.clip);
   return !!action && action.time < action.getClip().duration * 0.92;
+}
+
+const sa = new THREE.Vector3(), sb = new THREE.Vector3();
+
+/**
+ * Where a bullet's line first meets a body posed as its bones are now (their world matrices must be up to date),
+ * within `reach` metres: how far, and which part. `scale` is the figure's size. Used for the player too (step 12.2).
+ */
+export function bodyStrike(h: Humanoid | null, scale: number, from: THREE.Vector3, direction: THREE.Vector3, reach: number): { distance: number; part: BodyPart } | null {
+  let best = reach, part: BodyPart | null = null;
+  for (const seg of segments(h)) {
+    sa.setFromMatrixPosition(seg.from.matrixWorld);
+    if (seg.to) sb.setFromMatrixPosition(seg.to.matrixWorld);
+    // The head: from the bone up past the crown.
+    else sb.set(0, 0.2 * scale, 0).add(sa);
+    const d = rayCapsule(from, direction, sa, sb, seg.r * scale);
+    if (d < best) { best = d; part = seg.part; }
+  }
+  return part ? { distance: best, part } : null;
 }
 
 const segmentCache = new WeakMap<Humanoid, Segment[]>();

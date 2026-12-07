@@ -9,12 +9,19 @@
 // lands makes the one it lands on reel, and costs health. At nothing they go
 // down and stay down.
 //
+// Step 12.2: pistols. An armed fighter draws when it is within thirty metres,
+// keeps between seven and sixteen metres off, sidestepping, and fires when it
+// can see its target. It misses more the further off the target is and the
+// faster it moves; after twelve rounds it reloads. Walls stop the bullets: the
+// game decides where each one goes (`onFire`); the headless check only rolls
+// the dice.
+//
 // Positions are map metres (x east, y north) and headings are radians
 // clockwise from north, as in peopleSim.ts.
 
 export type Side = 'foe' | 'friend';
 /** Walking or running up to the target; standing guard in reach; throwing a punch; reeling from one; down and out. */
-export const CLOSE = 0, GUARD = 1, SWING = 2, REEL = 3, OUT = 4, WAIT = 5;
+export const CLOSE = 0, GUARD = 1, SWING = 2, REEL = 3, OUT = 4, WAIT = 5, AIM = 6;
 export type BodyPart = 'head' | 'torso' | 'arm' | 'leg';
 
 export const FULL = 100;
@@ -38,11 +45,20 @@ const GUARD_MIN = 0.8, GUARD_MORE = 1.3;
 const REEL_TIME = 0.55;
 /** Walking and running speeds, m/s; and how near to each other fighters let themselves come. */
 const WALK = 1.5, RUN = 4.6, PERSONAL = 0.75;
+/** What a bullet from a fighter takes from the player, by where it lands. */
+export const SHOT_ON_PLAYER: Record<BodyPart, number> = { head: 22, torso: 10, arm: 7, leg: 7 };
+/** Rounds in a fighter's magazine, and seconds to reload. */
+export const ROUNDS = 12;
+const RELOAD = 1.7;
+/** An armed fighter draws within DRAW metres, and keeps between NEAR_GUN and FAR_GUN metres off; past RUN_GUN it runs. */
+const DRAW = 30, NEAR_GUN = 7, FAR_GUN = 16, RUN_GUN = 24;
+/** Seconds of taking aim once the target comes into view; seconds between shots, the least and how much more at random. */
+const TAKE_AIM = 0.7, SHOT_MIN = 0.65, SHOT_MORE = 0.75;
 /** Beyond this distance (metres) a fighter gives up on the player: they have got away, or come round somewhere else. */
 const LOSE = 70;
 
 /** The player as the fight sees them: null when not on foot. */
-export interface Player { x: number; y: number; z: number; heading: number; down: boolean }
+export interface Player { x: number; y: number; z: number; heading: number; down: boolean; /** m/s */ speed: number }
 
 export class Fighter {
   id = 0;
@@ -65,6 +81,21 @@ export class Fighter {
   /** Which punch comes next, and whether the one being thrown has landed yet. */
   jab = true;
   landed = false;
+  /** Has a pistol (step 12.2); has it in hand; rounds left in it; seconds left of reloading, of taking aim, and until the next shot. */
+  armed = false;
+  drawn = false;
+  rounds = ROUNDS;
+  reloadLeft = 0;
+  aimLeft = 0;
+  shotLeft = 0;
+  /** Which way it is sidestepping (-1 left, 1 right, 0 standing) and for how much longer; whether it can see its target, and when it looks again. */
+  strafe = 0;
+  strafeLeft = 0;
+  seen = false;
+  lookLeft = 0;
+  /** Set for one frame when it fires or starts to reload, for the body to show; cleared by the body. */
+  firedNow = false;
+  reloadNow = false;
   /** Clothes and build, packed as the crowd's are (see crowd.ts). */
   look = 0;
   /** Has knocked the player out: it leaves them alone from then on, and walks off. */
@@ -90,6 +121,18 @@ export class FightSim {
   onPlayerPunched: ((amount: number, fromX: number, fromY: number) => void) | null = null;
   /** Called when a punch lands on anyone, for the people round about to take fright: where (map metres). */
   onBlow: ((x: number, y: number) => void) | null = null;
+  /** Called when a fighter's bullet strikes the player: how much it takes, where it struck, and where it came from (map metres). */
+  onPlayerShot: ((amount: number, part: BodyPart, fromX: number, fromY: number) => void) | null = null;
+  /**
+   * Set by the game: a fighter fires at its target, its aim off by up to `spread` radians. The game flies the bullet
+   * and calls `playerShot` or `shot` for whoever it strikes. Without it (the headless check) the dice decide.
+   */
+  onFire: ((f: Fighter, target: Fighter | 'player', spread: number) => void) | null = null;
+  /** Set by the game: can this fighter see that target (nothing solid between their eyes and its chest)? Without it, always. */
+  sees: ((f: Fighter, target: Fighter | 'player') => boolean) | null = null;
+  /** For the checks: shots fired by fighters, and how many struck the player. */
+  fired = 0;
+  playerHits = 0;
   /** With no bodies to move them (the headless check), the fighters move themselves straight along what they want. */
   selfMoving = false;
   /** For the checks: punches thrown and landed by fighters, and how many fighters have gone down. */
@@ -170,6 +213,12 @@ export class FightSim {
     this.hurt(f, BULLET[part], by, part === 'head' ? 'hitHead' : 'hitChest');
   }
 
+  /** A fighter's bullet strikes the player. */
+  playerShot(f: Fighter, part: BodyPart): void {
+    this.playerHits++;
+    this.onPlayerShot?.(SHOT_ON_PLAYER[part], part, f.x, f.y);
+  }
+
   private hurt(f: Fighter, amount: number, by: Fighter | 'player', motion: 'hitHead' | 'hitChest'): void {
     f.health = Math.max(0, f.health - amount);
     // Hit by an enemy it was not fighting: it turns on them.
@@ -238,6 +287,7 @@ export class FightSim {
       return;
     }
     const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy), toward = Math.atan2(dx, dy);
+    if (f.armed) { this.gun(f, dt, f.target!, d, toward); return; }
 
     if (f.state === SWING) {
       f.face = toward;
@@ -295,6 +345,59 @@ export class FightSim {
       f.motion = f.jab ? 'jab' : 'cross';
       f.jab = !f.jab;
       this.thrown++;
+    }
+  }
+
+  /** An armed fighter: keeping its distance, sidestepping, taking aim, firing and reloading. */
+  private gun(f: Fighter, dt: number, target: Fighter | 'player', d: number, toward: number): void {
+    f.drawn = d < DRAW;
+    if (f.reloadLeft > 0 && (f.reloadLeft -= dt) <= 0) f.rounds = ROUNDS;
+    f.shotLeft -= dt;
+    f.aimLeft -= dt;
+    if ((f.lookLeft -= dt) <= 0) {
+      f.lookLeft = 0.25;
+      const was = f.seen;
+      f.seen = d < DRAW + 10 && (this.sees ? this.sees(f, target) : true);
+      if (f.seen && !was) f.aimLeft = TAKE_AIM + this.random() * 0.4;
+    }
+    // ---- where to stand
+    if (!f.seen || d > FAR_GUN) {
+      // Closer, or round to where it can see them.
+      f.state = CLOSE;
+      f.running = d > RUN_GUN;
+      f.wantSpeed = f.running ? RUN : WALK;
+      f.wantHeading = toward;
+      if (!f.running && f.seen) f.face = toward;
+      return;
+    }
+    f.state = AIM;
+    f.face = toward;
+    if (d < NEAR_GUN) {
+      f.wantSpeed = WALK;
+      f.wantHeading = toward + Math.PI;
+    } else {
+      if ((f.strafeLeft -= dt) <= 0) {
+        const r = this.random();
+        f.strafe = r < 0.35 ? 0 : r < 0.675 ? -1 : 1;
+        f.strafeLeft = 1.2 + this.random() * 1.8;
+      }
+      f.wantSpeed = f.strafe ? WALK : 0;
+      f.wantHeading = toward + (f.strafe * Math.PI) / 2;
+    }
+    // ---- firing
+    if (f.reloadLeft > 0 || f.aimLeft > 0 || f.shotLeft > 0 || Math.abs(angle(toward - f.heading)) > 0.25) return;
+    if (f.rounds === 0) { f.reloadLeft = RELOAD; f.reloadNow = true; return; }
+    f.rounds--;
+    f.shotLeft = SHOT_MIN + this.random() * SHOT_MORE;
+    f.firedNow = true;
+    this.fired++;
+    const speed = target === 'player' ? this.player!.speed : target.wantSpeed;
+    const spread = 0.008 + 0.0018 * d + (speed > 3 ? 0.035 : speed > 1 ? 0.015 : 0) + (f.wantSpeed > 0.1 ? 0.01 : 0);
+    if (this.onFire) { this.onFire(f, target, spread); return; }
+    // No bullets to fly: about as likely to strike as one flown at a person's chest would be.
+    if (this.random() < Math.min(0.85, 0.25 / (spread * d + 0.05))) {
+      if (target === 'player') this.playerShot(f, 'torso');
+      else this.shot(target, 'torso', f);
     }
   }
 

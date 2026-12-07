@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu';
 import type { Character } from './character.ts';
 import { Figure } from './figure/load.ts';
 import type { FollowCamera } from './followCamera.ts';
+import type { Limbs } from './figure/humanoid.ts';
 import type { Collider, Physics } from './physics.ts';
 
 export const MAGAZINE = 12;
@@ -26,7 +27,7 @@ export interface Shot {
 }
 
 /** A plain pistol with no maker's marks: a slide and a grip. Its barrel points along -z, the grip hangs down. */
-function pistolModel(): THREE.Group {
+export function pistolModel(): THREE.Group {
   const g = new THREE.Group();
   const steel = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.45, metalness: 0.5 });
   const grip = new THREE.MeshStandardMaterial({ color: 0x241f1b, roughness: 0.8, metalness: 0 });
@@ -152,23 +153,7 @@ export class Pistol {
     const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
     dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
     const origin = camera.position.clone().addScaledVector(dir, this.follow.reach);
-    // A car's solid box is bigger than the car: the bullet stops on the bonnet, the glass or the door it would
-    // really meet, and flies on past a box whose car it misses (over the bonnet, past a corner).
-    const passed = new Set<number>();
-    let hit: { distance: number; collider: Collider } | null = null, normal: THREE.Vector3 | null = null;
-    for (let k = 0; k < 6; k++) {
-      const h = this.physics.raycastHit(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, RANGE, this.character.collider, passed.size ? (c) => !passed.has(c.handle) : undefined);
-      if (!h) break;
-      const on = this.surface?.(h.collider, origin, dir, RANGE);
-      if (on === null) { passed.add(h.collider.handle); continue; }
-      hit = { distance: on ? on.distance : h.distance, collider: h.collider };
-      normal = on ? on.normal : new THREE.Vector3(h.normal.x, h.normal.y, h.normal.z);
-      break;
-    }
-    // Somebody in the way stops it before the wall behind them.
-    const body = this.flesh?.(origin, dir, hit ? hit.distance : RANGE) ?? null;
-    if (body !== null) hit = normal = null;
-    const to = origin.clone().addScaledVector(dir, body ?? (hit ? hit.distance : RANGE));
+    const { to, hit, normal } = this.cast(origin, dir, this.character.collider);
     if (hit && normal) this.mark(to, normal, hit.collider);
 
     // The streak and the flash, seen for a moment.
@@ -186,6 +171,30 @@ export class Pistol {
     // The kick.
     this.follow.rotate((Math.random() - 0.5) * 0.006, -0.011);
     this.onShot?.({ from, to, direction: dir, hit: hit && normal ? { collider: hit.collider, normal } : null });
+  }
+
+  /**
+   * Where a bullet from `origin` along `dir` stops: on a wall, a car as drawn (not the plain box round it), or a
+   * person (`flesh`, which hits them). `exclude` is the shooter's own collider. Used for others' shots too (step 12.2).
+   */
+  cast(origin: THREE.Vector3, dir: THREE.Vector3, exclude: Collider | undefined, flesh = this.flesh): { to: THREE.Vector3; hit: { distance: number; collider: Collider } | null; normal: THREE.Vector3 | null; body: boolean } {
+    // A car's solid box is bigger than the car: the bullet stops on the bonnet, the glass or the door it would
+    // really meet, and flies on past a box whose car it misses (over the bonnet, past a corner).
+    const passed = new Set<number>();
+    let hit: { distance: number; collider: Collider } | null = null, normal: THREE.Vector3 | null = null;
+    for (let k = 0; k < 6; k++) {
+      const h = this.physics.raycastHit(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, RANGE, exclude, passed.size ? (c) => !passed.has(c.handle) : undefined);
+      if (!h) break;
+      const on = this.surface?.(h.collider, origin, dir, RANGE);
+      if (on === null) { passed.add(h.collider.handle); continue; }
+      hit = { distance: on ? on.distance : h.distance, collider: h.collider };
+      normal = on ? on.normal : new THREE.Vector3(h.normal.x, h.normal.y, h.normal.z);
+      break;
+    }
+    // Somebody in the way stops it before the wall behind them.
+    const body = flesh?.(origin, dir, hit ? hit.distance : RANGE) ?? null;
+    if (body !== null) hit = normal = null;
+    return { to: origin.clone().addScaledVector(dir, body ?? (hit ? hit.distance : RANGE)), hit, normal, body: body !== null };
   }
 
   /** Each frame, after the character has moved. `onFoot` is false in a car or getting into one. */
@@ -245,35 +254,9 @@ export class Pistol {
     this.model.visible = this.drawn && !!hand;
     if (!this.model.visible || !hand) return;
     this.figure!.object.updateMatrixWorld(true);
-    const at = (b: THREE.Object3D): THREE.Vector3 => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
-    const wrist = at(hand.hand);
-    const first = hand.fingers.index?.[0] ?? hand.fingers.middle?.[0], last = hand.fingers.little?.[0] ?? hand.fingers.ring?.[0];
-    let forward: THREE.Vector3, down: THREE.Vector3, rise = 0.025, ahead = 0.07, size = 1.15;
-    if (first && last && first !== last) {
-      // The knuckles: the barrel runs the way the hand does, the grip down across the palm.
-      const a = at(first), b = at(last);
-      down = b.clone().sub(a).normalize();
-      forward = a.add(b).multiplyScalar(0.5).sub(wrist).normalize();
-    } else {
-      // A hand with no finger bones cannot close: the pistol is set upright against the flat palm.
-      forward = wrist.clone().sub(at(hand.lowerArm)).normalize();
-      down = new THREE.Vector3(0, -1, 0);
-      // The open fingers hide a pistol of true size, so it is larger and stands above and ahead of them.
-      rise = 0.065; ahead = 0.1; size = 1.3;
-    }
     // Aimed, the barrel points where the shot will go, whatever the wrist is doing.
-    const k = this.follow.aim;
-    if (k > 0.01) {
-      const ch = Math.cos(this.follow.heading), sh = Math.sin(this.follow.heading), ct = Math.cos(this.follow.tilt), st = Math.sin(this.follow.tilt);
-      forward.lerp(new THREE.Vector3(sh * ct, -st, -ch * ct), k).normalize();
-    }
-    down.addScaledVector(forward, -down.dot(forward)).normalize();
-    const z = forward.clone().negate(), y = down.clone().negate(), x = new THREE.Vector3().crossVectors(y, z);
-    this.model.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-    // The web of the thumb sits at the top of the grip.
-    this.model.position.copy(wrist).addScaledVector(forward, ahead).addScaledVector(y, rise).addScaledVector(x, -0.03);
-    this.model.scale.setScalar(size);
-    this.model.updateMatrixWorld(true);
+    const k = this.follow.aim, ch = Math.cos(this.follow.heading), sh = Math.sin(this.follow.heading), ct = Math.cos(this.follow.tilt), st = Math.sin(this.follow.tilt);
+    placeInHand(this.model, hand, k > 0.01 ? new THREE.Vector3(sh * ct, -st, -ch * ct) : null, k);
   }
 
   /** Takes away the marks that ride on a body: it no longer stands for the car they were made on. */
@@ -303,7 +286,8 @@ export class Pistol {
     }
   }
 
-  private mark(at: THREE.Vector3, normal: THREE.Vector3, collider: Collider): void {
+  /** A bullet mark where a shot struck a surface; it rides along on anything that moves. */
+  mark(at: THREE.Vector3, normal: THREE.Vector3, collider: Collider): void {
     const index = this.nextMark;
     this.nextMark = (this.nextMark + 1) % MARKS;
     this.marks.count = Math.max(this.marks.count, index + 1);
@@ -322,5 +306,70 @@ export class Pistol {
     }
     this.marks.setMatrixAt(index, m);
     this.marks.instanceMatrix.needsUpdate = true;
+  }
+}
+
+/**
+ * Puts a pistol model in a hand (game space). `aim`, if given, is where the barrel should point, `k` (0–1) how far
+ * towards it from the way the hand happens to point.
+ */
+export function placeInHand(model: THREE.Object3D, hand: Limbs, aim: THREE.Vector3 | null, k = 1): void {
+  const at = (b: THREE.Object3D): THREE.Vector3 => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
+  const wrist = at(hand.hand);
+  const first = hand.fingers.index?.[0] ?? hand.fingers.middle?.[0], last = hand.fingers.little?.[0] ?? hand.fingers.ring?.[0];
+  let forward: THREE.Vector3, down: THREE.Vector3, rise = 0.025, ahead = 0.07, size = 1.15;
+  if (first && last && first !== last) {
+    // The knuckles: the barrel runs the way the hand does, the grip down across the palm.
+    const a = at(first), b = at(last);
+    down = b.clone().sub(a).normalize();
+    forward = a.add(b).multiplyScalar(0.5).sub(wrist).normalize();
+  } else {
+    // A hand with no finger bones cannot close: the pistol is set upright against the flat palm.
+    forward = wrist.clone().sub(at(hand.lowerArm)).normalize();
+    down = new THREE.Vector3(0, -1, 0);
+    // The open fingers hide a pistol of true size, so it is larger and stands above and ahead of them.
+    rise = 0.065; ahead = 0.1; size = 1.3;
+  }
+  if (aim && k > 0.01) forward.lerp(aim, k).normalize();
+  down.addScaledVector(forward, -down.dot(forward)).normalize();
+  const z = forward.clone().negate(), y = down.clone().negate(), x = new THREE.Vector3().crossVectors(y, z);
+  model.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+  // The web of the thumb sits at the top of the grip.
+  model.position.copy(wrist).addScaledVector(forward, ahead).addScaledVector(y, rise).addScaledVector(x, -0.03);
+  model.scale.setScalar(size);
+  model.updateMatrixWorld(true);
+}
+
+/** The streaks and flashes of other people's shots (step 12.2): a few at once, each seen for a moment. */
+export class Streaks {
+  private readonly items: { tracer: THREE.Mesh; flash: THREE.Mesh; left: number }[] = [];
+  private next = 0;
+
+  constructor(scene: THREE.Scene, count = 6) {
+    const bright = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.4, 1.2), transparent: true, opacity: 0.7, depthWrite: false });
+    const box = new THREE.BoxGeometry(1, 1, 1), ball = new THREE.SphereGeometry(0.03, 8, 6);
+    for (let i = 0; i < count; i++) {
+      const tracer = new THREE.Mesh(box, bright), flash = new THREE.Mesh(ball, bright);
+      tracer.visible = flash.visible = false;
+      tracer.frustumCulled = false;
+      scene.add(tracer, flash);
+      this.items.push({ tracer, flash, left: 0 });
+    }
+  }
+
+  show(from: THREE.Vector3, to: THREE.Vector3): void {
+    const it = this.items[this.next];
+    this.next = (this.next + 1) % this.items.length;
+    const start = from.clone().lerp(to, Math.min(0.5, 0.6 / Math.max(from.distanceTo(to), 0.01)));
+    it.tracer.position.copy(start).lerp(to, 0.5);
+    it.tracer.lookAt(to);
+    it.tracer.scale.set(0.008, 0.008, start.distanceTo(to));
+    it.flash.position.copy(from);
+    it.tracer.visible = it.flash.visible = true;
+    it.left = 0.05;
+  }
+
+  update(dt: number): void {
+    for (const it of this.items) if (it.left > 0 && (it.left -= dt) <= 0) it.tracer.visible = it.flash.visible = false;
   }
 }
