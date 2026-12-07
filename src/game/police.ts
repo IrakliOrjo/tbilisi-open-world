@@ -13,6 +13,13 @@
 // player is on foot or has stopped. Stopped at the wheel with an officer beside
 // the car, or caught on foot, the player is arrested.
 //
+// Step 13.4: the higher levels. Level 3 brings a second car, and they ram a
+// player who is driving; once the player has fired a shot, officers on foot
+// shoot. Level 4 brings a third car, and two or three patrol cars are stood
+// across a wide street ahead of a player who is driving, with two officers
+// behind them. Level 5 brings unmarked black four-by-fours, whose crews shoot
+// whether the player has or not.
+//
 // Positions are map metres (x east, y north), as in the two simulations.
 import { OFFICER_LOOK } from './crowd.ts';
 import { dressFromLook } from './fighters.ts';
@@ -42,14 +49,24 @@ const RAN = 26, DROVE = 4, DAWDLED = 14;
 /** Straight at the player within this distance; along the walkways from further off, asked for again every so often (seconds). */
 const DIRECT = 22, REPLAN = 2.5;
 
-/** Patrol cars after the player at each level (step 13.4 adds to it), and seconds between sending them. */
-const CARS = [0, 0, 1, 1, 1, 1], CAR_EVERY = 10;
+/** Cars after the player at each level, and seconds between sending them. */
+const CARS = [0, 0, 1, 2, 3, 4], CAR_EVERY = 10;
+/** From this level they ram a player who is driving faster than this (m/s); from this one there are roadblocks; at this one the cars sent are unmarked. */
+const RAM_LEVEL = 3, RAM_ABOVE = 4, BLOCK_LEVEL = 4, UNMARKED_LEVEL = 5;
+/** A roadblock is set this far ahead of a player driving faster than this (m/s), no more often than this (seconds), and is cleared away when the player is this far from it. */
+const BLOCK_AHEAD = 150, BLOCK_ABOVE = 6, BLOCK_EVERY = 20, BLOCK_GONE = 260;
+/** Its crew stand by it until the player is this near. */
+const BLOCK_CREW = 40;
+/** Far off (beyond this, metres) and unseen, a car after the player is moved on this far along its way every so many seconds. */
+const HOP_BEYOND = 75, HOP = 11, HOP_EVERY = 0.6;
+/** An officer who may shoot does so from within this, metres, when the player is in view. */
+const SHOOTS = 24;
 /** A patrol car is put on a lane this far from the player, metres. */
 const CAR_NEAR = 80, CAR_FAR = 150;
 /** Its top speed in a chase, m/s; straight at the player from within this many metres, when it can see them. */
 const CHASE_SPEED = 24, CAR_DIRECT = 30;
 /** The crew get out when the car has slowed to this (m/s) within this many metres of a player on foot, or of a player's car that has all but stopped. */
-const CREW_SLOW = 2.4, CREW_OUT = 20, CREW_AT_CAR = 14;
+const CREW_SLOW = 2.4, CREW_OUT = 20, CREW_AT_CAR = 14, CREW_WALK = 55;
 /** On foot the player is caught by an officer this near for this long; at the wheel, stopped with an officer this near for this long. */
 const CATCH = 1.8, CATCH_TIME = 1, BOXED = 3.6, BOXED_TIME = 2;
 /** At the wheel the player counts as stopped below this, m/s. */
@@ -58,7 +75,9 @@ const STOPPED = 2;
 /** What the police need of the streets, given by the game. Game space where it says so. */
 export interface Streets {
   /** Makes a patrol car standing on the road at a spot (map x, y, height), pointing along `heading`; null when it cannot. */
-  car: (x: number, y: number, z: number, heading: number, pitch: number) => Vehicle | null;
+  car: (x: number, y: number, z: number, heading: number, pitch: number, unmarked: boolean) => Vehicle | null;
+  /** Puts one down somewhere else on the road, pointing along `heading` and moving at `speed` m/s. */
+  put: (car: Vehicle, x: number, y: number, z: number, heading: number, speed: number) => void;
   /** Takes one away for good. */
   scrap: (car: Vehicle) => void;
   /** How far a line from a point (game space) gets before it meets something solid that is not `but`; null when nothing within `max`. */
@@ -90,7 +109,16 @@ interface Chaser {
   sideFor: number;
   /** With nothing more to chase: where it drives off to. */
   away: { x: number; y: number } | null;
+  /** A black four-by-four (level 5): no beacons, and its crew shoot. */
+  unmarked: boolean;
+  /** Seconds before another knock against the player's car is counted. */
+  rammed: number;
+  /** Seconds until it may next make up ground out of sight. */
+  hop: number;
 }
+
+/** Patrol cars stood across a street. */
+interface Block { cars: Vehicle[]; x: number; y: number }
 
 /** The player as the police see them. `speed` is the car's when at the wheel. */
 export interface Suspect { x: number; y: number; z: number; speed: number; onFoot: boolean; down: boolean; /** Which way they are moving, m/s east and north. */ vx: number; vy: number }
@@ -104,6 +132,8 @@ interface Officer {
   replan: number;
   /** The patrol car it came in, if any. */
   ride: Chaser | null;
+  /** The roadblock it stands at, if any. */
+  post: Block | null;
   /** Where it was when last looked at, and for how many seconds it has got nowhere while trying to. */
   wasX: number;
   wasY: number;
@@ -131,6 +161,17 @@ export class Police {
   jams = 0;
   arrests = 0;
   readonly chasers: Chaser[] = [];
+  /** Step 13.4. For the checks: knocks against the player's car, roadblocks set, shots fired by officers' leave. */
+  rams = 0;
+  blocksSet = 0;
+  readonly blocks: Block[] = [];
+  /** The player has fired since the heat began: from level 3 the officers shoot. */
+  gunfight = false;
+  /** For the checks: times a car far off and unseen was moved on along its way. */
+  hops = 0;
+  /** For the checks: this many cars after the player whatever the level. */
+  forceCars: number | null = null;
+  private blockWait = 0;
   private carWait = 0;
   private held = 0;
   /** Off (?police=0): no patrols. */
@@ -166,6 +207,11 @@ export class Police {
     this.router = router;
     this.lines = lines;
     this.random = random;
+  }
+
+  /** The player has fired a shot (told by the game). */
+  fired(): void {
+    if (this.on && this.heat.on) this.gunfight = true;
   }
 
   /** The officers walking their rounds. */
@@ -225,7 +271,7 @@ export class Police {
     const f = fighters.spawn('foe', w.x, w.y, w.heading, dressFromLook(w.look), w.look, true);
     f.officer = true;
     this.people.remove(w);
-    this.officers.push({ f, way: null, next: 0, replan: 0, ride: null, wasX: f.x, wasY: f.y, stuck: 0, onlooker: { key: f, patrol: true, gone: () => f.state === OUT } });
+    this.officers.push({ f, way: null, next: 0, replan: 0, ride: null, post: null, wasX: f.x, wasY: f.y, stuck: 0, onlooker: { key: f, patrol: true, gone: () => f.state === OUT } });
     return f;
   }
 
@@ -283,6 +329,7 @@ export class Police {
   update(dt: number): void {
     const p = this.suspect, heat = this.heat, level = heat.level;
     if (!p || !this.on) return;
+    if (level === 0 && heat.value < 0.01) this.gunfight = false;
     // ---- the rounds: pairs kept walking around the player
     if ((this.wait -= dt) <= 0) {
       this.wait = 1.5;
@@ -318,7 +365,7 @@ export class Police {
       }
     }
     // ---- those who have left their rounds
-    let nearest = Infinity, afoot = Infinity;
+    let nearest = Infinity, afoot = Infinity, shooting = 0;
     this.drive(dt, p, level);
     for (let i = this.officers.length - 1; i >= 0; i--) {
       const o = this.officers[i], f = o.f;
@@ -328,14 +375,25 @@ export class Police {
       if (f.riding) continue;
       // One who came by car goes back to it when the player has driven off, or when there is nothing more to do.
       if (o.ride && this.backToCar(o, dt, level < 2 || p.down || (!p.onFoot && d > 30))) continue;
+      // One at a roadblock stands by it until the player is near.
+      if (o.post) {
+        if (!this.blocks.includes(o.post)) o.post = null;
+        else if (d > BLOCK_CREW && level >= 2 && !p.down) { f.goal = null; f.target = null; f.watch = p; continue; }
+      }
       afoot = Math.min(afoot, d);
       if (level < 1 || p.down) {
+        f.target = null;
         // Nothing to do here any more: back to the round.
         if (this.dismiss(o)) this.officers.splice(i, 1);
         continue;
       }
       nearest = Math.min(nearest, d);
       f.watch = p;
+      // Shooting (step 13.4): from level 3 once the player has fired, and the crews of the black cars always.
+      f.lethal = (level >= RAM_LEVEL && this.gunfight) || (level >= UNMARKED_LEVEL && o.ride?.unmarked === true);
+      // (No more than a few at once: two at level 3, one more with each level. The rest close in.)
+      if (f.lethal && shooting < level - 1 && d < SHOOTS && this.sight(f.x, f.y, f.z + 1.6, p.x, p.y, p.z)) { shooting++; f.goal = null; o.way = null; f.target = 'player'; continue; }
+      f.target = null;
       if (d > (level >= 2 ? 1.5 : STOP_AT)) this.send(o, dt, p.x, p.y, level >= 2 || d > 14);
       else { f.goal = null; o.way = null; o.stuck = 0; }
       if (level === 1 && !this.hailed && d < HAIL && this.sight(f.x, f.y, f.z + 1.6, p.x, p.y, p.z)) {
@@ -382,25 +440,25 @@ export class Police {
   // ---------------------------------------------------------------- step 13.3: patrol cars
 
   /** Sends a patrol car with two officers in it, from a lane out of the player's sight. */
-  private dispatch(p: Suspect): boolean {
+  private dispatch(p: Suspect, unmarked: boolean): boolean {
     const streets = this.streets, fighters = this.fighters();
     if (!streets || !fighters) return false;
     for (let k = 0; k < 30; k++) {
       const at = this.nav.randomSpot(true, p.x, p.y, CAR_NEAR, CAR_FAR, this.random, this.spot), s = this.spot;
       if (!at || this.nav.laneJunction[at.line] >= 0 || this.nav.laneBus[at.line] || !this.hidden(s.x, s.y) || !streets.ready(s.x, s.y)) continue;
       if (streets.traffic().some((c) => Math.hypot(c.x - s.x, c.y - s.y) < 10)) continue;
-      const heading = Math.atan2(s.dx, s.dy), car = streets.car(s.x, s.y, s.z, heading, 0);
+      const heading = Math.atan2(s.dx, s.dy), car = streets.car(s.x, s.y, s.z, heading, 0, unmarked);
       if (!car) return false;
-      car.beacons = true;
+      car.beacons = !unmarked;
       car.parked = false;
-      const chaser: Chaser = { car, crew: [], way: null, next: 0, replan: 0, stuck: 0, backing: 0, jams: 0, settle: 0, held: 0, pushing: 0, side: 0, sideFor: 0, away: null };
+      const chaser: Chaser = { car, crew: [], way: null, next: 0, replan: 0, stuck: 0, backing: 0, jams: 0, settle: 0, held: 0, pushing: 0, side: 0, sideFor: 0, away: null, unmarked, rammed: 0, hop: 0 };
       for (const seat of [0, 1] as const) {
         const look = Math.floor(this.random() * 4) * 256 + 8192 * (3 + Math.floor(this.random() * 3)) + OFFICER_LOOK;
         const f = fighters.spawn('foe', s.x, s.y, heading, dressFromLook(look), look, true);
         f.officer = true;
         fighters.seat(f, car, seat);
         chaser.crew.push(f);
-        this.officers.push({ f, way: null, next: 0, replan: 0, ride: chaser, wasX: f.x, wasY: f.y, stuck: 0, onlooker: { key: f, patrol: true, gone: () => f.state === OUT } });
+        this.officers.push({ f, way: null, next: 0, replan: 0, ride: chaser, post: null, wasX: f.x, wasY: f.y, stuck: 0, onlooker: { key: f, patrol: true, gone: () => f.state === OUT } });
       }
       this.chasers.push(chaser);
       this.carsSent++;
@@ -427,7 +485,8 @@ export class Police {
     const streets = this.streets, fighters = this.fighters();
     if (!streets || !fighters) return;
     this.carWait -= dt;
-    if (!p.down && this.chasers.length < CARS[level] && this.carWait <= 0) this.carWait = this.dispatch(p) ? CAR_EVERY : 1;
+    if (!p.down && this.chasers.length < (this.forceCars ?? CARS[level]) && this.carWait <= 0) this.carWait = this.dispatch(p, level >= UNMARKED_LEVEL) ? CAR_EVERY : 1;
+    this.roadblocks(dt, p, level);
     for (let i = this.chasers.length - 1; i >= 0; i--) {
       const c = this.chasers[i], car = c.car, o = car.object.position, x = o.x, y = -o.z;
       const crew = c.crew.filter((f) => f.state !== OUT && fighters.sim.fighters.includes(f));
@@ -446,6 +505,9 @@ export class Police {
         continue;
       }
       c.settle -= dt;
+      // A knock against the player's car, counted.
+      c.rammed -= dt;
+      if (!p.onFoot && d < car.shape.halfLength + 3.2 && c.rammed <= 0 && Math.hypot(car.body.linvel().x - p.vx, -car.body.linvel().z - p.vy) > 3) { c.rammed = 2; this.rams++; }
       const driver = c.crew[0], driving = driver.riding && driver.state !== OUT && c.settle <= 0 && aboard.length === crew.length;
       if (!driving || car.dead || car.upright < 0.5) {
         car.pilot = BRAKE;
@@ -455,14 +517,16 @@ export class Police {
       }
       // ---- out to make the arrest
       const slow = Math.abs(car.speed) < CREW_SLOW;
-      if (level >= 2 && !p.down && slow && (p.onFoot ? d < CREW_OUT : p.speed < STOPPED && d < CREW_AT_CAR)) {
+      // (Held up short of a player who is going nowhere, a queue in the way: they walk the rest.)
+      const heldUp = d < CREW_WALK && (c.backing > 0 || c.stuck > 1.2 || c.held > 0.8 || c.jams > 0) && (p.onFoot || p.speed < STOPPED);
+      if (level >= 2 && !p.down && slow && (heldUp || (p.onFoot ? d < CREW_OUT : p.speed < STOPPED && d < CREW_AT_CAR))) {
         for (const f of aboard) fighters.getOut(f);
         car.pilot = BRAKE;
         continue;
       }
       car.pilot = this.pedals(c, dt, p, level, d);
-      // Stuck for good where nobody is looking: taken away, and another is sent.
-      if (c.jams >= 4 && this.hidden(x, y)) {
+      // Stuck for good where nobody is looking, or gone a long way off (the way round a divided avenue): taken away, and another is sent.
+      if ((c.jams >= 4 || (level >= 2 && d > 250)) && this.hidden(x, y)) {
         for (const f of crew) fighters.remove(f);
         streets.scrap(car);
         for (const q of this.officers) if (q.ride === c) q.ride = null;
@@ -492,7 +556,7 @@ export class Police {
       }
       top = 11; tx = ax = c.away.x; ty = ay = c.away.y;
       if (Math.hypot(tx - x, ty - y) < 12) return BRAKE;
-    } else if (c.away) { c.away = null; c.way = null; car.beacons = true; }
+    } else if (c.away) { c.away = null; c.way = null; car.beacons = !c.unmarked; }
     if ((!direct || !chase) && this.router) {
       if ((c.replan -= dt) <= 0 || !c.way) {
         c.replan = 1.2 + this.random() * 0.4;
@@ -504,6 +568,26 @@ export class Police {
         const reach = Math.max(6, Math.abs(v) * 0.6);
         while (c.next < way.length - 3 && Math.hypot(way[c.next] - x, way[c.next + 1] - y) < reach) c.next += 3;
         ax = way[c.next]; ay = way[c.next + 1];
+        // Far off and out of the player's sight it makes up ground: it is moved on along its way, faster than the
+        // traffic would let it drive, to a spot that is out of sight too and has nothing standing on it.
+        if (chase && d > HOP_BEYOND && (c.hop -= dt) <= 0 && this.hidden(x, y)) {
+          c.hop = HOP_EVERY;
+          let k = c.next, gone = Math.hypot(ax - x, ay - y);
+          while (k < way.length - 3 && gone < HOP) { gone += Math.hypot(way[k + 3] - way[k], way[k + 4] - way[k + 1]); k += 3; }
+          const nx = way[k], ny = way[k + 1], from = Math.max(3, k - 3);
+          const facing = k > from ? Math.atan2(nx - way[from], ny - way[from + 1]) : h;
+          const free = (ox: number, oy: number): boolean => Math.hypot(ox - nx, oy - ny) > 8;
+          if (gone >= HOP && Math.hypot(p.x - nx, p.y - ny) > HOP_BEYOND - 15 && this.hidden(nx, ny) && streets.ready(nx, ny)
+            && streets.traffic().every((t) => free(t.x, t.y))
+            && this.chasers.every((q) => q === c || free(q.car.object.position.x, -q.car.object.position.z))
+            && this.blocks.every((b) => b.cars.every((q) => free(q.object.position.x, -q.object.position.z)))) {
+            streets.put(car, nx, ny, way[k + 2], facing, 12);
+            c.next = Math.min(way.length - 3, k + 3);
+            c.stuck = c.backing = c.held = c.side = 0;
+            this.hops++;
+            return { throttle: 1, steer: 0, handbrake: false };
+          }
+        }
       }
     } else if (direct) {
       c.way = null;
@@ -515,7 +599,12 @@ export class Police {
     let steer = Math.max(-1, Math.min(1, angle * 1.7));
     // ---- how fast: slower into a bend, no faster than the player once near, and no faster than what is in front allows
     let want = top * Math.max(0.28, 1 - Math.abs(angle) * 0.85);
-    if (chase && d < 16) want = Math.min(want, p.speed + (d < 8 ? 0 : 3.5));
+    // From level 3 it does not hold back from a player who is driving: it goes into them.
+    const ram = chase && level >= RAM_LEVEL && !p.onFoot && p.speed > RAM_ABOVE;
+    if (ram && direct) want = Math.max(want, Math.min(top, p.speed + 7));
+    else if (chase && d < 16) want = Math.min(want, p.speed + (d < 8 ? 0 : 3.5));
+    // (No faster toward a player who is going slowly than it can pull up from, short of them.)
+    if (chase && !ram) want = Math.min(want, p.speed + Math.sqrt(10 * Math.max(0, d - 11)));
     // By a player who has stopped it stops too, a little way off when they are not on the road, and the crew walk the rest.
     if (chase && d < 12 && p.speed < STOPPED) want = 0;
     const L = car.shape.halfLength, look = 5 + Math.abs(v) * 0.9;
@@ -523,7 +612,7 @@ export class Police {
     const free = want, pushing = c.pushing > 0;
     if (pushing) c.pushing -= dt;
     // (Pushing on: only something right against the bumper stops it, and then the backing out below takes over.)
-    if (hit !== null) want = Math.min(want, pushing ? Math.max(hit < 0.8 ? 0 : 4.5, (hit - 2.2) * 1.3) : Math.max(0, hit - 2.2) * 1.3);
+    if (hit !== null && !(ram && d < look + 4)) want = Math.min(want, pushing ? Math.max(hit < 0.8 ? 0 : 4.5, (hit - 2.2) * 1.3) : Math.max(0, hit - 2.2) * 1.3);
     // ---- the traffic: how far ahead the first car is in a strip `off` metres to the right of this car's line
     const W = car.shape.halfWidth, traffic = streets.traffic();
     let slowest = 0;
@@ -555,7 +644,7 @@ export class Police {
     }
     if (c.side !== 0) {
       steer = Math.max(-1, Math.min(1, (angle * 0.4 + Math.atan2(c.side, 10)) * 1.7));
-      want = Math.min(want, 10);
+      want = Math.min(want, 15);
       const there = firstIn(c.side, look);
       if (there < Infinity && !pushing) want = Math.min(want, slowest + Math.max(0, there - 1.5) * 1.2);
     } else if (ahead < Infinity && !pushing) {
@@ -578,6 +667,71 @@ export class Police {
     const err = want - v;
     if (want <= 0.2 && Math.abs(v) < 0.7) return { throttle: 0, steer, handbrake: true };
     return { throttle: err > 0.4 ? 1 : err < -1.2 && v > 0.8 ? -1 : 0, steer, handbrake: false };
+  }
+
+  // ---------------------------------------------------------------- step 13.4: roadblocks
+
+  /** Roadblocks: set ahead of a player who is driving, and cleared away behind them. */
+  private roadblocks(dt: number, p: Suspect, level: number): void {
+    const streets = this.streets, fighters = this.fighters();
+    if (!streets || !fighters) return;
+    this.blockWait -= dt;
+    if (level >= BLOCK_LEVEL && !p.down && !p.onFoot && p.speed > BLOCK_ABOVE && !this.blocks.length && this.blockWait <= 0) this.blockWait = this.block(p) ? BLOCK_EVERY : 1.5;
+    for (let i = this.blocks.length - 1; i >= 0; i--) {
+      const b = this.blocks[i], d = Math.hypot(b.x - p.x, b.y - p.y);
+      // (A car of it that the player has taken is theirs.)
+      b.cars = b.cars.filter((car) => car.object.parent && !car.owned);
+      for (const car of b.cars) car.pilot = BRAKE;
+      if (b.cars.length && !((level < BLOCK_LEVEL || p.down || d > BLOCK_GONE) && (d > 320 || this.hidden(b.x, b.y)))) continue;
+      for (const car of b.cars) streets.scrap(car);
+      for (const o of this.officers) if (o.post === b) { o.post = null; if (Math.hypot(o.f.x - p.x, o.f.y - p.y) > 60) fighters.remove(o.f); }
+      this.blocks.splice(i, 1);
+    }
+  }
+
+  /** Stands patrol cars across a wide street ahead of the player, out of sight, with two officers behind them. */
+  private block(p: Suspect): boolean {
+    const streets = this.streets!, fighters = this.fighters()!, nav = this.nav, speed = Math.hypot(p.vx, p.vy);
+    if (speed < 1) return false;
+    const ux = p.vx / speed, uy = p.vy / speed, traffic = streets.traffic();
+    for (let k = 0; k < 40; k++) {
+      const at = nav.randomSpot(true, p.x + ux * BLOCK_AHEAD, p.y + uy * BLOCK_AHEAD, 0, 55, this.random, this.spot), s = this.spot;
+      if (!at || nav.laneJunction[at.line] >= 0 || nav.laneBus[at.line] || !(nav.laneLeft[at.line] || nav.laneRight[at.line])) continue;
+      const along = (s.x - p.x) * ux + (s.y - p.y) * uy;
+      if (along < 90 || Math.abs(s.dx * ux + s.dy * uy) < 0.6 || !this.hidden(s.x, s.y) || !streets.ready(s.x, s.y)) continue;
+      // How far the roadway runs to either side of this lane: lanes are looked for a lane's width apart.
+      const x = s.x, y = s.y, z = s.z, dx = s.dx, dy = s.dy, rx = dy, ry = -dx;
+      // (A strip with no lane on it, a middle line or a narrow island, does not end the roadway; two do.)
+      let lo = 0, hi = 0;
+      for (let off = 3.2, gap = 0; off <= 16 && gap < 2; off += 3.2) if (nav.fromLanes(x + rx * off, y + ry * off, z, 1.7) < 1.7) { hi = off; gap = 0; } else gap++;
+      for (let off = -3.2, gap = 0; off >= -16 && gap < 2; off -= 3.2) if (nav.fromLanes(x + rx * off, y + ry * off, z, 1.7) < 1.7) { lo = off; gap = 0; } else gap++;
+      const a = lo - 1.7, width = hi + 1.7 - a, n = Math.max(1, Math.min(3, Math.round(width / 4.6)));
+      const spots: number[] = [];
+      for (let i = 0; i < n; i++) spots.push(a + (width * (i + 0.5)) / n);
+      if (spots.some((off) => traffic.some((c) => Math.hypot(c.x - x - rx * off, c.y - y - ry * off) < 8))) continue;
+      const block: Block = { cars: [], x, y }, heading = Math.atan2(dx, dy) + Math.PI / 2;
+      for (const off of spots) {
+        const car = streets.car(x + rx * off, y + ry * off, z, heading, 0, false);
+        if (!car) break;
+        car.beacons = true;
+        car.parked = false;
+        car.pilot = BRAKE;
+        block.cars.push(car);
+      }
+      if (!block.cars.length) return false;
+      // The two officers stand behind the cars, on the side away from the player.
+      const far = dx * ux + dy * uy > 0 ? 1 : -1;
+      for (const off of [a + width * 0.3, a + width * 0.7]) {
+        const look = Math.floor(this.random() * 4) * 256 + 8192 * (3 + Math.floor(this.random() * 3)) + OFFICER_LOOK;
+        const f = fighters.spawn('foe', x + rx * off + dx * far * 2.6, y + ry * off + dy * far * 2.6, Math.atan2(-ux, -uy), dressFromLook(look), look, true);
+        f.officer = true;
+        this.officers.push({ f, way: null, next: 0, replan: 0, ride: null, post: block, wasX: f.x, wasY: f.y, stuck: 0, onlooker: { key: f, patrol: true, gone: () => f.state === OUT } });
+      }
+      this.blocks.push(block);
+      this.blocksSet++;
+      return true;
+    }
+    return false;
   }
 }
 

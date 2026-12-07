@@ -138,12 +138,15 @@ async function start(): Promise<void> {
   };
   /** Whether the player's last bullet struck someone off the street, and how many had fallen before it. */
   let struck = false, fallenBefore = 0;
+  /** Set once there are police: they have heard the player fire (step 13.4). */
+  let policeHeard: (() => void) | null = null;
   pistol.onShot = (shot) => {
     shotHeard(shot.from, shot.to, shot.hit);
     // A shot is a crime when somebody notices it; worse when it struck a person off the street (step 13.1).
     const fell = population?.people?.fallen ?? 0;
     crime(struck ? (fell > fallenBefore ? 'kill' : 'wound') : 'shot', true);
     struck = false;
+    policeHeard?.();
   };
   // Bullets land on a car as it is drawn, not on the plain box that makes it solid.
   const placed = new THREE.Matrix4();
@@ -220,14 +223,21 @@ async function start(): Promise<void> {
     police.hidden = (x, y) => population!.outOfSight(x, y);
     police.pay = (amount) => { const a = Math.min(amount, money.value); if (a > 0) money.spend(a, 'police fine'); return a; };
     patrolsSeeing.push((x, y, loud) => police.seeing(x, y, world.heightAt(x, -y), loud));
+    policeHeard = () => police.fired();
     // Patrol cars (step 13.3): the saloon in police paint, with somebody else at the wheel.
     police.streets = {
-      car: (x, y, z, heading, pitch) => {
-        const cars = world.life.cars, shape = CAR_SHAPES[0];
+      car: (x, y, z, heading, pitch, unmarked) => {
+        // (Unmarked, at level 5: the black four-by-four.)
+        const cars = world.life.cars, body = unmarked ? cars.bodyNamed('g-class') ?? 2 : 0, shape = CAR_SHAPES[body];
         const ground = physics.raycast(x, z + 2, -y, 0, -1, 0, 5, undefined, true);
-        const made = new Vehicle(physics, cars.makeLive(0, POLICE_PAINT, Math.floor(Math.random() * 900) + 7), shape, 0, x, (ground === null ? z : z + 2 - ground) + 0.02, -y, heading, pitch);
+        const made = new Vehicle(physics, cars.makeLive(body, unmarked ? CAR_PAINTS.indexOf('black') : POLICE_PAINT, Math.floor(Math.random() * 900) + 7), shape, body, x, (ground === null ? z : z + 2 - ground) + 0.02, -y, heading, pitch);
         driving.adopt(made);
         return made;
+      },
+      put: (made, x, y, z, heading, speed) => {
+        const ground = physics.raycast(x, z + 2, -y, 0, -1, 0, 5, made.collider, true);
+        made.place(x, (ground === null ? z : z + 2 - ground) + 0.05, -y, heading);
+        made.body.setLinvel({ x: Math.sin(heading) * speed, y: 0, z: -Math.cos(heading) * speed }, true);
       },
       scrap: (made) => driving.discard(made),
       ray: (x, y, z, dx, dy, dz, max, but) => physics.raycast(x, y, z, dx, dy, dz, max, but.collider),
