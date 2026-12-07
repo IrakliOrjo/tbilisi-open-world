@@ -131,3 +131,11 @@ body.bare #subtitle, body.bare #objective, body.bare #card, body.bare #phone, bo
 #shop .ware:disabled { opacity: 0.5; cursor: default; }
 #shop .note { margin: 8px 0 2px; font-size: 13px; }
 #shop .foot { margin-top: 6px; font-size: 11px; }
+
+/* Police heat (step 13.1): five marks above the minimap. */
+#heat { position: fixed; left: 16px; bottom: 214px; width: 190px; display: flex; justify-content: center; gap: 7px; pointer-events: none; }
+#heat[hidden] { display: none; }
+#heat i { width: 15px; height: 15px; border-radius: 3px; transform: rotate(45deg); background: rgba(0, 0, 0, 0.5); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4); }
+#heat i.on { background: #ff5a4d; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 8px rgba(255, 90, 77, 0.8); }
+#heat.calling i:not(.on) { animation: heat-call 0.7s steps(2, start) infinite; }
+@keyframes heat-call { to { background: rgba(255, 196, 77, 0.85); } }

@@ -137,6 +137,8 @@ export class Vehicle {
   parked = true;
   /** A car of the traffic whose driver has left it and which the player has never driven: it is cleared away once out of sight. */
   abandoned = false;
+  /** The player has been at its wheel (step 13.1: getting into it again is no theft). */
+  owned = false;
   /** The drawn parts, as they were handed in. */
   readonly parts: VehicleParts;
   /** How this kind drives (step 11.2). */

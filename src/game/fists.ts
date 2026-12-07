@@ -27,6 +27,8 @@ export class Fists {
    * the fighter they have become (the punch lands on that instead); null when they only stagger and run, as before.
    */
   fightsBack: ((w: Walker) => Fighter | null) | null = null;
+  /** Set by the game (step 13.1): a punch has landed on this person off the street, or on this fighter. */
+  onLanded: ((walker: Walker | null, fighter: Fighter | null) => void) | null = null;
   private readonly character: Character;
   private readonly figure: Figure | null;
   private readonly people: () => PeopleSim | null;
@@ -96,6 +98,7 @@ export class Fists {
       if (!at) return;
       this.landed++;
       const fighter = at.fighter ?? this.fightsBack?.(at.walker) ?? null;
+      this.onLanded?.(at.walker ?? null, at.fighter ?? null);
       if (fighter) this.fighters()?.sim.punch(fighter, p.x, -p.z, PLAYER_PUNCH);
       else this.people()?.punch(at.walker!, p.x, -p.z);
     }

@@ -137,6 +137,8 @@ export class PeopleSim {
   killed = 0;
   /** The last of them, and how fast the car was going, for the checks. */
   lastKnocked: { who: Walker; speed: number; state: number } | null = null;
+  /** Set by the game (step 13.1): one of the player's cars has knocked this walker down; `killed` when they will not get up. */
+  onRunDown: ((w: Walker, killed: boolean) => void) | null = null;
   private readonly nav: Nav;
   private readonly traffic: TrafficSim | null;
   private readonly random: () => number;
@@ -747,7 +749,7 @@ export class PeopleSim {
       if (w.state === WALK || w.state === WAIT || w.state === STAND || w.state === BOARD || w.state === ALIGHT) for (const h of this.hazards) {
         if (h.speed < KNOCK || Math.abs(h.x - w.x) > 8 || Math.abs(h.y - w.y) > 8) continue;
         const ox = w.x - h.x, oy = w.y - h.y, sin = Math.sin(h.heading), cos = Math.cos(h.heading);
-        if (Math.abs(ox * sin + oy * cos) < h.halfLength + 0.2 && Math.abs(ox * cos - oy * sin) < h.halfWidth) { this.runInto(w, h.x, h.y, sin, cos, h.halfWidth, h.speed); break; }
+        if (Math.abs(ox * sin + oy * cos) < h.halfLength + 0.2 && Math.abs(ox * cos - oy * sin) < h.halfWidth) { this.runInto(w, h.x, h.y, sin, cos, h.halfWidth, h.speed); this.onRunDown?.(w, (w.state as number) === DOWN); break; }
       }
       if (w.state === DOWN || w.state === FLOORED) continue;
       // ---- fright

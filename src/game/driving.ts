@@ -49,6 +49,9 @@ export class Driving {
   traffic: ((p: THREE.Vector3, reach: number, make: boolean) => Vehicle | boolean) | null = null;
   /** Set by the game (step 12.5): the player is getting in at the wheel of this car; whoever sits there must make room. */
   boarding: ((car: Vehicle) => void) | null = null;
+  /** Set by the game (step 13.1): the player is getting into a car they have not driven before; `jacked` when its driver was in it. */
+  taken: ((car: Vehicle, jacked: boolean) => void) | null = null;
+  private jacked = false;
   private readonly scene: THREE.Scene;
   private readonly physics: Physics;
   private readonly world: World;
@@ -105,7 +108,7 @@ export class Driving {
     }
     if (best) return best;
     const stopped = this.traffic?.(p, REACH, make);
-    if (stopped) return stopped;
+    if (stopped) { this.jacked = make; return stopped; }
     const cars = this.world.life.cars, parked = cars.nearest(p.x, p.z, REACH + 2.4);
     if (!parked || Math.abs(parked.ground - p.y) > 2) return null;
     const shape = CAR_SHAPES[parked.body] ?? CAR_SHAPES[0];
@@ -119,8 +122,11 @@ export class Driving {
   }
 
   private getIn(): void {
+    this.jacked = false;
     const car = this.pick(true);
     if (!(car instanceof Vehicle)) return;
+    if (!car.owned) this.taken?.(car, this.jacked);
+    car.owned = true;
     const i = this.left.indexOf(car);
     if (i >= 0) this.left.splice(i, 1);
     this.car = car;

@@ -18,10 +18,13 @@ import type { Seat } from './game/fighters.ts';
 import { onGlass } from './game/glass.ts';
 import type { Fighter } from './game/fightSim.ts';
 import { FULL as FIGHTER_FULL, OUT as FIGHTER_OUT, PLAYER_PUNCH } from './game/fightSim.ts';
-import { BOARD, DOWN, FLOORED } from './game/peopleSim.ts';
+import { BOARD, DOWN, FLOORED, HURT } from './game/peopleSim.ts';
+import type { Walker } from './game/peopleSim.ts';
 import { FULL as FULL_HEALTH, Health } from './game/health.ts';
 import { FOOD, FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
 import { Money } from './game/money.ts';
+import { CRIMES, Heat, LEVELS } from './game/heat.ts';
+import type { Crime, Onlooker } from './game/heat.ts';
 import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
 import { Router } from './game/route.ts';
@@ -132,7 +135,15 @@ async function start(): Promise<void> {
     facing.copy(normal).applyQuaternion(unturn.copy(car.object.quaternion).invert());
     return onGlass(car.shape.glass, local.x, local.y, local.z, facing.x, facing.y) ? 2 * car.shape.halfWidth + 0.6 : 0;
   };
-  pistol.onShot = (shot) => shotHeard(shot.from, shot.to, shot.hit);
+  /** Whether the player's last bullet struck someone off the street, and how many had fallen before it. */
+  let struck = false, fallenBefore = 0;
+  pistol.onShot = (shot) => {
+    shotHeard(shot.from, shot.to, shot.hit);
+    // A shot is a crime when somebody notices it; worse when it struck a person off the street (step 13.1).
+    const fell = population?.people?.fallen ?? 0;
+    crime(struck ? (fell > fallenBefore ? 'kill' : 'wound') : 'shot', true);
+    struck = false;
+  };
   // Bullets land on a car as it is drawn, not on the plain box that makes it solid.
   const placed = new THREE.Matrix4();
   pistol.surface = (collider, from, direction, reach) => {
@@ -156,14 +167,64 @@ async function start(): Promise<void> {
   // The nearest body on the bullet's line is the one hit: someone in a fight, or someone off the street.
   pistol.flesh = (from, direction, reach) => {
     const fighter = fighters?.bullet(from, direction, reach) ?? null;
+    fallenBefore = population?.people?.fallen ?? 0;
     const walker = population?.bullet(from, direction, fighter ? fighter.distance : reach) ?? null;
-    if (walker !== null) return walker;
+    if (walker !== null) { struck = true; return walker; }
     fighter?.strike();
     return fighter ? fighter.distance : null;
   };
   const fists = new Fists(character, () => population?.people ?? null, () => fighters);
   const health = new Health(character, driving, manifest.places, $('health-fill'), $('fade'));
   health.car = (x, z) => population?.carUpon(x, z) ?? null;
+
+  // ---------------------------------------------------------------- police heat (step 13.1)
+  const heat = new Heat();
+  heat.on = params.get('police') !== '0';
+  /** How far off an ordinary person makes out what the player is doing, metres; a shot is noticed from further. */
+  const SEEN = 40, HEARD = 60;
+  const watchers = new Map<Walker, Onlooker>();
+  /** More who can see a spot, beside the people of the street: the patrols (step 13.2). */
+  const patrolsSeeing: ((x: number, y: number, loud: boolean) => Onlooker[])[] = [];
+  /** Can someone whose eyes are at (ex, ey, ez), game space, see a spot at chest height at (x, z)? */
+  const inSight = (ex: number, ey: number, ez: number, x: number, y: number, z: number): boolean => {
+    const dx = x - ex, dy = y + 1.2 - ey, dz = z - ez, far = Math.hypot(dx, dy, dz);
+    if (far < 1.5) return true;
+    const hit = physics.raycast(ex, ey, ez, dx / far, dy / far, dz / far, far, character.collider);
+    // (A car the player is in or beside may be what the line meets first.)
+    return hit === null || hit > far - 2.6;
+  };
+  heat.onlookers = (x, y, loud) => {
+    const out: Onlooker[] = [], py = world.heightAt(x, -y);
+    for (const w of population?.people?.walkers ?? []) {
+      const ox = x - w.x, oy = y - w.y, d = Math.hypot(ox, oy);
+      if (d > (loud ? HEARD : SEEN) || w.state === DOWN || w.state === FLOORED) continue;
+      // What makes no noise is seen only by those turned toward it (a little more than half the circle), or right beside it.
+      if (!loud && d > 3) {
+        const off = Math.atan2(ox, oy) - w.heading;
+        if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > 1.9) continue;
+      }
+      if (!inSight(w.x, w.z + w.lift + 1.55, -w.y, x, py, -y)) continue;
+      let o = watchers.get(w);
+      if (!o) watchers.set(w, (o = { key: w, patrol: false, gone: () => !w.alive || w.state === DOWN || w.state === FLOORED, dazed: () => w.state === HURT }));
+      out.push(o);
+    }
+    for (const more of patrolsSeeing) out.push(...more(x, y, loud));
+    return out;
+  };
+  /** The player has done this where they stand. */
+  const crime = (kind: Crime, loud = false, act?: number): number => heat.commit(kind, character.position.x, -character.position.z, loud, act);
+  // A punch on someone off the street; a fight with Rezo's men is their own business.
+  fists.onLanded = (walker, fighter) => { if (walker || fighter?.fromStreet || fighter?.side === 'friend') crime('punch'); };
+  // A car that is not the player's: taken from where it stood, or from its driver.
+  driving.taken = (_car, jacked) => { crime(jacked ? 'carjack' : 'theft'); };
+  if (population?.people) population.people.onRunDown = (_w, killed) => { crime(killed ? 'kill' : 'rundown', true); };
+  /** A pistol held in the open is one thing for as long as it is out. */
+  let pistolAct = 0, pistolLook = 0;
+  const heatEl = $('heat');
+  heatEl.replaceChildren(...Array.from({ length: LEVELS }, () => document.createElement('i')));
+  let heatShown = '';
+  /** Dots on the minimap for the people phoning the police. */
+  const callBlips: { x: number; y: number; colour: string }[] = [];
   // About one person in four off the street hits back when punched (step 12.1): they become a fighter, in the same clothes.
   fists.fightsBack = (w) => {
     const people = population?.people;
@@ -575,6 +636,7 @@ async function start(): Promise<void> {
     if (e.code === 'KeyU' && !e.repeat) {
       hudVisible = !hudVisible;
       for (const id of ['hud', 'aim', 'health', 'money', 'minimap', 'help-hint']) $(id).hidden = !hudVisible;
+      heatShown = '?';
       carShown = '?';
       if (!hudVisible) $('help').hidden = true;
       document.body.classList.toggle('bare', !hudVisible);
@@ -666,7 +728,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -708,6 +770,12 @@ async function start(): Promise<void> {
     streaks.update(dt);
     fists.update(dt, driving.stage === 'foot');
     health.update(dt);
+    // The pistol in the open is looked at twice a second (step 13.1).
+    if (pistol.drawn && driving.stage === 'foot') {
+      if (!pistolAct) pistolAct = heat.act();
+      if ((pistolLook -= dt) <= 0) { pistolLook = 0.5; crime('pistol', false, pistolAct); }
+    } else pistolAct = 0;
+    heat.update(dt);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';
     follow.update(dt, driving.focus, physics, inCar ? driving.car!.collider : character.collider, (x, z) => world.heightAt(x, z), inCar);
     // Aiming narrows the view a little.
@@ -767,6 +835,24 @@ async function start(): Promise<void> {
         friendFill.className = friend.state === FIGHTER_OUT ? 'out' : friend.health <= 30 ? 'low' : '';
         friendEl.style.bottom = carState ? '62px' : '46px';
       }
+    }
+
+    // Heat (step 13.1): five marks above the minimap, lit to the level; they blink while somebody is phoning.
+    const heatState = hudVisible && playing && (heat.level > 0 || heat.calls.length) ? `${heat.level}|${heat.calls.length > 0}` : '';
+    if (heatState !== heatShown) {
+      heatShown = heatState;
+      heatEl.hidden = !heatState;
+      heatEl.classList.toggle('calling', heat.calls.length > 0);
+      heatEl.title = heat.last ? `Police heat ${heat.level}: ${CRIMES[heat.last].words}` : 'Somebody is phoning the police';
+      for (let k = 0; k < LEVELS; k++) heatEl.children[k].classList.toggle('on', k < heat.level);
+    }
+    for (const b of callBlips.splice(0)) minimap.blips.splice(minimap.blips.indexOf(b), 1);
+    for (const c of heat.calls) {
+      const w = c.who.key as Walker;
+      if (typeof w.x !== 'number') continue;
+      const b = { x: w.x, y: w.y, colour: '#ff5a4d' };
+      callBlips.push(b);
+      minimap.blips.push(b);
     }
 
     // The crosshair and the rounds left, in the pistol and carried, while the pistol is out.
