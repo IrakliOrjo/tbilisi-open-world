@@ -23,7 +23,7 @@ export function dress(model: THREE.Object3D): void {
     } else if (src.isMeshPhongMaterial || src.isMeshLambertMaterial) {
       // Older material kinds (usual in .fbx files) carry shine settings that do not suit daylight: keep colour and texture only.
       out = new THREE.MeshStandardNodeMaterial({
-        name: src.name, color: src.color, map: src.map, normalMap: src.normalMap ?? null, alphaMap: src.alphaMap, emissive: src.emissive, emissiveMap: src.emissiveMap,
+        name: src.name, color: src.color, map: src.map, normalMap: src.normalMap ?? null, alphaMap: src.alphaMap, emissive: src.emissive, emissiveIntensity: src.emissiveIntensity, emissiveMap: src.emissiveMap,
         transparent: src.transparent, opacity: src.opacity, alphaTest: src.alphaTest, side: src.side, vertexColors: src.vertexColors, roughness: 0.8, metalness: 0,
       });
     } else out = m;
