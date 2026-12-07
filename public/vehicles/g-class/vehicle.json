@@ -13,6 +13,7 @@
   "tyre": 0.29,
   "seat": -0.17,
   "mass": 2500,
+  "handling": "luxury",
   "share": 0.007,
   "credit": "G-Class, made with Meshy AI (meshy.ai), CC BY 4.0"
 }

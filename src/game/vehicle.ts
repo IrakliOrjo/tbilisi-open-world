@@ -18,36 +18,80 @@ export interface DriveInput {
   handbrake: boolean;
 }
 
-/** The numbers that decide how a car feels. One set serves all three bodies; the heavy four-by-four differs by its mass and height. */
+/** The numbers every car shares. What differs from one kind to the next is in HANDLING. */
 export const TUNING = {
-  mass: [1250, 1100, 1900],
-  /** Height of the centre of mass above the ground. Low, so the car slides before it rolls. */
-  centre: [0.36, 0.36, 0.46],
-  /** Push at the driven wheels per kilogram of car: the acceleration from rest, m/s². */
-  drive: 4.6,
   reverse: 3.2,
-  topSpeed: 36,
   reverseSpeed: 9,
-  /** Braking, m/s² (limited by grip in the end). */
-  brake: 11,
   handbrake: 7,
   /** What slows a car that is coasting, m/s² at rest plus a share that grows with speed. */
   rolling: 0.25,
   drag: 0.0011,
-  /** Springs: stiffness is per kilogram of car, so every body sags the same. */
-  stiffness: 34,
+  /** Springs: stiffness (in HANDLING) is per kilogram of car, so every body sags alike. */
   compression: 2.6,
-  relaxation: 3.4,
   restLength: 0.32,
   travel: 0.2,
-  grip: 1.85,
-  /** Rear grip with the handbrake on. */
-  gripLocked: 1.05,
-  /** Largest angle of the front wheels, radians, and the sideways pull (m/s²) that limits it at speed. */
+  /** Rear grip with the handbrake on, as a share of the kind's grip. */
+  locked: 0.57,
+  /** Largest angle of the front wheels, radians. */
   lock: 0.6,
-  cornering: 8.5,
   steerRate: 2.6,
 };
+
+/** Step 11.2: how one kind of car drives. */
+export interface Handling {
+  /** Kilograms, and the height of the centre of mass above the ground (low, so a car slides before it rolls). */
+  mass: number;
+  centre: number;
+  /** Push at the driven wheels per kilogram of car: the acceleration from rest, m/s². */
+  drive: number;
+  /** Top speed, m/s. */
+  topSpeed: number;
+  /** Braking, m/s² (limited by grip in the end). */
+  brake: number;
+  /** How hard the tyres hold the road. */
+  grip: number;
+  /** The sideways pull (m/s²) that limits how far the wheels turn at speed: low for a car that leans, high for a sharp one. */
+  cornering: number;
+  /** Spring stiffness per kilogram, and how fast a spring settles: soft and floaty, or firm. */
+  stiffness: number;
+  relaxation: number;
+  /** Which wheels the engine turns. A rear-driven car with little grip steps its tail out. */
+  driven: 'front' | 'rear' | 'all';
+  /** How much a knock hurts it: 1 for an ordinary car, less for something built like a lorry (step 11.4). */
+  frailty: number;
+}
+
+/** The kinds a model car can say it drives like, in its vehicle.json ("handling": "taxi"), and what each means. */
+export const HANDLINGS: Record<string, Handling> = {
+  saloon: { mass: 1250, centre: 0.36, drive: 4.6, topSpeed: 36, brake: 11, grip: 1.85, cornering: 8.5, stiffness: 34, relaxation: 3.4, driven: 'front', frailty: 1 },
+  hatchback: { mass: 1100, centre: 0.36, drive: 4.5, topSpeed: 34, brake: 11, grip: 1.85, cornering: 8.8, stiffness: 34, relaxation: 3.4, driven: 'front', frailty: 1.05 },
+  suv: { mass: 1900, centre: 0.46, drive: 4.3, topSpeed: 36, brake: 10.5, grip: 1.8, cornering: 7.8, stiffness: 34, relaxation: 3.4, driven: 'all', frailty: 0.85 },
+  /** The old boxy saloon: slow to get going, little grip, its tail driven: it slides. */
+  'old-saloon': { mass: 1050, centre: 0.38, drive: 3.1, topSpeed: 33, brake: 8.5, grip: 1.45, cornering: 7.2, stiffness: 30, relaxation: 3.0, driven: 'rear', frailty: 1.15 },
+  /** The hybrid taxi: quick away from a light, soft on its springs. */
+  taxi: { mass: 1400, centre: 0.38, drive: 5.2, topSpeed: 37, brake: 11, grip: 1.8, cornering: 8.0, stiffness: 27, relaxation: 2.6, driven: 'front', frailty: 1 },
+  /** The old German saloon: heavy and steady, its tail driven, a long way to the top. */
+  german: { mass: 1450, centre: 0.38, drive: 4.2, topSpeed: 42, brake: 10.5, grip: 1.85, cornering: 8.2, stiffness: 33, relaxation: 3.4, driven: 'rear', frailty: 0.9 },
+  pickup: { mass: 2000, centre: 0.55, drive: 3.9, topSpeed: 35, brake: 9.5, grip: 1.65, cornering: 6.8, stiffness: 38, relaxation: 3.6, driven: 'all', frailty: 0.8 },
+  /** The black luxury four-by-four: heavy, strong, and it leans. */
+  luxury: { mass: 2500, centre: 0.55, drive: 4.9, topSpeed: 42, brake: 10.5, grip: 1.8, cornering: 7.2, stiffness: 34, relaxation: 3.4, driven: 'all', frailty: 0.75 },
+  van: { mass: 2500, centre: 0.62, drive: 3.3, topSpeed: 33, brake: 9, grip: 1.6, cornering: 6.4, stiffness: 38, relaxation: 3.6, driven: 'rear', frailty: 0.85 },
+  minibus: { mass: 3500, centre: 0.7, drive: 2.8, topSpeed: 28, brake: 8, grip: 1.6, cornering: 5.8, stiffness: 40, relaxation: 3.8, driven: 'rear', frailty: 0.8 },
+  police: { mass: 1500, centre: 0.36, drive: 5.4, topSpeed: 46, brake: 12, grip: 1.95, cornering: 9, stiffness: 36, relaxation: 3.6, driven: 'front', frailty: 0.9 },
+  truck: { mass: 8000, centre: 0.9, drive: 1.9, topSpeed: 24, brake: 7, grip: 1.55, cornering: 4.6, stiffness: 42, relaxation: 4, driven: 'rear', frailty: 0.5 },
+  bus: { mass: 12000, centre: 0.9, drive: 1.6, topSpeed: 22, brake: 7, grip: 1.55, cornering: 4.4, stiffness: 42, relaxation: 4, driven: 'rear', frailty: 0.5 },
+};
+
+/** How each body drives, by body number: the three cars drawn in code, the bus and the minibus; the model cars are added as they load. */
+export const HANDLING: Handling[] = [HANDLINGS.saloon, HANDLINGS.hatchback, HANDLINGS.suv, HANDLINGS.bus, HANDLINGS.minibus];
+
+/** The handling a model car asks for, or a guess from its weight and height when it names none. */
+export function handlingFor(asked: string | Partial<Handling> | undefined, mass: number, height: number): Handling {
+  const guess = mass >= 6000 ? 'truck' : mass >= 3000 ? 'minibus' : height > 1.75 ? (mass > 2200 ? 'luxury' : 'suv') : mass < 1150 ? 'hatchback' : 'saloon';
+  const base = HANDLINGS[typeof asked === 'string' ? asked : guess] ?? HANDLINGS[guess];
+  // The car's own weight wins over the kind's; a tall car carries its weight higher.
+  return { ...base, ...(typeof asked === 'object' ? asked : {}), mass, centre: Math.max(base.centre, height * 0.24) };
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
@@ -72,6 +116,8 @@ export class Vehicle {
   abandoned = false;
   /** The drawn parts, as they were handed in. */
   readonly parts: VehicleParts;
+  /** How this kind drives (step 11.2). */
+  readonly handling: Handling;
   private readonly physics: Physics;
   private readonly controller: RAPIER.DynamicRayCastVehicleController;
   private readonly wheels: THREE.Object3D[];
@@ -92,9 +138,9 @@ export class Vehicle {
     this.parts = parts;
     this.shape = shape;
     this.kind = bodyType;
-    const T = TUNING;
-    const mass = this.mass = T.mass[bodyType] ?? T.mass[0];
-    const centre = T.centre[bodyType] ?? T.centre[0];
+    const T = TUNING, H = this.handling = HANDLING[bodyType] ?? HANDLING[0];
+    const mass = this.mass = H.mass;
+    const centre = H.centre;
     const { halfWidth: w, halfLength: l, height: h } = shape;
     const q = this.q.setFromEuler(new THREE.Euler(pitch, -heading, 0, 'YXZ'));
     // The box clears the ground by more than a kerb's height; below it there are only the wheels.
@@ -112,18 +158,18 @@ export class Vehicle {
     c.indexUpAxis = 1;
     c.setIndexForwardAxis = 2;
     // With every spring carrying a quarter of the car, this is how far each is squeezed at rest.
-    this.sag = 9.81 / (4 * T.stiffness);
+    this.sag = 9.81 / (4 * H.stiffness);
     this.hub = shape.wheel + T.restLength - this.sag;
     for (const zAxle of shape.axles) {
       for (const side of [-1, 1]) {
         c.addWheel({ x: side * shape.track, y: this.hub, z: zAxle }, { x: 0, y: -1, z: 0 }, { x: 1, y: 0, z: 0 }, T.restLength, shape.wheel);
         const i = c.numWheels() - 1;
-        c.setWheelSuspensionStiffness(i, T.stiffness);
+        c.setWheelSuspensionStiffness(i, H.stiffness);
         c.setWheelSuspensionCompression(i, T.compression);
-        c.setWheelSuspensionRelaxation(i, T.relaxation);
+        c.setWheelSuspensionRelaxation(i, H.relaxation);
         c.setWheelMaxSuspensionTravel(i, T.travel);
         c.setWheelMaxSuspensionForce(i, mass * 9.81 * 3);
-        c.setWheelFrictionSlip(i, T.grip);
+        c.setWheelFrictionSlip(i, H.grip);
         c.setWheelSideFrictionStiffness(i, 1);
       }
     }
@@ -156,7 +202,7 @@ export class Vehicle {
     // The physics engine works out a new body's weight on its first step. Asked to move the car before
     // that, it divides by a weight of nothing and the car is lost for good, so the first step is sat out.
     if (this.fresh) { this.fresh = false; return; }
-    const T = TUNING, c = this.controller, m = this.mass;
+    const T = TUNING, H = this.handling, c = this.controller, m = this.mass;
     // A car at rest is put to sleep by the physics engine, and stays asleep until a pedal or the wheel is touched.
     const touched = input !== null && (input.throttle !== 0 || input.steer !== 0);
     if (touched) this.body.wakeUp();
@@ -168,32 +214,33 @@ export class Vehicle {
       handbrake = input.handbrake;
       if (t > 0) {
         // Rolling backwards with the accelerator down: the brakes first.
-        if (speed < -0.6) brake = T.brake * t;
-        else engine = T.drive * t * Math.max(0, 1 - (fast / T.topSpeed) ** 2);
+        if (speed < -0.6) brake = H.brake * t;
+        else engine = H.drive * t * Math.max(0, 1 - (fast / H.topSpeed) ** 2);
       } else if (t < 0) {
-        if (speed > 0.6) brake = T.brake * -t;
+        if (speed > 0.6) brake = H.brake * -t;
         else engine = T.reverse * t * Math.max(0, 1 - (fast / T.reverseSpeed) ** 2);
       }
       // The faster the car, the less the wheels may turn, so that a full push on the key is a firm corner and not a spin.
       const wheelbase = this.shape.axles[1] - this.shape.axles[0];
-      const limit = Math.min(T.lock, Math.atan((T.cornering * wheelbase) / Math.max(1, speed * speed)));
+      const limit = Math.min(T.lock, Math.atan((H.cornering * wheelbase) / Math.max(1, speed * speed)));
       wantSteer = Math.max(-1, Math.min(1, input.steer)) * limit;
       if (t === 0 && !handbrake) brake = T.rolling + T.drag * speed * speed;
       // Standing with no pedal pressed: hold the car, so it does not creep down a hill.
-      if (t === 0 && fast < 0.5) brake = T.brake;
+      if (t === 0 && fast < 0.5) brake = H.brake;
     } else {
-      brake = T.brake;
+      brake = H.brake;
       handbrake = true;
     }
     const d = wantSteer - this.steering, rate = T.steerRate * dt * (wantSteer === 0 ? 1.6 : 1);
     this.steering += Math.max(-rate, Math.min(rate, d));
+    // The engine's push, shared among the wheels it turns.
+    const drivenFront = H.driven !== 'rear', drivenRear = H.driven !== 'front', share = engine * m / (drivenFront && drivenRear ? 4 : 2);
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
-      // Front-wheel drive; the brakes work on all four, the handbrake on the back pair.
-      c.setWheelEngineForce(i, front ? (engine * m) / 2 : 0);
-      // The engine takes a force; a brake is given as the most it may take off the car's motion in one step.
+      c.setWheelEngineForce(i, (front ? drivenFront : drivenRear) ? share : 0);
+      // The engine takes a force; a brake is given as the most it may take off the car's motion in one step. The handbrake holds the back pair.
       c.setWheelBrake(i, ((brake * m) / 4 + (!front && handbrake ? (T.handbrake * m) / 2 : 0)) * dt);
-      c.setWheelFrictionSlip(i, !front && handbrake && input ? T.gripLocked : T.grip);
+      c.setWheelFrictionSlip(i, H.grip * (!front && handbrake && input ? T.locked : 1));
       if (front) c.setWheelSteering(i, -this.steering);
     }
     c.updateVehicle(dt, RAPIER.QueryFilterFlags.ONLY_FIXED);

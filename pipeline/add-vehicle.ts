@@ -1,11 +1,13 @@
 // A car from a model file: put it where the game looks for it, measured and with its wheels cut free.
-// Usage: npm run add:vehicle -- <model.glb> --length <metres> [--name <id>] [--share <0..1>] [--mass <kg>] [--nose -x|+x|-z|+z] [--credit "<text>"]
+// Usage: npm run add:vehicle -- <model.glb> --length <metres> [--name <id>] [--share <0..1>] [--mass <kg>] [--handling <kind>] [--nose -x|+x|-z|+z] [--credit "<text>"]
 //   The model is a plain .glb, not rigged (Meshy: Text or Image to 3D, remeshed to some 10-30 thousand triangles).
 //   It must stand on its four wheels with the doors shut; whatever else it carries (a spare wheel, a roof rack) stays part of the body.
 //   --length  nose to tail, metres, the real car's (a G-Class is 4.82 with its spare wheel)
 //   --name    folder name under public/vehicles (default: the model's file name)
 //   --share   how many of the cars in the street are this one, 0..1 (default 0.007: one in about 150)
 //   --mass    kilograms, for the driving (default 1600)
+//   --handling how it drives (step 11.2): saloon, hatchback, suv, old-saloon, taxi, german, pickup, luxury, van, minibus, police,
+//             truck or bus. Left out, it is guessed from the weight and height. The numbers are in src/game/vehicle.ts (HANDLINGS).
 //   --nose    which way the model's nose points in its file; found by itself when left out (the bonnet is lower than the roof)
 //   --credit  who made it and under what licence, shown on screen with the other credits
 // Output: public/vehicles/<id>/{model.glb,vehicle.json}, and the car listed in public/vehicles/vehicles.json.
@@ -41,9 +43,11 @@ if (!model || !options.length) fail('Give the model and the real car\'s length: 
 if (!existsSync(model)) fail(`There is no file at ${model}`);
 if (extname(model).toLowerCase() !== '.glb') fail(`${model}: only a .glb file can be used.`);
 const length = Number(options.length), share = Number(options.share ?? 0.007), mass = Number(options.mass ?? 1600);
-if (!(length > 2.5 && length < 7)) fail('--length is in metres, nose to tail, for example 4.8');
+if (!(length > 2.5 && length < 12)) fail('--length is in metres, nose to tail, for example 4.8');
 if (!(share >= 0 && share <= 0.2)) fail('--share is the part of all cars, for example 0.007');
-if (!(mass > 500 && mass < 5000)) fail('--mass is in kilograms, for example 1600');
+if (!(mass > 500 && mass < 20000)) fail('--mass is in kilograms, for example 1600');
+const HANDLINGS = ['saloon', 'hatchback', 'suv', 'old-saloon', 'taxi', 'german', 'pickup', 'luxury', 'van', 'minibus', 'police', 'truck', 'bus'];
+if (options.handling !== undefined && !HANDLINGS.includes(options.handling)) fail(`--handling is one of ${HANDLINGS.join(', ')}`);
 const id = String(options.name ?? basename(model, extname(model))).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'car';
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
@@ -383,6 +387,7 @@ const config = {
   name: String(options.name ?? basename(model, extname(model))), model: 'model.glb',
   length: r3(length), halfWidth: r3(halfWidth), height: r3(height), wheel: r3(wheel), axles: axles.map(r3), track: r3(track), tyre: r3(tyre), seat: r3(seat),
   mass, share, credit: options.credit ?? '',
+  ...(options.handling ? { handling: options.handling } : {}),
 };
 writeFileSync(resolve(dir, 'vehicle.json'), `${JSON.stringify(config, null, 2)}\n`);
 const listFile = resolve(ROOT, 'public/vehicles/vehicles.json');

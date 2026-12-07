@@ -6,7 +6,8 @@ import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CAR_SHAPES, CAR_SIZE } from './cars.ts';
 import { BODY_MODEL, addModelBody } from './trafficSim.ts';
-import { TUNING } from './vehicle.ts';
+import { HANDLING, handlingFor } from './vehicle.ts';
+import type { Handling } from './vehicle.ts';
 
 export const VEHICLES = '/vehicles';
 
@@ -28,6 +29,8 @@ export interface VehicleConfig {
   mass: number;
   share: number;
   credit: string;
+  /** How it drives (step 11.2): one of the kinds in HANDLINGS ("taxi", "pickup", …), or numbers of its own. Left out, it is guessed from the weight and height. */
+  handling?: string | Partial<Handling>;
 }
 
 export interface VehicleModel {
@@ -81,8 +84,6 @@ export async function loadVehicles(): Promise<VehicleModel[]> {
 export function register(body: number, c: VehicleConfig): void {
   CAR_SIZE[body] = [c.length / 2, c.halfWidth, c.height];
   CAR_SHAPES[body] = { halfLength: c.length / 2, halfWidth: c.halfWidth, height: c.height, wheel: c.wheel, axles: c.axles, track: c.track, seat: c.seat };
-  TUNING.mass[body] = c.mass;
-  // A tall car carries its weight higher up, as the four-by-four does.
-  TUNING.centre[body] = Math.max(0.36, c.height * 0.24);
+  HANDLING[body] = handlingFor(c.handling, c.mass, c.height);
   addModelBody(body, c.length / 2, c.halfWidth, c.axles[1] - c.axles[0], c.share);
 }
