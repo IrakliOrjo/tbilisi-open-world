@@ -41,7 +41,7 @@ const POINTED = 16, POINTED_WIDE = 0.45;
 const KNOCK = 3, KILL = 8.5;
 
 /** A car that people must get out of the way of (the one the player drives). Map metres; `heading` clockwise from north. */
-export interface Hazard { x: number; y: number; heading: number; speed: number; halfLength: number; halfWidth: number }
+export interface Hazard { x: number; y: number; heading: number; speed: number; halfLength: number; halfWidth: number; /** Driven by somebody else (step 13.3: the police): what it does is not the player's doing. */ others?: boolean }
 
 export class Walker {
   id = 0;
@@ -752,7 +752,7 @@ export class PeopleSim {
       if (w.state === WALK || w.state === WAIT || w.state === STAND || w.state === BOARD || w.state === ALIGHT) for (const h of this.hazards) {
         if (h.speed < KNOCK || Math.abs(h.x - w.x) > 8 || Math.abs(h.y - w.y) > 8) continue;
         const ox = w.x - h.x, oy = w.y - h.y, sin = Math.sin(h.heading), cos = Math.cos(h.heading);
-        if (Math.abs(ox * sin + oy * cos) < h.halfLength + 0.2 && Math.abs(ox * cos - oy * sin) < h.halfWidth) { this.runInto(w, h.x, h.y, sin, cos, h.halfWidth, h.speed); this.onRunDown?.(w, (w.state as number) === DOWN); break; }
+        if (Math.abs(ox * sin + oy * cos) < h.halfLength + 0.2 && Math.abs(ox * cos - oy * sin) < h.halfWidth) { this.runInto(w, h.x, h.y, sin, cos, h.halfWidth, h.speed); if (!h.others) this.onRunDown?.(w, (w.state as number) === DOWN); break; }
       }
       if (w.state === DOWN || w.state === FLOORED) continue;
       // ---- fright

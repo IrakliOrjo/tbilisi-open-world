@@ -409,6 +409,27 @@ export class Fighters {
     this.carry(body, 0, Infinity, Infinity);
   }
 
+  /** Step 13.3: a fighter sitting in a car gets out now (if the car has all but stopped); the answer is whether they did. */
+  getOut(f: Fighter): boolean {
+    const body = this.bodies.find((b) => b.fighter === f);
+    if (!body?.ride || body.ride.stage !== 'seated' || f.state === OUT || Math.abs(body.ride.car.speed) > STOPPED) return false;
+    this.alight(body);
+    return true;
+  }
+
+  /** Step 13.3: a fighter standing by a car gets into this seat of it. */
+  getIn(f: Fighter, car: Vehicle, seat: Seat): void {
+    const body = this.bodies.find((b) => b.fighter === f);
+    if (!body || body.ride || f.state === OUT) return;
+    this.board(body, car, seat);
+  }
+
+  /** Where the door of a seat is, map x and y (step 13.3). */
+  doorOf(car: Vehicle, seat: Seat): { x: number; y: number } {
+    const d = this.door(car, seat, this.a);
+    return { x: d.x, y: -d.z };
+  }
+
   /** Who sits in a car: each fighter in it (getting in, sitting or getting out) and their seat. */
   inside(car: Vehicle): { fighter: Fighter; seat: Seat }[] {
     return this.bodies.filter((b) => b.ride?.car === car).map((b) => ({ fighter: b.fighter, seat: b.ride!.seat }));
@@ -532,7 +553,7 @@ export class Fighters {
     } else if (r.stage === 'seated') {
       p.copy(seat);
       body.object.visible = true;
-      if (f.side === 'foe' && f.state !== OUT) {
+      if (f.side === 'foe' && !f.officer && f.state !== OUT) {
         if (car.condition < r.condition - 0.004 || f.health < r.health || Math.hypot(f.x - px, f.y + pz) < NOTICE) this.alarm(body);
         r.condition = car.condition;
         r.health = f.health;

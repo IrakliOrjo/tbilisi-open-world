@@ -34,6 +34,13 @@ export class Health {
   restart: ((place: Place) => void) | null = null;
   /** Called after a hard crash at the wheel, with what it took from the player (step 12.3: whoever rides along takes as much). */
   crashed: ((amount: number) => void) | null = null;
+  /** Called when the game starts again after the player went down (not after an arrest). */
+  onKilled: (() => void) | null = null;
+  /** Called when the game starts again after an arrest. */
+  onArrested: (() => void) | null = null;
+  /** Arrested (step 13.3): where the player is let go; null when not under arrest. And how many times, for the checks. */
+  private seized: Place | null = null;
+  arrests = 0;
   private readonly figure: Figure | null;
   private fallSpeed = 0;
   private wasGrounded = true;
@@ -78,6 +85,14 @@ export class Health {
     if (this.value > 0) return;
     this.down = 0;
     if (this.driving.stage === 'foot') this.figure?.animator.hold('die', 0.12);
+  }
+
+  /** The police have the player (step 13.3): the picture goes dark as when down, and they start again at `place`. */
+  arrest(place: Place): void {
+    if (this.down >= 0) return;
+    this.seized = place;
+    this.down = 0;
+    this.arrests++;
   }
 
   /**
@@ -159,10 +174,15 @@ export class Health {
       const d = Math.hypot(place.x - p.x, place.y + p.z);
       if (d < near) { near = d; best = place; }
     }
+    const seized = this.seized;
+    this.seized = null;
+    if (seized) best = seized;
     this.driving.bail();
     this.figure?.animator.hold(null, 0);
     if (best) this.restart?.(best);
-    this.value = FULL;
+    if (seized) this.onArrested?.(); else this.onKilled?.();
+    // (Let go by the police, the player is as they were, or a little better if badly hurt.)
+    this.value = seized ? Math.max(this.value, 40) : FULL;
     this.down = -1;
     this.stagger = -1;
     this.fallSpeed = 0;

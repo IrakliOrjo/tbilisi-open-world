@@ -139,6 +139,8 @@ export class Vehicle {
   abandoned = false;
   /** The player has been at its wheel (step 13.1: getting into it again is no theft). */
   owned = false;
+  /** Step 13.3: somebody other than the player is at the wheel (the police), and this is what their hands and feet are doing. */
+  pilot: DriveInput | null = null;
   /** The drawn parts, as they were handed in. */
   readonly parts: VehicleParts;
   /** How this kind drives (step 11.2). */

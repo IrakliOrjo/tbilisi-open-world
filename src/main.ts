@@ -220,6 +220,25 @@ async function start(): Promise<void> {
     police.hidden = (x, y) => population!.outOfSight(x, y);
     police.pay = (amount) => { const a = Math.min(amount, money.value); if (a > 0) money.spend(a, 'police fine'); return a; };
     patrolsSeeing.push((x, y, loud) => police.seeing(x, y, world.heightAt(x, -y), loud));
+    // Patrol cars (step 13.3): the saloon in police paint, with somebody else at the wheel.
+    police.streets = {
+      car: (x, y, z, heading, pitch) => {
+        const cars = world.life.cars, shape = CAR_SHAPES[0];
+        const ground = physics.raycast(x, z + 2, -y, 0, -1, 0, 5, undefined, true);
+        const made = new Vehicle(physics, cars.makeLive(0, POLICE_PAINT, Math.floor(Math.random() * 900) + 7), shape, 0, x, (ground === null ? z : z + 2 - ground) + 0.02, -y, heading, pitch);
+        driving.adopt(made);
+        return made;
+      },
+      scrap: (made) => driving.discard(made),
+      ray: (x, y, z, dx, dy, dz, max, but) => physics.raycast(x, y, z, dx, dy, dz, max, but.collider),
+      traffic: () => population?.traffic?.cars ?? [],
+      ready: (x, y) => world.groundState(x, -y) === 'ready',
+    };
+    // Arrested (step 13.3): the picture goes dark, and the player is let go at the courtyard with the heat off.
+    police.onArrest = () => { const c = storyPlace('courtyard'); health.arrest({ name: 'Courtyard', x: c.x, y: c.y, heading: c.heading }); };
+    health.onArrested = () => heat.set(0);
+    // Down and out, the police lose interest too.
+    health.onKilled = () => heat.set(0);
   }
   /** Dots on the minimap for the officers. */
   const policeBlips: { x: number; y: number; colour: string }[] = [];
@@ -776,7 +795,10 @@ async function start(): Promise<void> {
     nika?.update(dt);
     kiosks.update();
     if (police) {
-      police.suspect = { x: p.x, y: -p.z, z: p.y, speed: car ? Math.abs(car.speed) : character.state.speed, onFoot: driving.stage === 'foot', down: health.out };
+      const cv = car?.body.linvel(), was = police.suspect;
+      // (On foot the way they move is taken from where they were a moment ago.)
+      const vx = cv ? cv.x : was && dt > 0 ? (p.x - was.x) / dt : 0, vy = cv ? -cv.z : was && dt > 0 ? (-p.z - was.y) / dt : 0;
+      police.suspect = { x: p.x, y: -p.z, z: p.y, speed: car ? Math.abs(car.speed) : character.state.speed, onFoot: driving.stage === 'foot', down: health.out, vx: Math.abs(vx) < 40 ? vx : 0, vy: Math.abs(vy) < 40 ? vy : 0 };
       police.update(dt);
     }
     if (fighters) {

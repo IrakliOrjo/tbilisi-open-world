@@ -330,7 +330,9 @@ export class Driving {
     if (this.left.length <= KEPT) return;
     const p = this.character.position;
     this.left.sort((a, b) => a.object.position.distanceToSquared(p) - b.object.position.distanceToSquared(p));
-    for (const car of this.left.splice(KEPT)) car.dispose();
+    // (Not one with somebody at its wheel.)
+    const far = this.left.splice(KEPT);
+    for (const car of far) if (car.pilot) this.left.push(car); else car.dispose();
   }
 
   /** Moves the physics world on, with every real car driven or held by its brakes. */
@@ -340,11 +342,14 @@ export class Driving {
     for (const other of this.left) {
       const o = other.object.position;
       // A car that has come to rest, or whose ground has been unloaded, is fixed where it stands.
-      if (other.moving && (other.rested > 1.5 || this.world.groundState(o.x, o.z) !== 'ready')) other.setMoving(false);
+      const ready = this.world.groundState(o.x, o.z) === 'ready';
+      if (other.moving && ((other.rested > 1.5 && !other.pilot) || !ready)) other.setMoving(false);
+      // (A car with somebody at its wheel sets off again.)
+      else if (!other.moving && other.pilot && ready) other.setMoving(true);
     }
     this.physics.step(dt, (step) => {
       car?.drive(step, pedals);
-      for (const other of this.left) other.drive(step, null);
+      for (const other of this.left) other.drive(step, other.pilot);
     });
     car?.sync(dt);
     for (const other of this.left) if (other.moving) other.sync(dt);

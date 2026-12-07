@@ -200,7 +200,7 @@ export class Population {
       for (let k = -1; k <= 1; k++) obstacles.push({ x: o.x + Math.sin(h) * reach * k, y: -o.z + Math.cos(h) * reach * k, r: 1, vx: v.x, vy: -v.z });
       const speed = car.speed;
       // (Not only the car at the wheel: one that has been rammed and is still sliding knocks people over too.)
-      if (Math.abs(speed) > 1.5) hazards.push({ x: o.x, y: -o.z, heading: speed >= 0 ? h : h + Math.PI, speed: Math.abs(speed), halfLength: car.shape.halfLength, halfWidth: car.shape.halfWidth });
+      if (Math.abs(speed) > 1.5) hazards.push({ x: o.x, y: -o.z, heading: speed >= 0 ? h : h + Math.PI, speed: Math.abs(speed), halfLength: car.shape.halfLength, halfWidth: car.shape.halfWidth, others: car.pilot !== null });
     }
 
     if (traffic) {
