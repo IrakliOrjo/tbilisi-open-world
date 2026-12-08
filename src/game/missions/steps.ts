@@ -90,10 +90,74 @@ const hand: Play<'hand'> = (step, stage) => {
   };
 };
 
+const walk: Play<'walk'> = (step, stage) => {
+  const to = stage.spot(step.to);
+  let started = false, done = false;
+  return {
+    update: () => {
+      const a = stage.people.get(step.who);
+      if (a && !started) started = a.walkTo(to.x, to.y, step.hurry ? 3.2 : undefined, () => { done = true; });
+      return started && (done || !!step.over);
+    },
+  };
+};
+
+const face: Play<'face'> = (step, stage) => {
+  const to = step.to;
+  return {
+    update: () => {
+      const a = stage.people.get(step.who);
+      if (!a) return false;
+      if (to === null) a.face(null);
+      else if (to === 'player') a.face(() => stage.player());
+      else if ('who' in to) a.face(() => stage.people.get(to.who));
+      else a.face(stage.spot(to.at));
+      return true;
+    },
+  };
+};
+
+const board: Play<'board'> = (step, stage) => {
+  let started = false;
+  return {
+    update: () => {
+      const a = stage.people.get(step.who), car = stage.cars.get(step.car);
+      if (!a || !car) return false;
+      if (!started) { a.board(car, step.seat ?? 0); started = true; }
+      return a.riding?.stage === 'seated';
+    },
+  };
+};
+
+const alight: Play<'alight'> = (step, stage) => {
+  let started = false;
+  return {
+    update: () => {
+      const a = stage.people.get(step.who);
+      if (!a) return false;
+      if (!started && a.riding?.stage === 'seated' && Math.abs(a.riding.car.speed) < 0.5) { a.alight(); started = true; }
+      return !a.riding;
+    },
+  };
+};
+
+const drive: Play<'drive'> = (step, stage) => {
+  const to = stage.spot(step.to);
+  let started = false;
+  return {
+    update: () => {
+      const a = stage.people.get(step.who);
+      if (!a) return false;
+      if (!started) started = a.riding?.stage === 'seated' && a.driveTo(to.x, to.y, step.speed, (step.via ?? []).map((v) => stage.spot(v)));
+      return started && (!!step.over || !a.driving);
+    },
+  };
+};
+
 /** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
 export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff';
 
-const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, wait, goto, enter, deliver, hand };
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, wait, goto, enter, deliver, hand, walk, face, board, alight, drive };
 
 /** Starts a step (not one of the runner's own kinds). */
 export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {

@@ -4,6 +4,7 @@
 // `Stage`, which is everything a mission may do to the game.
 import type { Markers } from '../markers.ts';
 import type { Money } from '../money.ts';
+import type { Actor, Seat } from '../actor.ts';
 import type { Actions } from '../spots.ts';
 import type { Faults, Vehicle } from '../vehicle.ts';
 import type { Line, Words } from '../words.ts';
@@ -31,6 +32,16 @@ export type Step =
   /** From now a car must stay above a condition (0 to 1): below it the mission fails with `fail`. Until `keepOff` or the end. */
   | { kind: 'keep'; car: string; above: number; fail: string }
   | { kind: 'keepOff'; car: string }
+  /** One of the mission's people walks to a spot (hurrying, if so). The mission waits for them, unless `over`. */
+  | { kind: 'walk'; who: string; to: Where; hurry?: boolean; over?: boolean }
+  /** They turn to face the player, another of the mission's people, or a spot; null: back to the way they stood. */
+  | { kind: 'face'; who: string; to: 'player' | { who: string } | { at: Where } | null }
+  /** They get into a seat of one of the mission's cars (0 the driver's, the default), walking to its door first. */
+  | { kind: 'board'; who: string; car: string; seat?: Seat }
+  /** They get out of the car they are in. */
+  | { kind: 'alight'; who: string }
+  /** At the wheel, they drive to a spot along the lanes, through the traffic, and stop there. `speed` in m/s. */
+  | { kind: 'drive'; who: string; to: Where; speed?: number; over?: boolean; /** Spots to drive straight to first, out of a yard no lane runs into. */ via?: Where[] }
   /** From here a retry starts again: what the player has now is remembered and saved. `name` ends "Retry from …". */
   | { kind: 'checkpoint'; name: string };
 
@@ -49,6 +60,9 @@ export interface CarSpec {
   faults?: Partial<Faults>;
 }
 
+/** Somebody the mission uses, by the name of their folder in public/characters. Where they start: at a spot, or sitting in one of its cars; neither: where they are. */
+export interface PersonSpec { who: string; at?: Where; heading?: number; car?: string; seat?: Seat }
+
 export interface Mission {
   /** Its name in the address (?mission=…) and in the save. */
   id: string;
@@ -59,6 +73,8 @@ export interface Mission {
   steps: Step[];
   /** The cars it brings, standing where they wait from the start. */
   cars?: CarSpec[];
+  /** The people it uses. They go back to what they do when it is over. */
+  people?: PersonSpec[];
   /** Lari paid when it is passed. */
   pays?: number;
   /** What passing it opens for good (see LOCKS in index.ts), e.g. "tako". */
@@ -67,6 +83,9 @@ export interface Mission {
 
 /** A car as a checkpoint remembers it: enough to stand it there again. Map metres; `z` is its height. */
 export interface CarSnap { /** Which of the mission's cars it is, if one. */ id?: string; body: number; paint: number; plate: number; x: number; y: number; z: number; heading: number; condition: number; flat: boolean[] }
+
+/** One of the mission's people as a checkpoint remembers them: standing at a spot (`heading` in radians), or sitting in one of its cars. */
+export interface PersonSnap { x: number; y: number; heading: number; car?: string; seat?: Seat }
 
 /** What the player had at a checkpoint (decided 8 Dec 2026: money, rounds, health and car; a retry gives them back, with no heat). */
 export interface Snapshot {
@@ -81,6 +100,8 @@ export interface Snapshot {
   car: CarSnap | null;
   /** The mission's cars that had been made by then, by id. */
   cars?: Record<string, CarSnap>;
+  /** The mission's people, by name. */
+  people?: Record<string, PersonSnap>;
 }
 
 /** The clock and the conditions in force at a checkpoint. */
@@ -111,6 +132,14 @@ export interface Stage {
     clear(): void;
   };
   snapshot(): Snapshot;
+  people: {
+    /** Takes somebody for the mission and puts them where its file says, or where a checkpoint remembers them. */
+    put(spec: PersonSpec, as?: PersonSnap): void;
+    /** The actor, once loaded. */
+    get(who: string): Actor | null;
+    /** The mission is over: they go back to what they do. */
+    clear(): void;
+  };
   /** Puts the player back as a snapshot has them, with no heat. */
   restore(s: Snapshot): void;
   /** Ids of the missions passed. */

@@ -45,12 +45,10 @@ import { Pistol, Streaks } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
-import { Nika } from './game/nika.ts';
-import { Tako } from './game/tako.ts';
+import { Cast } from './game/cast.ts';
 import { Missions } from './game/missions/runner.ts';
-import type { CarSnap, CarSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
+import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
 import { Wipers } from './game/wipers.ts';
-import { Temo } from './game/temo.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -187,6 +185,18 @@ async function start(): Promise<void> {
   const fists = new Fists(character, () => population?.people ?? null, () => fighters);
   const health = new Health(character, driving, manifest.places, $('health-fill'), $('fade'));
   health.car = (x, z) => population?.carUpon(x, z) ?? null;
+
+  // ---------------------------------------------------------------- the named people (step 15.3)
+  // Tako at her garage, Nika on the avenue, Temo dzia on his bench: each comes when their model has loaded.
+  const cast = new Cast(scene, world, physics, {
+    lanes: (x, y, tx, ty, heading) => router?.find(x, y, tx, ty, true, heading)?.pts ?? null,
+    walkways: (x, y, tx, ty) => router?.find(x, y, tx, ty, false)?.pts ?? null,
+    traffic: () => population?.traffic?.cars ?? [],
+    walkers: () => population?.people?.walkers ?? [],
+    player: () => ({ x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' }),
+  });
+  cast.onCredit = (credit) => peopleCredits([credit]);
+  driving.boarding = (car) => cast.makeRoom(car);
 
   // ---------------------------------------------------------------- police heat (step 13.1)
   // Step 13.6: what it costs. Arrested, the police keep the pistol with every round and a tenth of the money, and the
@@ -384,7 +394,7 @@ async function start(): Promise<void> {
     // Step 12.3: whoever rides with the player takes the same knocks in a crash.
     health.crashed = (amount) => { if (driving.car) made.jolt(driving.car, amount); };
     // Step 12.5: whoever sits at the wheel of the car the player gets into makes room.
-    driving.boarding = (car) => made.evict(car, 0);
+    driving.boarding = (car) => { made.evict(car, 0); cast.makeRoom(car); };
     // ?test=fight: three of Rezo's men come at you from a little way ahead (the check for step 12.1); ?test=gunfight: two, armed, further off (12.2).
     // ?friend: Gizha is with you from the start (12.3); it goes with either.
     const test = params.get('test');
@@ -765,8 +775,40 @@ async function start(): Promise<void> {
     if (car.faults.wipers) m.wipers = new Wipers(car);
     m.car = car;
   };
+  /** Step 15.3: the people a mission has taken, and where each is to be put once they (and their car) are there. */
+  const missionPeople = new Map<string, { spec: PersonSpec; as: PersonSnap | null; put: boolean }>();
+  const personSnap = (who: string): PersonSnap | null => {
+    const a = cast.actors.get(who), r = a?.riding;
+    if (!a) return null;
+    const car = r && r.stage !== 'out' ? [...missionCars].find(([, m]) => m.car === r.car)?.[0] : undefined;
+    return { x: a.x, y: a.y, heading: a.facing, car, seat: car ? r!.seat : undefined };
+  };
+  /** Puts one of them where the mission's file or a checkpoint says; false while they or their car are not there yet. */
+  const putPerson = (who: string, m: { spec: PersonSpec; as: PersonSnap | null }): boolean => {
+    const a = cast.actors.get(who), s = m.spec, as = m.as;
+    if (!a) return false;
+    const inCar = as ? as.car : s.car;
+    if (inCar) {
+      const car = missionCars.get(inCar)?.car;
+      if (!car) return false;
+      a.board(car, (as ? as.seat : s.seat) ?? 0, true);
+    } else if (as) a.place(as.x, as.y, as.heading);
+    else if (s.at) { const at = spotOf(s.at); a.place(at.x, at.y, ((s.heading ?? 0) * Math.PI) / 180); }
+    a.face(null);
+    return true;
+  };
   const stage: Stage = {
     words, markers, money, actions,
+    people: {
+      put: (spec, as) => {
+        cast.take(spec.who);
+        const m = { spec, as: as ?? null, put: false };
+        missionPeople.set(spec.who, m);
+        m.put = putPerson(spec.who, m);
+      },
+      get: (who) => (missionPeople.get(who)?.put ? cast.actors.get(who) ?? null : null),
+      clear: () => { cast.release(); missionPeople.clear(); },
+    },
     spot: spotOf,
     driven: () => (driving.stage === 'driving' ? driving.car : null),
     cars: {
@@ -809,6 +851,7 @@ async function start(): Promise<void> {
         at: { x: p.x, y: -p.z, z: p.y, heading: car ? car.heading : character.facing },
         car: car ? carSnap(car, mine) : null,
         cars: Object.fromEntries(made.map(([id, m]) => [id, carSnap(m.car!, id)])),
+        people: Object.fromEntries([...missionPeople.keys()].flatMap((who) => { const s = personSnap(who); return s ? [[who, s]] : []; })),
       };
     },
     restore: (s) => {
@@ -979,30 +1022,6 @@ async function start(): Promise<void> {
     const named = [...new Set(credits.filter(Boolean))];
     if (named.length) $('credits').textContent += ` Animals: ${named.join('; ')}.`;
   }).catch(() => {});
-  // Nika walks Chavchavadze Avenue (he comes when his model has loaded; the game does not wait for him).
-  let nika: Nika | null = null;
-  if (router) Nika.load(router).then((n) => {
-    if (!n) return;
-    nika = n;
-    scene.add(n.object);
-    (window as unknown as { game: Record<string, unknown> }).game.nika = n;
-    if (n.credit) peopleCredits([n.credit]);
-  }).catch((e) => console.warn('Nika could not be loaded.', e));
-  // Tako stands in her garage's yard by the mark (she comes when her model has loaded).
-  let takoFigure: Tako | null = null;
-  Tako.load(world, physics).then((t) => {
-    takoFigure = t;
-    scene.add(t.object);
-    (window as unknown as { game: Record<string, unknown> }).game.tako = t;
-    if (t.credit) peopleCredits([t.credit]);
-  }).catch((e) => console.warn('Tako could not be loaded.', e));
-  // Temo dzia sits on his bench in the courtyard, just behind the spot where you rest and save (the bench is built with him).
-  let temo: Temo | null = null;
-  Temo.load(scene, world, physics).then((t) => {
-    temo = t;
-    (window as unknown as { game: Record<string, unknown> }).game.temo = t;
-    if (t.credit) peopleCredits([t.credit]);
-  }).catch((e) => console.warn('Temo dzia could not be loaded.', e));
   // ?debug shows where you stand and how fast the picture is drawn.
   const debug = params.has('debug');
   $('spot').hidden = $('perf').hidden = !debug;
@@ -1022,7 +1041,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { missions, missionCars, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { missions, missionCars, cast, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1050,9 +1069,7 @@ async function start(): Promise<void> {
     } else world.update(p.x, p.z);
     if (population) population.pistolRaised = pistol.aiming && driving.stage === 'foot' ? follow.heading : null;
     population?.update(dt, camera);
-    nika?.update(dt);
-    takoFigure?.update(dt, p.x, p.z);
-    temo?.update(dt);
+    cast.update(dt);
     kiosks.update();
     if (police) {
       const cv = car?.body.linvel(), was = police.suspect;
@@ -1089,6 +1106,7 @@ async function start(): Promise<void> {
     world.life.update(camera.position);
     // A mission's cars: made when their ground has loaded, and their wipers.
     for (const m of missionCars.values()) { if (!m.car) makeMissionCar(m); m.wipers?.update(dt); }
+    for (const [who, m] of missionPeople) if (!m.put) m.put = putPerson(who, m);
     missions.update(dt);
     words.update(dt);
     smoke.update(dt, realCars(), camera);

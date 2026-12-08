@@ -40,6 +40,7 @@ export class Missions {
     this.state = 'running';
     this.rules = { timer: null, keeps: [] };
     for (const car of m.cars ?? []) this.stage.cars.put(car);
+    for (const person of m.people ?? []) this.stage.people.put(person);
     this.log.push(`start ${id}`);
     this.mark(0, 'the start');
     return true;
@@ -82,10 +83,11 @@ export class Missions {
     this.log.push(`retry from ${c.name}`);
   }
 
-  /** Everything as the checkpoint has it: the mission's cars, the player, the clock and the conditions. */
+  /** Everything as the checkpoint has it: the mission's cars and people, the player, the clock and the conditions. */
   private back(): void {
     const c = this.checkpoint!;
     for (const car of this.mission!.cars ?? []) this.stage.cars.put(car, c.snap.cars?.[car.id]);
+    for (const person of this.mission!.people ?? []) this.stage.people.put(person, c.snap.people?.[person.who]);
     this.stage.restore(c.snap);
     this.rules = { timer: c.rules.timer && { ...c.rules.timer }, keeps: [...c.rules.keeps] };
     this.index = c.index;
@@ -112,6 +114,7 @@ export class Missions {
   private over(): void {
     this.rules = { timer: null, keeps: [] };
     this.stage.words.clock(null);
+    this.stage.people.clear();
     this.stage.cars.clear();
   }
 
