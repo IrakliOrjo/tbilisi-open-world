@@ -5,6 +5,7 @@
 
 export interface Line { speaker: string; text: string; /** Seconds; by default long enough to read. */ seconds?: number }
 export interface Message { from: string; text: string; at: string }
+export type WordsEvent = 'message' | 'ring' | 'calling' | 'hang-up' | 'passed' | 'failed' | 'pick' | 'objective';
 
 /** Seconds a subtitle stays: a little time to look up, and a reading pace of about fifteen characters a second. */
 const readTime = (text: string): number => Math.min(9, 1.4 + text.length / 15);
@@ -32,8 +33,8 @@ export class Words {
   private readonly unseen: Message[] = [];
   /** Set by the game: the time of day in hours, stamped on each message. */
   hours: () => number = () => 12;
-  /** Called when a message arrives (for a sound, later). */
-  onMessage: ((m: Message) => void) | null = null;
+  /** Told of what the player would hear (Phase S): a message shown, a call ringing or ending, a card, a pick, a new objective. */
+  onEvent: ((e: WordsEvent) => void) | null = null;
 
   constructor(root: HTMLElement) {
     const el = (id: string, cls = ''): HTMLElement => {
@@ -83,6 +84,7 @@ export class Words {
 
   /** What to do now, or null to clear it. */
   objective(text: string | null): void {
+    if (text && text !== this.objectiveText) this.onEvent?.('objective');
     this.objEl.hidden = !text;
     this.objEl.textContent = text ?? '';
     if (text) this.objEl.animate([{ opacity: 0, transform: 'translate(-50%, -6px)' }, { opacity: 1, transform: 'translate(-50%, 0)' }], { duration: 350, easing: 'ease-out' });
@@ -100,6 +102,7 @@ export class Words {
     this.cardEl.replaceChildren(head, name);
     if (detail) this.cardEl.append(Object.assign(document.createElement('div'), { className: 'detail', textContent: detail }));
     this.cardEl.hidden = false;
+    this.onEvent?.(kind);
     this.cardEl.animate([{ opacity: 0, transform: 'translate(-50%, -50%) scale(0.96)' }, { opacity: 1, transform: 'translate(-50%, -50%) scale(1)' }], { duration: 300, easing: 'ease-out' });
     this.cardLeft = seconds;
   }
@@ -135,6 +138,7 @@ export class Words {
     if (!c || n >= c.count) return;
     this.choice = null;
     this.choiceEl.hidden = true;
+    if (n >= 0) this.onEvent?.('pick');
     c.done(n);
   }
 
@@ -189,8 +193,7 @@ export class Words {
     const m = { from, text, at };
     this.messages.push(m);
     // (During a call the message waits its turn.)
-    if (this.callNow) this.unseen.push(m); else this.showPhone([m], seconds);
-    this.onMessage?.(m);
+    if (this.callNow) this.unseen.push(m); else { this.showPhone([m], seconds); this.onEvent?.('message'); }
   }
 
   /**
@@ -203,6 +206,7 @@ export class Words {
     return new Promise((done) => {
       this.callNow = { who, out, lines, i: -1, ring: 1.8, left: 0, done };
       this.drawCall();
+      this.onEvent?.(out ? 'calling' : 'ring');
     });
   }
 
@@ -218,9 +222,10 @@ export class Words {
     this.callNow = null;
     this.phoneEl.hidden = true;
     this.phoneLeft = 0;
+    this.onEvent?.('hang-up');
     c.done();
     const m = this.unseen.splice(0);
-    if (m.length) this.showPhone(m.slice(-3), 7);
+    if (m.length) { this.showPhone(m.slice(-3), 7); this.onEvent?.('message'); }
   }
 
   private drawCall(): void {

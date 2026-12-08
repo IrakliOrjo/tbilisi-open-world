@@ -46,12 +46,15 @@ export class Shop {
   }
 
   /** Buys the n-th ware (from 0). Returns false when it could not be bought. */
+  /** Told when something could not be bought, for its sound (Phase S). */
+  onRefused: (() => void) | null = null;
+
   buy(n: number): boolean {
     const w = this.wares[n];
     if (!w) return false;
     const why = w.blocked?.() ?? null;
-    if (why) { this.note = why; this.draw(); return false; }
-    if (!this.money.spend(w.price, w.label)) { this.note = `Not enough money: ${w.label} costs ${lari(w.price)}.`; this.draw(); return false; }
+    if (why) { this.note = why; this.draw(); this.onRefused?.(); return false; }
+    if (!this.money.spend(w.price, w.label)) { this.note = `Not enough money: ${w.label} costs ${lari(w.price)}.`; this.draw(); this.onRefused?.(); return false; }
     this.note = w.buy() || `Bought: ${w.label}.`;
     this.bought.push(w.label);
     this.draw();

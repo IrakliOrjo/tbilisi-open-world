@@ -53,6 +53,7 @@ import { HEAT_RULE } from './game/missions/index.ts';
 import { Missions } from './game/missions/runner.ts';
 import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
 import { Wipers } from './game/wipers.ts';
+import { Sound, soundControls, type Playing } from './game/sound.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -108,6 +109,24 @@ async function start(): Promise<void> {
   // Subtitles, the objective line, the mission card and the phone (step 10.5).
   const words = new Words(document.body);
   words.hours = () => atmosphere.hours;
+  // Phase S: the sound engine, and the sounds of the phone, the mission card and the lists.
+  const sound = new Sound();
+  let ringing: Playing | null = null;
+  words.onEvent = (e) => {
+    if (e === 'message') sound.play('phone-message');
+    else if (e === 'ring') ringing = sound.play('phone-ring');
+    else if (e === 'calling') ringing = sound.play('phone-calling');
+    else if (e === 'hang-up') { ringing?.stop(0.05); ringing = null; sound.play('phone-hang-up'); }
+    else if (e === 'passed') sound.play('mission-passed');
+    else if (e === 'failed') sound.play('mission-failed');
+    else if (e === 'pick') sound.play('click');
+    else if (e === 'objective') sound.play('objective');
+  };
+  $('start').querySelector('.card')!.append(soundControls(sound));
+  // In play the sliders are a small panel on the right, shown with the key help (H).
+  const soundPanel = Object.assign(document.createElement('div'), { id: 'sound-panel', className: 'panel' });
+  soundPanel.append(soundControls(sound));
+  document.body.append(soundPanel);
   if (params.has('t')) atmosphere.setTime(Number(params.get('t')));
   // F steps through normal, 4× and 10× speed, for looking over the map quickly. ?speed=6 sets any value.
   const SPEEDS = [1, 4, 10];
@@ -482,6 +501,7 @@ async function start(): Promise<void> {
     return f;
   };
   const money = new Money($('money'));
+  money.onMoved = (amount) => sound.play(amount > 0 ? 'money-in' : 'money-out');
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -591,12 +611,13 @@ async function start(): Promise<void> {
     if (saved) {
       const when = new Date(saved.savedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
       $('start-saved').textContent = `${saved.at.name} · ${saved.money.toLocaleString('en-US')} ₾ · saved ${when}`;
-      cont.onclick = () => begin(saved);
+      cont.onclick = () => { sound.play('click'); begin(saved); };
     }
     $('start-saved').hidden = !saved;
     $<HTMLButtonElement>('start-new').onclick = () => {
       // Beginning again over a saved game needs a second press.
       const b = $<HTMLButtonElement>('start-new');
+      sound.play('click');
       if (saved && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Start over? Press again'; return; }
       clearSave();
       begin(freshGame(newGame(spawn, params.has('t') ? atmosphere.hours : 15)));
@@ -670,6 +691,7 @@ async function start(): Promise<void> {
 
   // ---------------------------------------------------------------- places to spend (step 10.6)
   const shop = new Shop($('shop'), money);
+  shop.onRefused = () => sound.play('refuse');
   // Food kiosks on Chavchavadze (step 12.4): 5 ₾ for 40 health, and as much again for Gizha when he is with you.
   const kiosks = new Kiosks(scene, physics, world);
   for (const k of KIOSKS) {
@@ -1014,6 +1036,7 @@ async function start(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey) return;
     held.add(e.code);
+    if (e.code === 'KeyM' && !e.repeat) sound.toggleMute();
     if (health.out) return;
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
@@ -1126,7 +1149,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1217,6 +1240,7 @@ async function start(): Promise<void> {
     // (No columns of light in a scene's picture.)
     if (scenes.active) for (const m of markers.list) m.object.visible = false;
     if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
+    sound.update(camera, driving.focus);
     renderer.render(scene, camera);
 
     const waiting = world.groundState(p.x, p.z) === 'pending';

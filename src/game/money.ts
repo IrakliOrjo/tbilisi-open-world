@@ -21,6 +21,8 @@ export class Money {
   readonly history: Payment[] = [];
   /** Called after every change, e.g. to save. */
   onChange: (() => void) | null = null;
+  /** Told of each payment, in (positive) or out (negative), for its sound (Phase S). */
+  onMoved: ((amount: number) => void) | null = null;
 
   private readonly sumEl: HTMLElement;
   private readonly debtEl: HTMLElement;
@@ -70,6 +72,7 @@ export class Money {
 
   private record(amount: number, why: string): void {
     this.history.push({ amount, why });
+    this.onMoved?.(amount);
     this.note(`${amount > 0 ? '+' : '−'}${lari(Math.abs(amount))}`, why, amount > 0 ? 'got' : 'lost');
     this.show();
     this.onChange?.();

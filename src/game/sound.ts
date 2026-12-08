@@ -1,0 +1,308 @@
+// Step S.1: the sound engine. One mixer: every sound goes through the volume
+// of its group (effects, background, cars, phone), then the master volume, then
+// a limiter that keeps the sum from distorting. A sound placed in the world is
+// heard from where it is, from the player's position and the camera's angle,
+// and fainter the further off. At most MAX_VOICES play at once: when another
+// comes, the faintest of lower worth gives way. Browsers keep sound off until
+// the first click or key, and here it also stops while the tab is hidden.
+import type * as THREE from 'three/webgpu';
+import { BUSES, SOUNDS, type Bus, type SoundDef, type SoundName } from './sounds.ts';
+import { RATE } from './synth.ts';
+
+export const MAX_VOICES = 24;
+const STORE = 'birzha.sound';
+
+export interface SoundSettings {
+  /** Slider positions, 0–1. */
+  master: number;
+  volume: Record<Bus, number>;
+  muted: boolean;
+}
+
+const DEFAULTS: SoundSettings = { master: 0.8, volume: { effects: 1, background: 0.8, cars: 0.9, phone: 0.9 }, muted: false };
+
+/** A slider position to a gain: the square, so half way is a quarter (about −12 dB), which sounds like half. */
+const gainOf = (v: number): number => Math.max(0, Math.min(1, v)) ** 2;
+
+/** Where a sound is, in the scene's coordinates (y up). */
+export interface Where { x: number; y: number; z: number }
+
+export interface PlayOptions {
+  at?: Where;
+  /** Times the sound's own volume. */
+  volume?: number;
+  /** Times the speed (and so the pitch), on top of the sound's own random spread. */
+  rate?: number;
+}
+
+/** What happened to a sound asked for: kept for the checks (game.sound.log). */
+export interface Played {
+  name: string;
+  /** Seconds since the page opened. */
+  t: number;
+  /** Metres from the listener, or -1 for a sound with no place. */
+  distance: number;
+  /** About how loud it starts: its volume and the fall-off with distance, before the groups and master. */
+  level: number;
+  /** played, or why not: off (no click yet, or the tab hidden), muted, far, crowded. */
+  result: 'played' | 'off' | 'muted' | 'far' | 'crowded';
+}
+
+class Voice {
+  ended = false;
+  readonly name: SoundName;
+  readonly source: AudioBufferSourceNode;
+  readonly gain: GainNode;
+  readonly panner: PannerNode | null;
+  readonly priority: number;
+  readonly level: number;
+  constructor(name: SoundName, source: AudioBufferSourceNode, gain: GainNode, panner: PannerNode | null, priority: number, level: number) {
+    this.name = name; this.source = source; this.gain = gain; this.panner = panner; this.priority = priority; this.level = level;
+  }
+
+  /** Fades out over `seconds` and stops. */
+  stop(seconds = 0.04): void {
+    if (this.ended) return;
+    const t = this.source.context.currentTime;
+    this.gain.gain.cancelScheduledValues(t);
+    this.gain.gain.setValueAtTime(this.gain.gain.value, t);
+    this.gain.gain.linearRampToValueAtTime(0, t + seconds);
+    try { this.source.stop(t + seconds + 0.01); } catch { /* already stopped */ }
+  }
+}
+
+/** A sound once started: it can be stopped early (a ring when the call is cut short). */
+export interface Playing { stop(seconds?: number): void }
+
+export class Sound {
+  readonly ctx: AudioContext | null;
+  readonly settings: SoundSettings;
+  /** Each change of the settings, for the sliders shown in two places to keep alike. */
+  readonly onSettings = new Set<(s: SoundSettings) => void>();
+  /** The last sounds asked for, newest last (for the checks). */
+  readonly log: Played[] = [];
+  /** While true, the loudest sample leaving the mixer is kept in `peak` (for the checks). */
+  metering = false;
+  peak = 0;
+  /** Samples at or over full scale since metering began. */
+  clipped = 0;
+  private readonly master: GainNode | null = null;
+  private readonly buses = new Map<Bus, GainNode>();
+  private readonly analyser: AnalyserNode | null = null;
+  private readonly scratch = new Float32Array(2048);
+  private readonly buffers = new Map<SoundName, AudioBuffer[]>();
+  private readonly voices: Voice[] = [];
+  /** Where the listener is (the player), kept for distances. */
+  private readonly ear = { x: 0, y: 0, z: 0 };
+  /** Until this time (ms) a resume asked for by a click counts as running: sounds asked for meanwhile are kept. */
+  private waking = 0;
+
+  constructor() {
+    this.settings = load();
+    const AC = (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) as typeof AudioContext | undefined;
+    this.ctx = AC ? new AC({ latencyHint: 'interactive' }) : null;
+    const ctx = this.ctx;
+    if (!ctx) return;
+    // The limiter: hardly touches anything below −3 dB, and stops the sum going over.
+    const limiter = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 0, ratio: 20, attack: 0.002, release: 0.12 });
+    this.master = new GainNode(ctx);
+    this.master.connect(limiter);
+    this.analyser = new AnalyserNode(ctx, { fftSize: 2048 });
+    limiter.connect(this.analyser);
+    limiter.connect(ctx.destination);
+    for (const b of BUSES) {
+      const g = new GainNode(ctx);
+      g.connect(this.master);
+      this.buses.set(b, g);
+    }
+    this.apply();
+    // Every sound made in code is built ahead, one at a time when the page is idle, so none costs a frame when first played.
+    const names = Object.keys(SOUNDS) as SoundName[];
+    const idle = (f: () => void): void => { if (window.requestIdleCallback) window.requestIdleCallback(f, { timeout: 2000 }); else window.setTimeout(f, 50); };
+    const next = (): void => { const n = names.shift(); if (!n) return; this.takes(n, SOUNDS[n]); idle(next); };
+    idle(next);
+    // The first click or key lets sound start; a hidden tab stops it.
+    const wake = (): void => {
+      if (ctx.state !== 'suspended' || document.hidden) return;
+      this.waking = performance.now() + 400;
+      void ctx.resume();
+    };
+    window.addEventListener('pointerdown', wake, true);
+    window.addEventListener('keydown', wake, true);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) void ctx.suspend();
+      else if (navigator.userActivation?.hasBeenActive ?? true) void ctx.resume();
+    });
+  }
+
+  /** True once sound can be heard (after the first click or key, and while the tab shows). */
+  get on(): boolean {
+    return this.ctx?.state === 'running';
+  }
+
+  /** How many sounds are playing now. */
+  get playing(): number {
+    return this.voices.length;
+  }
+
+  /** Changes a setting and keeps it for next time. */
+  set(change: { master?: number; muted?: boolean; volume?: Partial<Record<Bus, number>> }): void {
+    if (change.master !== undefined) this.settings.master = clamp01(change.master);
+    if (change.muted !== undefined) this.settings.muted = change.muted;
+    for (const [b, v] of Object.entries(change.volume ?? {}) as [Bus, number][]) this.settings.volume[b] = clamp01(v);
+    this.apply();
+    try { localStorage.setItem(STORE, JSON.stringify(this.settings)); } catch { /* private mode: not kept */ }
+    for (const f of this.onSettings) f(this.settings);
+  }
+
+  /** M: sound off, or back on. */
+  toggleMute(): void {
+    this.set({ muted: !this.settings.muted });
+  }
+
+  private apply(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const t = ctx.currentTime;
+    this.master.gain.setTargetAtTime(this.settings.muted ? 0 : gainOf(this.settings.master), t, 0.02);
+    for (const [b, g] of this.buses) g.gain.setTargetAtTime(gainOf(this.settings.volume[b]), t, 0.02);
+  }
+
+  /** Plays a sound once. Returns it while it plays, or null when it was not started (see the log for why). */
+  play(name: SoundName, o: PlayOptions = {}): Playing | null {
+    const def: SoundDef = SOUNDS[name];
+    const ctx = this.ctx;
+    const distance = o.at ? Math.hypot(o.at.x - this.ear.x, o.at.y - this.ear.y, o.at.z - this.ear.z) : -1;
+    const near = def.near ?? 2, reach = def.reach ?? 60, volume = (def.volume ?? 1) * (o.volume ?? 1);
+    const level = volume * (o.at ? near / Math.max(near, distance) : 1);
+    const priority = def.priority ?? 5;
+    const note = (result: Played['result']): null => {
+      this.log.push({ name, t: performance.now() / 1000, distance: Math.round(distance * 10) / 10, level: Math.round(level * 1000) / 1000, result });
+      if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
+      return null;
+    };
+    if (!ctx || !this.master) return note('off');
+    if (ctx.state !== 'running' && performance.now() > this.waking) return note('off');
+    if (this.settings.muted) return note('muted');
+    if (o.at && distance > reach) return note('far');
+    if (this.voices.length >= MAX_VOICES) {
+      // The one to give way: the lowest worth, and of those the faintest.
+      let weakest: Voice | null = null;
+      for (const v of this.voices) if (!weakest || v.priority < weakest.priority || (v.priority === weakest.priority && v.level < weakest.level)) weakest = v;
+      if (!weakest || weakest.priority > priority || (weakest.priority === priority && weakest.level >= level)) return note('crowded');
+      weakest.stop(0.03);
+      this.drop(weakest);
+    }
+    const takes = this.takes(name, def);
+    const source = new AudioBufferSourceNode(ctx, { buffer: takes[Math.floor(Math.random() * takes.length)] });
+    source.playbackRate.value = (o.rate ?? 1) * (1 + (def.pitch ?? 0) * (Math.random() * 2 - 1));
+    const gain = new GainNode(ctx, { gain: volume });
+    let panner: PannerNode | null = null;
+    source.connect(gain);
+    if (o.at) {
+      panner = new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: near, rolloffFactor: 1, maxDistance: 10000, positionX: o.at.x, positionY: o.at.y, positionZ: o.at.z });
+      gain.connect(panner).connect(this.buses.get(def.bus)!);
+    } else gain.connect(this.buses.get(def.bus)!);
+    const v = new Voice(name, source, gain, panner, priority, level);
+    source.onended = () => { v.ended = true; this.drop(v); source.disconnect(); gain.disconnect(); panner?.disconnect(); };
+    source.start();
+    this.voices.push(v);
+    note('played');
+    return v;
+  }
+
+  private drop(v: Voice): void {
+    const i = this.voices.indexOf(v);
+    if (i >= 0) this.voices.splice(i, 1);
+  }
+
+  /** The takes of a sound, made the first time it is asked for. */
+  private takes(name: SoundName, def: SoundDef): AudioBuffer[] {
+    let list = this.buffers.get(name);
+    if (!list) {
+      list = def.make().map((data) => {
+        const b = new AudioBuffer({ length: data.length, numberOfChannels: 1, sampleRate: RATE });
+        b.copyToChannel(data as Float32Array<ArrayBuffer>, 0);
+        return b;
+      });
+      this.buffers.set(name, list);
+    }
+    return list;
+  }
+
+  /** Each frame: the listener stands where the player is and faces the way the camera looks. */
+  update(camera: THREE.Camera, at: Where): void {
+    const ctx = this.ctx;
+    this.ear.x = at.x; this.ear.y = at.y; this.ear.z = at.z;
+    if (!ctx || ctx.state !== 'running') return;
+    const l = ctx.listener, e = camera.matrixWorld.elements;
+    // The camera looks down its own −z; its up is +y.
+    const fx = -e[8], fy = -e[9], fz = -e[10], ux = e[4], uy = e[5], uz = e[6];
+    if (l.positionX) {
+      l.positionX.value = at.x; l.positionY.value = at.y; l.positionZ.value = at.z;
+      l.forwardX.value = fx; l.forwardY.value = fy; l.forwardZ.value = fz;
+      l.upX.value = ux; l.upY.value = uy; l.upZ.value = uz;
+    } else {
+      l.setPosition(at.x, at.y, at.z);
+      l.setOrientation(fx, fy, fz, ux, uy, uz);
+    }
+    if (this.metering && this.analyser) {
+      this.analyser.getFloatTimeDomainData(this.scratch);
+      for (const s of this.scratch) {
+        const a = Math.abs(s);
+        if (a > this.peak) this.peak = a;
+        if (a >= 0.999) this.clipped++;
+      }
+    }
+  }
+}
+
+const clamp01 = (v: number): number => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+
+function load(): SoundSettings {
+  const s: SoundSettings = { master: DEFAULTS.master, volume: { ...DEFAULTS.volume }, muted: DEFAULTS.muted };
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE) ?? 'null') as Partial<SoundSettings> | null;
+    if (raw) {
+      if (typeof raw.master === 'number') s.master = clamp01(raw.master);
+      if (typeof raw.muted === 'boolean') s.muted = raw.muted;
+      for (const b of BUSES) if (typeof raw.volume?.[b] === 'number') s.volume[b] = clamp01(raw.volume[b]);
+    }
+  } catch { /* nothing kept, or not readable: the defaults */ }
+  return s;
+}
+
+/** The sound controls: on or off, and a slider each for the master volume and the four groups. Shown on the start screen and in the key help. */
+export function soundControls(sound: Sound): HTMLElement {
+  const box = Object.assign(document.createElement('div'), { className: 'sound-controls' });
+  const toggle = Object.assign(document.createElement('button'), { type: 'button', className: 'sound-toggle' });
+  toggle.onclick = () => { sound.toggleMute(); sound.play('click'); };
+  box.append(toggle);
+  const rows: [label: string, get: () => number, set: (v: number) => void][] = [
+    ['Volume', () => sound.settings.master, (v) => sound.set({ master: v })],
+    ['Effects', () => sound.settings.volume.effects, (v) => sound.set({ volume: { effects: v } })],
+    ['Street', () => sound.settings.volume.background, (v) => sound.set({ volume: { background: v } })],
+    ['Cars', () => sound.settings.volume.cars, (v) => sound.set({ volume: { cars: v } })],
+    ['Phone', () => sound.settings.volume.phone, (v) => sound.set({ volume: { phone: v } })],
+  ];
+  const inputs = rows.map(([label, get, set]) => {
+    const row = Object.assign(document.createElement('label'), { className: 'sound-row' });
+    const input = Object.assign(document.createElement('input'), { type: 'range', min: '0', max: '100', step: '1' });
+    input.oninput = () => set(Number(input.value) / 100);
+    // A click when let go, at the new volume of the phone group, so the change can be judged.
+    input.onchange = () => sound.play('click');
+    // Keys pressed on a slider move it, not the player.
+    input.onkeydown = (e) => e.stopPropagation();
+    row.append(Object.assign(document.createElement('span'), { textContent: label }), input);
+    box.append(row);
+    return { input, get };
+  });
+  const draw = (): void => {
+    toggle.textContent = sound.settings.muted ? 'Sound: off (M)' : 'Sound: on (M)';
+    box.classList.toggle('muted', sound.settings.muted);
+    for (const { input, get } of inputs) if (document.activeElement !== input) input.value = String(Math.round(get() * 100));
+  };
+  sound.onSettings.add(draw);
+  draw();
+  return box;
+}

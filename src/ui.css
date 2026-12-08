@@ -172,3 +172,17 @@ body.scene #choice { z-index: 6; }
 #phone .bubble.mine { background: rgba(120, 190, 255, 0.22); margin-left: 18px; }
 #phone .bubble.mine .from { color: #9fd0ff; }
 @keyframes ring { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.08); opacity: 0.7; } }
+/* Phase S: the sound controls, on the start screen and in the key help. */
+.sound-controls { margin-top: 10px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; }
+.sound-controls .sound-toggle { grid-column: 1 / -1; justify-self: start; padding: 3px 10px; border-radius: 6px; border: 1px solid rgba(0, 0, 0, 0.2); background: #fff; color: var(--ink); font: inherit; cursor: pointer; }
+.sound-controls .sound-row { display: contents; }
+.sound-controls .sound-row span { font-size: 12px; color: var(--dim); }
+.sound-controls input[type=range] { width: 160px; accent-color: #f2c14e; }
+.sound-controls.muted .sound-row { opacity: 0.45; }
+#start .sound-controls { width: 260px; margin: 22px auto 0; text-align: left; }
+#start .sound-controls .sound-toggle { width: auto; display: inline-block; margin: 0; padding: 4px 12px; font-size: 13px; font-weight: 600; }
+#start .sound-controls .sound-row span { color: rgba(255, 255, 255, 0.8); }
+#sound-panel { display: none; top: 120px; right: 12px; }
+#sound-panel .sound-controls { margin-top: 0; }
+#help:not([hidden]) ~ #sound-panel { display: block; }
+body.scene #sound-panel { visibility: hidden; }
