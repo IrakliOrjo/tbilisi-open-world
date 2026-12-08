@@ -357,9 +357,9 @@ export class Driving {
     if (this.left.length <= KEPT) return;
     const p = this.character.position;
     this.left.sort((a, b) => a.object.position.distanceToSquared(p) - b.object.position.distanceToSquared(p));
-    // (Not one with somebody at its wheel.)
+    // (Not one with somebody at its wheel, nor a mission's.)
     const far = this.left.splice(KEPT);
-    for (const car of far) if (car.pilot) this.left.push(car); else car.dispose();
+    for (const car of far) if (car.pilot || car.story) this.left.push(car); else car.dispose();
   }
 
   /** Moves the physics world on, with every real car driven or held by its brakes. */

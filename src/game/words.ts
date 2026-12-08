@@ -19,6 +19,8 @@ export class Words {
   private queue: { line: Line; done: () => void }[] = [];
   private current: { line: Line; left: number; done: () => void } | null = null;
   private readonly choiceEl: HTMLElement;
+  private readonly clockEl: HTMLElement;
+  private clockShown = '';
   private choice: { count: number; done: (n: number) => void } | null = null;
   private cardLeft = 0;
   private phoneLeft = 0;
@@ -39,6 +41,7 @@ export class Words {
     this.cardEl = el('card');
     this.phoneEl = el('phone');
     this.choiceEl = el('choice', 'panel');
+    this.clockEl = el('clock', 'mono');
   }
 
   /** Queues a spoken line; the promise settles when it has been shown. */
@@ -131,6 +134,17 @@ export class Words {
     const n = Number(e.key);
     if (n >= 1 && n <= this.choice.count && !e.repeat) this.pick(n - 1);
     return true;
+  }
+
+  /** The time left, under the objective (step 15.2), red in the last half minute; null takes it away. */
+  clock(seconds: number | null): void {
+    const s = seconds === null ? -1 : Math.max(0, Math.ceil(seconds));
+    const text = s < 0 ? '' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (text === this.clockShown) return;
+    this.clockShown = text;
+    this.clockEl.hidden = !text;
+    this.clockEl.textContent = text;
+    this.clockEl.classList.toggle('low', s >= 0 && s <= 30);
   }
 
   /** Takes the card away at once (a retry begins). */

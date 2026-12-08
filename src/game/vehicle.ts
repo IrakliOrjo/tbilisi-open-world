@@ -119,6 +119,13 @@ const BULLET = 0.03, BULLET_ENGINE = 0.06;
 const UP = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
 
+/**
+ * Step 15.2: what a mission says is wrong with a car, beyond its wear. `pull`: the steering drags this many radians to
+ * one side whenever the wheel is let go (negative: to the left). `brakes`: the share of its braking that is left.
+ * `wipers`: they start by themselves (drawn by wipers.ts).
+ */
+export interface Faults { pull: number; brakes: number; wipers: boolean }
+
 export interface VehicleParts { body: THREE.Object3D; wheels: THREE.Object3D[] }
 
 export class Vehicle {
@@ -153,6 +160,10 @@ export class Vehicle {
   condition = 1;
   /** Which tyres are flat: front left, front right, back left, back right. */
   readonly flat = [false, false, false, false];
+  /** Step 15.2: a car of a mission; it is never cleared away with the cars left standing. */
+  story = false;
+  /** Step 15.2: what a mission has made wrong with it. */
+  readonly faults: Faults = { pull: 0, brakes: 1, wipers: false };
   /** Told of each knock and bullet: how much it took (a share of the whole), and what did it. */
   onDamage: ((amount: number, cause: 'crash' | 'bullet' | 'tyre') => void) | null = null;
   /** The way a worn car's steering pulls when nothing else does: -1 left, 1 right. */
@@ -256,10 +267,10 @@ export class Vehicle {
       handbrake = input.handbrake;
       if (t > 0) {
         // Rolling backwards with the accelerator down: the brakes first.
-        if (speed < -0.6) { brake = H.brake * t; this.braking = true; }
+        if (speed < -0.6) { brake = H.brake * t * this.faults.brakes; this.braking = true; }
         else engine = H.drive * t * Math.max(0, 1 - (fast / H.topSpeed) ** 2);
       } else if (t < 0) {
-        if (speed > 0.6) { brake = H.brake * -t; this.braking = true; }
+        if (speed > 0.6) { brake = H.brake * -t * this.faults.brakes; this.braking = true; }
         else engine = T.reverse * t * Math.max(0, 1 - (fast / T.reverseSpeed) ** 2);
       }
       // The faster the car, the less the wheels may turn, so that a full push on the key is a firm corner and not a spin.
@@ -281,6 +292,7 @@ export class Vehicle {
     if (input && fast > 2 && Math.abs(input.steer) < 0.2) {
       let pull = this.condition < WORN ? this.drift * PULL_WORN * (1 - this.condition / WORN) : 0;
       for (let i = 0; i < 4; i++) if (this.flat[i]) pull += (i % 2 ? 1 : -1) * (i < 2 ? PULL_FLAT : PULL_FLAT / 2);
+      pull += this.faults.pull;
       wantSteer += pull;
     }
     if (flats && input && input.throttle === 0) brake += 0.6 * flats;

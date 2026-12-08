@@ -4,6 +4,8 @@
 // `Stage`, which is everything a mission may do to the game.
 import type { Markers } from '../markers.ts';
 import type { Money } from '../money.ts';
+import type { Actions } from '../spots.ts';
+import type { Faults, Vehicle } from '../vehicle.ts';
 import type { Line, Words } from '../words.ts';
 
 /** A spot: a place of the story by its id (spots.ts), or map metres (x east, y north). */
@@ -17,8 +19,35 @@ export type Step =
   /** A marked place to reach, with the line that says so. `by`: on foot, at the wheel, or either (the default). */
   | { kind: 'goto'; at: Where; text: string; reach?: number; by?: 'foot' | 'car'; letter?: string }
   | { kind: 'wait'; seconds: number }
+  /** Get into one of the mission's cars. */
+  | { kind: 'enter'; car: string; text: string }
+  /** Bring one of the mission's cars to a place and stop there, at its wheel. */
+  | { kind: 'deliver'; car: string; at: Where; text: string; reach?: number }
+  /** Hand something over, or collect it, on foot at a marked place: E does it, with `label` beside the key. */
+  | { kind: 'hand'; at: Where; text: string; label: string; reach?: number }
+  /** A clock starts: the mission fails with `fail` when it runs out. It runs until `timerOff` or the mission's end. */
+  | { kind: 'timer'; seconds: number; fail: string }
+  | { kind: 'timerOff' }
+  /** From now a car must stay above a condition (0 to 1): below it the mission fails with `fail`. Until `keepOff` or the end. */
+  | { kind: 'keep'; car: string; above: number; fail: string }
+  | { kind: 'keepOff'; car: string }
   /** From here a retry starts again: what the player has now is remembered and saved. `name` ends "Retry from …". */
   | { kind: 'checkpoint'; name: string };
+
+/** A car the mission brings: which, where it waits (`heading` in degrees clockwise from north), and what is wrong with it. */
+export interface CarSpec {
+  /** What the mission's steps call it. */
+  id: string;
+  /** A car from a model file by its folder in public/vehicles ("taxi"), or a body number of the cars drawn in code. */
+  model: string | number;
+  /** One of CAR_PAINTS, for a car drawn in code. */
+  paint?: string;
+  at: Where;
+  heading: number;
+  /** 1 (sound, the default) to 0. */
+  condition?: number;
+  faults?: Partial<Faults>;
+}
 
 export interface Mission {
   /** Its name in the address (?mission=…) and in the save. */
@@ -28,6 +57,8 @@ export interface Mission {
   title: string;
   giver: string;
   steps: Step[];
+  /** The cars it brings, standing where they wait from the start. */
+  cars?: CarSpec[];
   /** Lari paid when it is passed. */
   pays?: number;
   /** What passing it opens for good (see LOCKS in index.ts), e.g. "tako". */
@@ -35,7 +66,7 @@ export interface Mission {
 }
 
 /** A car as a checkpoint remembers it: enough to stand it there again. Map metres; `z` is its height. */
-export interface CarSnap { body: number; paint: number; plate: number; x: number; y: number; z: number; heading: number; condition: number; flat: boolean[] }
+export interface CarSnap { /** Which of the mission's cars it is, if one. */ id?: string; body: number; paint: number; plate: number; x: number; y: number; z: number; heading: number; condition: number; flat: boolean[] }
 
 /** What the player had at a checkpoint (decided 8 Dec 2026: money, rounds, health and car; a retry gives them back, with no heat). */
 export interface Snapshot {
@@ -48,10 +79,15 @@ export interface Snapshot {
   at: { x: number; y: number; z: number; heading: number };
   /** The car they were driving, if any. */
   car: CarSnap | null;
+  /** The mission's cars that had been made by then, by id. */
+  cars?: Record<string, CarSnap>;
 }
 
+/** The clock and the conditions in force at a checkpoint. */
+export interface Rules { timer: { left: number; fail: string } | null; keeps: { car: string; above: number; fail: string }[] }
+
 /** A mission under way, as the save keeps it: Continue starts again from this checkpoint. */
-export interface SavedMission { id: string; step: number; name: string; snap: Snapshot }
+export interface SavedMission { id: string; step: number; name: string; snap: Snapshot; rules?: Rules }
 
 /** What a mission may do to the game. */
 export interface Stage {
@@ -61,6 +97,19 @@ export interface Stage {
   /** Where a `Where` is, map metres. */
   spot(at: Where): { x: number; y: number };
   player(): { x: number; y: number; driving: boolean };
+  /** Things to do with E at a spot. */
+  actions: Actions;
+  /** The car the player is at the wheel of, or null. */
+  driven(): Vehicle | null;
+  cars: {
+    /** Brings a mission's car, as its file says or as a checkpoint remembers it; one already there is put back so. It is made once its ground is loaded. */
+    put(spec: CarSpec, as?: CarSnap): void;
+    get(id: string): Vehicle | null;
+    /** Where it stands, or will. */
+    spot(id: string): { x: number; y: number };
+    /** The mission is over: its cars are ordinary cars from now on. */
+    clear(): void;
+  };
   snapshot(): Snapshot;
   /** Puts the player back as a snapshot has them, with no heat. */
   restore(s: Snapshot): void;

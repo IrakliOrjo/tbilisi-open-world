@@ -38,9 +38,64 @@ const goto: Play<'goto'> = (step, stage) => {
   };
 };
 
-const PLAY: { [K in Exclude<Step['kind'], 'checkpoint'>]: Play<K> } = { say, message, wait, goto };
+const enter: Play<'enter'> = (step, stage) => {
+  const at = stage.cars.spot(step.car);
+  const marker = stage.markers.add({ x: at.x, y: at.y, colour: '#4fa3e0' });
+  stage.markers.lead(marker);
+  stage.words.objective(step.text);
+  return {
+    update: () => { const car = stage.cars.get(step.car); return car !== null && stage.driven() === car; },
+    end: () => { stage.markers.remove(marker); stage.words.objective(null); },
+  };
+};
 
-/** Starts a step (not a checkpoint: the runner keeps those itself). */
-export function play(step: Exclude<Step, { kind: 'checkpoint' }>, stage: Stage): StepRun {
+const deliver: Play<'deliver'> = (step, stage) => {
+  const at = stage.spot(step.at), reach = step.reach ?? 5;
+  const marker = stage.markers.add({ x: at.x, y: at.y, colour: '#f2c14e' });
+  // Out of the car, the line leads back to it.
+  let back: ReturnType<Stage['markers']['add']> | null = null, inCar: boolean | null = null;
+  const drop = (): void => { if (back) stage.markers.remove(back); back = null; };
+  return {
+    update: () => {
+      const car = stage.cars.get(step.car), driving = car !== null && stage.driven() === car;
+      if (driving !== inCar) {
+        inCar = driving;
+        drop();
+        if (driving) { stage.markers.lead(marker); stage.words.objective(step.text); }
+        else {
+          const c = stage.cars.spot(step.car);
+          back = stage.markers.add({ x: c.x, y: c.y, colour: '#4fa3e0' });
+          stage.markers.lead(back);
+          stage.words.objective('Get back into the car');
+        }
+      }
+      if (!driving || !car) return false;
+      const o = car.object.position;
+      return Math.hypot(o.x - at.x, -o.z - at.y) <= reach && Math.abs(car.speed) < 1.5;
+    },
+    end: () => { drop(); stage.markers.remove(marker); stage.words.objective(null); },
+  };
+};
+
+const hand: Play<'hand'> = (step, stage) => {
+  const at = stage.spot(step.at);
+  const marker = stage.markers.add({ x: at.x, y: at.y, colour: '#f2c14e' });
+  stage.markers.lead(marker);
+  stage.words.objective(step.text);
+  let done = false;
+  const action = stage.actions.add({ x: at.x, y: at.y, reach: step.reach ?? 2.5, label: step.label, act: () => { done = true; } });
+  return {
+    update: () => done,
+    end: () => { stage.actions.remove(action); stage.markers.remove(marker); stage.words.objective(null); },
+  };
+};
+
+/** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
+export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff';
+
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, wait, goto, enter, deliver, hand };
+
+/** Starts a step (not one of the runner's own kinds). */
+export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {
   return (PLAY[step.kind] as Play<typeof step.kind>)(step as never, stage) ?? {};
 }

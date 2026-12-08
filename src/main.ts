@@ -48,7 +48,8 @@ import { ANIMALS, listAnimals } from './game/animal.ts';
 import { Nika } from './game/nika.ts';
 import { Tako } from './game/tako.ts';
 import { Missions } from './game/missions/runner.ts';
-import type { SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
+import type { CarSnap, CarSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
+import { Wipers } from './game/wipers.ts';
 import { Temo } from './game/temo.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
@@ -733,20 +734,81 @@ async function start(): Promise<void> {
   // ---------------------------------------------------------------- missions (step 15.1)
   /** The car the last checkpoint was reached in, while it still stands somewhere. */
   let checkpointCar: Vehicle | null = null;
+  const spotOf = (at: Where): { x: number; y: number } => (typeof at === 'string' ? storyPlace(at) : at);
+  /** A real car as a checkpoint remembers it. */
+  const carSnap = (car: Vehicle, id?: string): CarSnap => {
+    const o = car.object.position;
+    return { id, body: car.kind, ...world.life.cars.lookOf(car.parts as CarParts), x: o.x, y: -o.z, z: o.y, heading: car.heading, condition: car.condition, flat: [...car.flat] };
+  };
+  /** Makes a car's wear and tyres as a checkpoint has them. */
+  const wearAs = (car: Vehicle, condition: number, flat: boolean[]): void => {
+    car.repair();
+    flat.forEach((f, i) => { if (f) car.deflate(i); });
+    car.condition = condition;
+    pistol.dropMarks(car.body.handle);
+  };
+  /** Step 15.2: the cars a mission brings. Each is made once the ground where it waits is loaded. */
+  const missionCars = new Map<string, { spec: CarSpec; as: CarSnap | null; car: Vehicle | null; wipers: Wipers | null }>();
+  const makeMissionCar = (m: { spec: CarSpec; as: CarSnap | null; car: Vehicle | null; wipers: Wipers | null }): void => {
+    const s = m.spec, at = m.as ?? { ...spotOf(s.at), heading: (s.heading * Math.PI) / 180 };
+    if (world.groundState(at.x, -at.y) !== 'ready') return;
+    const cars = world.life.cars, body = typeof s.model === 'number' ? s.model : cars.bodyNamed(s.model) ?? 0;
+    // (The ground there, not a roof or a tree over it.)
+    const top = world.heightAt(at.x, -at.y) + 2, ground = physics.raycast(at.x, top, -at.y, 0, -1, 0, 5, character.collider, true);
+    const car = new Vehicle(physics, cars.makeLive(body, Math.max(0, CAR_PAINTS.indexOf(s.paint ?? 'white')), 300 + missionCars.size * 37), CAR_SHAPES[body], body, at.x, (ground === null ? top - 2 : top - ground) + 0.03, -at.y, at.heading);
+    driving.adopt(car);
+    // (The mission's to take: getting into it is no theft, and it is not cleared away.)
+    car.story = car.owned = true;
+    car.abandoned = false;
+    Object.assign(car.faults, { pull: 0, brakes: 1, wipers: false }, s.faults);
+    wearAs(car, m.as?.condition ?? s.condition ?? 1, m.as?.flat ?? []);
+    if (car.faults.wipers) m.wipers = new Wipers(car);
+    m.car = car;
+  };
   const stage: Stage = {
-    words, markers, money,
-    spot: (at: Where) => (typeof at === 'string' ? storyPlace(at) : at),
+    words, markers, money, actions,
+    spot: spotOf,
+    driven: () => (driving.stage === 'driving' ? driving.car : null),
+    cars: {
+      put: (spec, as) => {
+        let m = missionCars.get(spec.id);
+        if (!m) missionCars.set(spec.id, (m = { spec, as: null, car: null, wipers: null }));
+        m.as = as ?? null;
+        const car = m.car;
+        if (!car) { makeMissionCar(m); return; }
+        // Already there: back to where the checkpoint has it, or to where it waited at the start.
+        const at = as ?? { ...spotOf(spec.at), z: world.heightAt(spotOf(spec.at).x, -spotOf(spec.at).y), heading: (spec.heading * Math.PI) / 180 };
+        wearAs(car, as?.condition ?? spec.condition ?? 1, as?.flat ?? []);
+        if (driving.car === car) driving.bail();
+        car.setMoving(true);
+        car.place(at.x, at.z + 0.08, -at.y, at.heading);
+      },
+      get: (id) => missionCars.get(id)?.car ?? null,
+      spot: (id) => {
+        const m = missionCars.get(id);
+        if (!m) throw new Error(`This mission has no car "${id}"`);
+        return m.car ? { x: m.car.object.position.x, y: -m.car.object.position.z } : m.as ?? spotOf(m.spec.at);
+      },
+      clear: () => {
+        for (const m of missionCars.values()) {
+          m.wipers?.remove();
+          if (m.car) { m.car.story = false; Object.assign(m.car.faults, { pull: 0, brakes: 1, wipers: false }); }
+        }
+        missionCars.clear();
+      },
+    },
     player: () => ({ x: character.position.x, y: -character.position.z, driving: driving.stage === 'driving' }),
     snapshot: (): Snapshot => {
       const p = character.position, car = driving.stage === 'driving' ? driving.car : null;
       checkpointCar = car;
-      const o = car?.object.position;
+      const made = [...missionCars].filter(([, m]) => m.car), mine = made.find(([, m]) => m.car === car)?.[0];
       return {
         money: money.value, debt: money.debt,
         weapon: { has: pistol.owned, rounds: pistol.rounds, spare: pistol.spare },
         health: health.value, hours: atmosphere.hours,
         at: { x: p.x, y: -p.z, z: p.y, heading: car ? car.heading : character.facing },
-        car: car && o ? { body: car.kind, ...world.life.cars.lookOf(car.parts as CarParts), x: o.x, y: -o.z, z: o.y, heading: car.heading, condition: car.condition, flat: [...car.flat] } : null,
+        car: car ? carSnap(car, mine) : null,
+        cars: Object.fromEntries(made.map(([id, m]) => [id, carSnap(m.car!, id)])),
       };
     },
     restore: (s) => {
@@ -760,17 +822,14 @@ async function start(): Promise<void> {
       atmosphere.setTime(s.hours);
       const c = s.car;
       if (c) {
-        // The same car if it still stands somewhere, as it was then; else one made like it.
-        let car = checkpointCar && (driving.car === checkpointCar || driving.left.includes(checkpointCar)) ? checkpointCar : null;
+        // One of the mission's cars (already put back as it was); or the same car if it still stands somewhere; else one made like it.
+        let car = c.id ? missionCars.get(c.id)?.car ?? null : checkpointCar && (driving.car === checkpointCar || driving.left.includes(checkpointCar)) ? checkpointCar : null;
         if (!car) {
           car = new Vehicle(physics, world.life.cars.makeLive(c.body, c.paint, c.plate), CAR_SHAPES[c.body], c.body, c.x, c.z + 0.05, -c.y, c.heading);
           driving.adopt(car);
           checkpointCar = car;
         }
-        car.repair();
-        c.flat.forEach((flat, i) => { if (flat) car.deflate(i); });
-        car.condition = c.condition;
-        pistol.dropMarks(car.body.handle);
+        wearAs(car, c.condition, c.flat);
         driving.board(car);
         driving.place(c.x, c.z + 0.05, -c.y, c.heading);
       } else {
@@ -963,7 +1022,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { missions, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { missions, missionCars, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1028,6 +1087,8 @@ async function start(): Promise<void> {
     atmosphere.update(camera);
     streetEnvironment?.update();
     world.life.update(camera.position);
+    // A mission's cars: made when their ground has loaded, and their wipers.
+    for (const m of missionCars.values()) { if (!m.car) makeMissionCar(m); m.wipers?.update(dt); }
     missions.update(dt);
     words.update(dt);
     smoke.update(dt, realCars(), camera);

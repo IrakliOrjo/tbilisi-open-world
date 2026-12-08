@@ -5,7 +5,7 @@
 import { lari } from '../money.ts';
 import { LOCKS, MISSIONS } from './index.ts';
 import { play } from './steps.ts';
-import type { Mission, SavedMission, Snapshot, Stage, StepRun } from './types.ts';
+import type { Mission, Rules, SavedMission, Snapshot, Stage, StepRun } from './types.ts';
 
 export class Missions {
   state: 'idle' | 'running' | 'failed' = 'idle';
@@ -16,7 +16,9 @@ export class Missions {
   /** What has happened since the game began, oldest first ("start test-walk", "checkpoint the bench", …): for the checks. */
   readonly log: string[] = [];
   private run: StepRun | null = null;
-  private checkpoint: { index: number; name: string; snap: Snapshot } | null = null;
+  private checkpoint: { index: number; name: string; snap: Snapshot; rules: Rules } | null = null;
+  /** The clock and the conditions in force now (step 15.2). */
+  private rules: Rules = { timer: null, keeps: [] };
   private readonly stage: Stage;
 
   constructor(stage: Stage) {
@@ -36,6 +38,8 @@ export class Missions {
     this.mission = m;
     this.index = 0;
     this.state = 'running';
+    this.rules = { timer: null, keeps: [] };
+    for (const car of m.cars ?? []) this.stage.cars.put(car);
     this.log.push(`start ${id}`);
     this.mark(0, 'the start');
     return true;
@@ -47,10 +51,9 @@ export class Missions {
     if (!m || saved.step > m.steps.length) { this.stage.hold(null); return false; }
     this.stop();
     this.mission = m;
-    this.checkpoint = { index: saved.step, name: saved.name, snap: saved.snap };
+    this.checkpoint = { index: saved.step, name: saved.name, snap: saved.snap, rules: saved.rules ?? { timer: null, keeps: [] } };
     this.stage.hold(saved);
-    this.stage.restore(saved.snap);
-    this.index = saved.step;
+    this.back();
     this.state = 'running';
     this.log.push(`resume ${saved.id} from ${saved.name}`);
     return true;
@@ -74,10 +77,18 @@ export class Missions {
   private retry(): void {
     const c = this.checkpoint!;
     this.stage.words.clearCard();
-    this.stage.restore(c.snap);
-    this.index = c.index;
+    this.back();
     this.state = 'running';
     this.log.push(`retry from ${c.name}`);
+  }
+
+  /** Everything as the checkpoint has it: the mission's cars, the player, the clock and the conditions. */
+  private back(): void {
+    const c = this.checkpoint!;
+    for (const car of this.mission!.cars ?? []) this.stage.cars.put(car, c.snap.cars?.[car.id]);
+    this.stage.restore(c.snap);
+    this.rules = { timer: c.rules.timer && { ...c.rules.timer }, keeps: [...c.rules.keeps] };
+    this.index = c.index;
   }
 
   private leave(): void {
@@ -93,7 +104,15 @@ export class Missions {
     this.mission = null;
     this.checkpoint = null;
     this.state = 'idle';
+    this.over();
     this.stage.hold(null);
+  }
+
+  /** The mission is over, passed or not: no clock, no conditions, and its cars are nobody's. */
+  private over(): void {
+    this.rules = { timer: null, keeps: [] };
+    this.stage.words.clock(null);
+    this.stage.cars.clear();
   }
 
   private endStep(): void {
@@ -104,8 +123,9 @@ export class Missions {
 
   private mark(index: number, name: string): void {
     const snap = this.stage.snapshot();
-    this.checkpoint = { index, name, snap };
-    this.stage.hold({ id: this.mission!.id, step: index, name, snap });
+    const rules: Rules = { timer: this.rules.timer && { ...this.rules.timer }, keeps: [...this.rules.keeps] };
+    this.checkpoint = { index, name, snap, rules };
+    this.stage.hold({ id: this.mission!.id, step: index, name, snap, rules });
     if (index > 0) { this.log.push(`checkpoint ${name}`); this.stage.toast('Checkpoint'); }
   }
 
@@ -117,6 +137,7 @@ export class Missions {
     this.mission = null;
     this.checkpoint = null;
     this.state = 'idle';
+    this.over();
     this.stage.hold(null);
     this.stage.record(m.id, m.title);
   }
@@ -125,12 +146,27 @@ export class Missions {
   update(dt: number): void {
     const m = this.mission;
     if (this.state !== 'running' || !m) return;
+    // The clock and the conditions (step 15.2).
+    const r = this.rules;
+    if (r.timer) {
+      r.timer.left -= dt;
+      this.stage.words.clock(r.timer.left);
+      if (r.timer.left <= 0) { this.fail(r.timer.fail); return; }
+    } else this.stage.words.clock(null);
+    for (const k of r.keeps) {
+      const car = this.stage.cars.get(k.car);
+      if (car && car.condition < k.above) { this.fail(k.fail); return; }
+    }
     // (Several steps can pass in one frame: a checkpoint, a message, the start of the next objective.)
     for (let guard = 0; guard < 16; guard++) {
       if (!this.run) {
         if (this.index >= m.steps.length) { this.pass(); return; }
         const step = m.steps[this.index];
         if (step.kind === 'checkpoint') { this.index++; this.mark(this.index, step.name); continue; }
+        if (step.kind === 'timer') { r.timer = { left: step.seconds, fail: step.fail }; this.index++; continue; }
+        if (step.kind === 'timerOff') { r.timer = null; this.index++; continue; }
+        if (step.kind === 'keep') { r.keeps.push({ car: step.car, above: step.above, fail: step.fail }); this.index++; continue; }
+        if (step.kind === 'keepOff') { r.keeps = r.keeps.filter((k) => k.car !== step.car); this.index++; continue; }
         this.run = play(step, this.stage);
       }
       if (this.run.update && !this.run.update(dt)) return;

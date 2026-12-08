@@ -122,6 +122,11 @@ body:has(#start:not([hidden])) #money { visibility: hidden; }
 /* The building report from E moves down a little so it does not cover the objective. */
 #pick { top: 56px; }
 body.bare #subtitle, body.bare #objective, body.bare #card, body.bare #phone, body.bare #toast { visibility: hidden; }
+/* Step 15.2: the time left, under the objective. */
+#clock { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); padding: 3px 12px; border-radius: 8px; background: rgba(10, 14, 20, 0.62); color: #fff; font-size: 22px; font-weight: 700; pointer-events: none; }
+#clock.low { color: #ff6b5a; }
+body.bare #clock { visibility: hidden; }
+#pick { top: 96px; }
 /* Step 15.1: a list to pick from under the card (Retry or Leave). */
 #choice { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); width: 320px; z-index: 7; }
 #choice .title { margin-bottom: 6px; }
