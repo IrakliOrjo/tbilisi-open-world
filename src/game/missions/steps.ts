@@ -1,6 +1,6 @@
 // How each kind of step is played. A new kind of objective is one more entry
 // here and one more line in the `Step` type.
-import type { Stage, Step, StepRun } from './types.ts';
+import type { Beat, Performer, Stage, Step, StepRun } from './types.ts';
 
 type Play<K extends Step['kind']> = (step: Extract<Step, { kind: K }>, stage: Stage) => StepRun | void;
 
@@ -90,12 +90,15 @@ const hand: Play<'hand'> = (step, stage) => {
   };
 };
 
+/** One of the mission's people, or (in a scene) the player. */
+const performer = (stage: Stage, who: string): Performer | null => (who === 'player' ? stage.hero : stage.people.get(who));
+
 const walk: Play<'walk'> = (step, stage) => {
   const to = stage.spot(step.to);
   let started = false, done = false;
   return {
     update: () => {
-      const a = stage.people.get(step.who);
+      const a = performer(stage, step.who);
       if (a && !started) started = a.walkTo(to.x, to.y, step.hurry ? 3.2 : undefined, () => { done = true; });
       return started && (done || !!step.over);
     },
@@ -106,11 +109,11 @@ const face: Play<'face'> = (step, stage) => {
   const to = step.to;
   return {
     update: () => {
-      const a = stage.people.get(step.who);
+      const a = performer(stage, step.who);
       if (!a) return false;
       if (to === null) a.face(null);
       else if (to === 'player') a.face(() => stage.player());
-      else if ('who' in to) a.face(() => stage.people.get(to.who));
+      else if ('who' in to) a.face(() => performer(stage, to.who));
       else a.face(stage.spot(to.at));
       return true;
     },
@@ -121,7 +124,7 @@ const gesture: Play<'gesture'> = (step, stage) => {
   let left: number | null = null;
   return {
     update: (dt) => {
-      const a = stage.people.get(step.who);
+      const a = performer(stage, step.who);
       if (!a) return false;
       if (left === null) {
         if (step.name === 'nod') { a.gestures.nod(); left = 1; }
@@ -133,6 +136,92 @@ const gesture: Play<'gesture'> = (step, stage) => {
     },
   };
 };
+
+// ---------------------------------------------------------------- scenes
+
+/** What a beat comes to when the scene is skipped: everybody where they would have ended up, nothing said. */
+function settle(beat: Beat, stage: Stage): void {
+  if (beat.kind === 'walk') {
+    const a = performer(stage, beat.who), to = stage.spot(beat.to);
+    if (a) a.place(to.x, to.y, Math.hypot(to.x - a.x, to.y - a.y) > 0.5 ? Math.atan2(to.x - a.x, to.y - a.y) : a.facing);
+  } else if (beat.kind === 'face') play(beat, stage).update?.(0);
+  else if (beat.kind === 'gesture') {
+    const held = beat.name !== null && beat.name !== 'nod' && beat.name !== 'shake' && beat.stay;
+    performer(stage, beat.who)?.gesture(held ? beat.name : null, { stay: true });
+  } else if (beat.kind === 'board') {
+    const a = stage.people.get(beat.who), car = stage.cars.get(beat.car);
+    if (a && car) a.board(car, beat.seat ?? 0, true);
+  } else if (beat.kind === 'alight') stage.people.get(beat.who)?.alight();
+  else if (beat.kind === 'message') stage.words.message(beat.from, beat.text);
+}
+
+/** Beats played one after another. Skipping runs through them, stopping only to ask a question. */
+function series(beats: Beat[], stage: Stage): StepRun {
+  let i = 0, run: StepRun | null = null;
+  const asks = (b: Beat): boolean => b.kind === 'choice' || b.kind === 'when';
+  return {
+    update: (dt) => {
+      for (; i < beats.length; i++, run = null) {
+        const b = beats[i];
+        if (stage.scenes.skipping && !asks(b)) {
+          run?.end?.();
+          settle(b, stage);
+          continue;
+        }
+        run ??= play(b, stage);
+        if (run.update && !run.update(dt)) return false;
+        run.end?.();
+      }
+      return true;
+    },
+    end: () => { run?.end?.(); run = null; },
+  };
+}
+
+const scene: Play<'scene'> = (step, stage) => {
+  let inner: StepRun | null = null, over = false;
+  return {
+    update: (dt) => {
+      if (!inner) {
+        if (stage.player().driving) { stage.words.objective('Get out of the car'); return false; }
+        stage.words.objective(null);
+        stage.scenes.begin(step.id);
+        inner = series(step.beats, stage);
+      }
+      if (!inner.update!(dt)) return false;
+      over = true;
+      stage.scenes.end();
+      return true;
+    },
+    end: () => { inner?.end?.(); if (inner && !over) stage.scenes.end(); },
+  };
+};
+
+const shot: Play<'shot'> = (step, stage) => {
+  stage.scenes.shot(step);
+  let left = step.wait ? step.seconds ?? 0 : 0;
+  return left > 0 ? { update: (dt) => (left -= dt) <= 0 } : undefined;
+};
+
+const choice: Play<'choice'> = (step, stage) => {
+  let picked: number | null = null, inner: StepRun | null = null;
+  const ask = (): void => { void stage.words.choose(step.title ?? '', step.options.map((o) => o.label)).then((n) => { picked = n; }); };
+  // (A question is never skipped: the skipping stops here.)
+  stage.scenes.skipping = false;
+  ask();
+  return {
+    update: (dt) => {
+      if (picked === null) return false;
+      // Taken away unanswered (another list came up over it): asked again.
+      if (picked < 0) { picked = null; if (!stage.words.choosing) ask(); return false; }
+      if (!inner) { stage.answer(step.id, picked); inner = series(step.options[picked].beats ?? [], stage); }
+      return inner.update!(dt);
+    },
+    end: () => { inner?.end?.(); if (picked === null) stage.words.dismiss(); },
+  };
+};
+
+const when: Play<'when'> = (step, stage) => (stage.answered(step.choice) === step.is ? series(step.beats, stage) : undefined);
 
 const board: Play<'board'> = (step, stage) => {
   let started = false;
@@ -174,7 +263,7 @@ const drive: Play<'drive'> = (step, stage) => {
 /** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
 export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff';
 
-const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, wait, goto, enter, deliver, hand, walk, face, gesture, board, alight, drive };
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, wait, goto, enter, deliver, hand, walk, face, gesture, board, alight, drive, scene, shot, choice, when };
 
 /** Starts a step (not one of the runner's own kinds). */
 export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {

@@ -81,7 +81,9 @@ export class Cast {
       p = Actor.load(id, this.scene, this.world, this.physics, this.streets).then((a) => {
         this.actors.set(id, a);
         if (a.credit) this.onCredit?.(a.credit);
-        if (!this.taken.has(id)) this.routines.get(id)?.begin(a);
+        this.routines.get(id)?.begin(a);
+        // Taken by a mission before they had loaded: they stand where their day begins, until the mission moves them.
+        if (this.taken.has(id)) { a.place(a.x, a.y, a.facing); a.face(null); }
         return a;
       }, (e) => { console.warn(`${id} could not be loaded.`, e); return null; });
       this.loading.set(id, p);

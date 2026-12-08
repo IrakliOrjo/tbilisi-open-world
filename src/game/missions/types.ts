@@ -2,6 +2,8 @@
 // lists what happens in order: lines spoken, messages on the phone, places to
 // go, checkpoints. The runner (runner.ts) plays the list; the game hands it a
 // `Stage`, which is everything a mission may do to the game.
+import type { PlayOptions } from '../figure/gestures.ts';
+import type { Scenes } from '../scenes.ts';
 import type { Markers } from '../markers.ts';
 import type { Money } from '../money.ts';
 import type { Actor, Seat } from '../actor.ts';
@@ -11,6 +13,42 @@ import type { Line, Words } from '../words.ts';
 
 /** A spot: a place of the story by its id (spots.ts), or map metres (x east, y north). */
 export type Where = string | { x: number; y: number };
+
+/** Somebody or somewhere a shot is about: the player, one of the mission's people, or a spot. */
+export type Subject = 'player' | (string & {}) | { x: number; y: number };
+
+/**
+ * Where the camera stands and what it looks at. It looks at `look`, `height` metres above their feet (1.4). It
+ * stands `front` metres in front of `about` (the one looked at, unless given), `side` metres to their right and `up`
+ * metres above their feet, as they faced when the shot began. With `to` and `seconds` it moves there in that time.
+ */
+export interface ShotSpec {
+  look: Subject;
+  about?: Subject;
+  front?: number;
+  side?: number;
+  up?: number;
+  height?: number;
+  to?: { front?: number; side?: number; up?: number };
+  seconds?: number;
+  /** Degrees; 38 if left out. */
+  fov?: number;
+}
+
+/** What somebody in a scene can be told to do: an actor, or the player (scenes.ts). */
+export interface Performer {
+  readonly x: number;
+  readonly y: number;
+  readonly facing: number;
+  walkTo(x: number, y: number, pace?: number, then?: (() => void) | null): boolean;
+  face(at: { x: number; y: number } | (() => { x: number; y: number } | null) | null): void;
+  place(x: number, y: number, heading: number): void;
+  gesture(id: string | null, options?: PlayOptions): number;
+  readonly gestures: { nod(times?: number): void; shake(times?: number): void };
+}
+
+/** The steps a scene (or an answer) may hold. */
+export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' }>;
 
 export type Step =
   /** Lines as subtitles. The mission waits for them, unless they are spoken `over` what comes next. */
@@ -41,6 +79,21 @@ export type Step =
    * `stay`: played once, they keep its last pose. The mission goes on at once, unless `wait` (then it waits it out).
    */
   | { kind: 'gesture'; who: string; name: string | null; stay?: boolean; wait?: boolean }
+  /**
+   * A scene: the picture is letterboxed, the player's keys do nothing, and the beats are played in turn. In its
+   * beats `who` may be "player". Enter skips it: everybody is stood where their walks would have taken them. It
+   * begins once the player is on foot.
+   */
+  | { kind: 'scene'; id: string; beats: Beat[] }
+  /** In a scene: the camera cuts to a shot. With `wait` the scene waits out its `seconds`. */
+  | ({ kind: 'shot'; wait?: boolean } & ShotSpec)
+  /**
+   * A question with (two) answers. The answer is kept under `id` (in the save too); each answer may have beats of
+   * its own, played before the mission goes on.
+   */
+  | { kind: 'choice'; id: string; title?: string; options: { label: string; beats?: Beat[] }[] }
+  /** Beats played only if a question was answered so (the `is`-th answer, from 0). */
+  | { kind: 'when'; choice: string; is: number; beats: Beat[] }
   /** They get into a seat of one of the mission's cars (0 the driver's, the default), walking to its door first. */
   | { kind: 'board'; who: string; car: string; seat?: Seat }
   /** They get out of the car they are in. */
@@ -154,6 +207,13 @@ export interface Stage {
   /** The mission under way and its last checkpoint, for the save; null when none is. */
   hold(m: SavedMission | null): void;
   toast(text: string): void;
+  /** The scene in play: bars, camera, skipping. */
+  scenes: Scenes;
+  /** The player as one of a scene's people. */
+  hero: Performer;
+  /** Keeps the answer to a question (from 0); `answered` gives it back, undefined when it was never asked. */
+  answer(id: string, n: number): void;
+  answered(id: string): number | undefined;
 }
 
 /** One step being played. With no `update` it is over at once. */

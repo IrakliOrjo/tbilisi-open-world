@@ -94,7 +94,21 @@ export class Gesturer {
     const source = this.set.clips.get(id);
     if (!source) { this.problem = `There is no gesture "${id}".`; return null; }
     try {
-      this.fit ??= retargeter(this.set.rig, this.figure.rig);
+      if (!this.fit) {
+        // The two skeletons are compared standing at the origin, facing the way a model faces: the character is
+        // lifted out of wherever the game has put it for the moment of measuring.
+        const o = this.figure.object, parent = o.parent, at = o.position.clone(), turn = o.quaternion.clone(), size = o.scale.clone();
+        parent?.remove(o);
+        o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1);
+        o.updateMatrixWorld(true);
+        try {
+          this.fit = retargeter(this.set.rig, this.figure.rig);
+        } finally {
+          o.position.copy(at); o.quaternion.copy(turn); o.scale.copy(size);
+          parent?.add(o);
+          o.updateMatrixWorld(true);
+        }
+      }
       const clip = this.fit.convert(source);
       this.fitted.set(id, clip);
       return clip;

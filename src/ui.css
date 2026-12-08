@@ -149,3 +149,12 @@ body.bare #clock { visibility: hidden; }
 #heat i.on { background: #ff5a4d; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 8px rgba(255, 90, 77, 0.8); }
 #heat.calling i:not(.on) { animation: heat-call 0.7s steps(2, start) infinite; }
 @keyframes heat-call { to { background: rgba(255, 196, 77, 0.85); } }
+
+/* Scenes (step 15.5): black bars slide in, and everything but the words goes. */
+#bars i { position: fixed; left: 0; right: 0; height: 0; background: #000; transition: height 0.45s ease; pointer-events: none; z-index: 5; font: 500 12px system-ui, sans-serif; color: #ffffff66; text-align: right; line-height: 12vh; padding-right: 22px; box-sizing: border-box; overflow: hidden; }
+#bars i:first-child { top: 0; }
+#bars i:last-child { bottom: 0; }
+body.scene #bars i { height: 12vh; }
+body.scene #hud, body.scene #aim, body.scene #health, body.scene #money, body.scene #minimap, body.scene #help-hint, body.scene #help, body.scene #objective, body.scene #clock, body.scene #credits, body.scene #prompt, body.scene #ammo, body.scene #heat, body.scene #friend-state, body.scene #car-state, body.scene #pick { visibility: hidden; }
+body.scene #subtitle { z-index: 6; bottom: calc(12vh + 22px); }
+body.scene #choice { z-index: 6; }

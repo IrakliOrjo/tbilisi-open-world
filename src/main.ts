@@ -45,7 +45,8 @@ import { Pistol, Streaks } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
-import { gestureSet } from './game/figure/gestures.ts';
+import { Gesturer, gestureSet } from './game/figure/gestures.ts';
+import { Hero, Scenes } from './game/scenes.ts';
 import { Cast } from './game/cast.ts';
 import { Missions } from './game/missions/runner.ts';
 import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
@@ -799,8 +800,22 @@ async function start(): Promise<void> {
     a.face(null);
     return true;
   };
+  // Scenes (step 15.5): the bars and the camera, and the player as one of the people in them.
+  const scenes = new Scenes(document.body);
+  const hero = new Hero(character, (x, y, heading) => { character.teleport(x, world.heightAt(x, -y) + 0.05, -y, heading); });
+  if (character.visual instanceof Figure) void Gesturer.for(character.visual).then((g) => { hero.gesturer = g; });
+  scenes.where = (who) => {
+    if (who === 'player') return { x: character.position.x, y: -character.position.z, z: character.position.y, facing: character.facing };
+    if (typeof who !== 'string') return { x: who.x, y: who.y, z: world.heightAt(who.x, -who.y), facing: 0 };
+    const a = cast.actors.get(who);
+    return a ? { x: a.x, y: a.y, z: a.z, facing: a.facing } : null;
+  };
+  scenes.onSkip = () => words.hush();
+  scenes.onEnd = () => { hero.release(); follow.heading = character.facing; };
   const stage: Stage = {
-    words, markers, money, actions,
+    words, markers, money, actions, scenes, hero,
+    answer: (id, n) => { (progress.choices ??= {})[id] = n; },
+    answered: (id) => progress.choices?.[id],
     people: {
       put: (spec, as) => {
         cast.take(spec.who);
@@ -940,6 +955,8 @@ async function start(): Promise<void> {
     if (!playing) return;
     // A list to pick from (Retry or Leave) takes every key while it is up.
     if (words.key(e)) { e.preventDefault(); return; }
+    // A scene takes every key too: Enter skips it.
+    if (scenes.key(e)) { e.preventDefault(); return; }
     // The shop's list takes E, Esc and the number keys while it is open.
     if (shop.key(e)) { e.preventDefault(); return; }
     if (e.code === 'KeyE' && !e.repeat) {
@@ -1043,7 +1060,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { missions, missionCars, cast, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { missions, missionCars, cast, scenes, hero, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1060,6 +1077,8 @@ async function start(): Promise<void> {
     // Down and out, or at the start screen: nothing the player presses does anything.
     if (shop.isOpen && character.position.distanceTo(shopAt) > 9) shop.close();
     if (health.out || !playing || shop.isOpen || words.choosing) { input.forward = input.right = 0; input.run = input.jump = false; pistol.wantAim = false; }
+    // In a scene the player's legs are the scene's.
+    if (scenes.active) { hero.steer(follow.heading, input); pistol.wantAim = false; }
     follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
     const p = character.position;
@@ -1088,6 +1107,7 @@ async function start(): Promise<void> {
     }
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
+    hero.update(dt);
     pistol.update(dt, driving.stage === 'foot');
     streaks.update(dt);
     fists.update(dt, driving.stage === 'foot');
@@ -1099,10 +1119,14 @@ async function start(): Promise<void> {
     } else pistolAct = 0;
     heat.update(dt);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';
-    follow.update(dt, driving.focus, physics, inCar ? driving.car!.collider : character.collider, (x, z) => world.heightAt(x, z), inCar);
-    // Aiming narrows the view a little.
-    const fov = FOV - 13 * follow.aim;
-    if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    // A scene's shot places the camera; otherwise the game's own.
+    scenes.asking = words.choosing;
+    if (!scenes.update(dt, camera)) {
+      follow.update(dt, driving.focus, physics, inCar ? driving.car!.collider : character.collider, (x, z) => world.heightAt(x, z), inCar);
+      // Aiming narrows the view a little.
+      const fov = FOV - 13 * follow.aim;
+      if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    }
     atmosphere.update(camera);
     streetEnvironment?.update();
     world.life.update(camera.position);
@@ -1113,6 +1137,8 @@ async function start(): Promise<void> {
     words.update(dt);
     smoke.update(dt, realCars(), camera);
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);
+    // (No columns of light in a scene's picture.)
+    if (scenes.active) for (const m of markers.list) m.object.visible = false;
     if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
     renderer.render(scene, camera);
 

@@ -16,6 +16,8 @@ export interface SaveData {
   debt: number;
   /** Ids of the missions passed, in the order they were passed. */
   missions: string[];
+  /** Answers given in scenes (step 15.5), by the question's id: the number of the answer, from 0. */
+  choices?: Record<string, number>;
   /** Ids of the businesses the player owns. */
   fronts: string[];
   weapon: { has: boolean; rounds: number; spare: number };
