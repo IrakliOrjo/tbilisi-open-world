@@ -1125,6 +1125,7 @@ async function start(): Promise<void> {
   // Models made on Meshy's free plan are CC BY 4.0: each animal's and car's maker is named here (see public/animals/<id>/animal.json, public/vehicles/<id>/vehicle.json).
   const carCredits = [...new Set(world.life.cars.credits)];
   if (carCredits.length) $('credits').textContent += ` Cars: ${carCredits.join('; ')}.`;
+  void sound.ready.then(() => { const c = sound.credits(); if (c.length) $('credits').textContent += ` Sounds: ${c.join('; ')}.`; });
   listAnimals().then(async (list) => {
     const credits = await Promise.all(Object.values(list).flat().map(async (id) => ((await (await fetch(`${ANIMALS}/${id}/animal.json`)).json()) as AnimalConfig).credit));
     const named = [...new Set(credits.filter(Boolean))];

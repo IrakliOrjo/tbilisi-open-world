@@ -15,6 +15,7 @@ export default defineConfig({
         gestures: resolve(import.meta.dirname, 'tools/gestures.html'),
         animal: resolve(import.meta.dirname, 'tools/animal.html'),
         vehicle: resolve(import.meta.dirname, 'tools/vehicle.html'),
+        sounds: resolve(import.meta.dirname, 'tools/sounds.html'),
       },
     },
   },

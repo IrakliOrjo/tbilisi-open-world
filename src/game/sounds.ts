@@ -10,8 +10,8 @@ export const BUSES: readonly Bus[] = ['effects', 'background', 'cars', 'phone'];
 
 export interface SoundDef {
   bus: Bus;
-  /** The takes, made in code; one is picked at random each time. */
-  make: () => Float32Array[];
+  /** The takes, made in code; one is picked at random each time. Recordings (public/sounds/sounds.json) take their place when there are any; with neither the sound is silent. */
+  make?: () => Float32Array[];
   /** 0–1 before the group's own volume. */
   volume?: number;
   /** Each play is pitched up or down at random by up to this share (0.05 = 5 %). */

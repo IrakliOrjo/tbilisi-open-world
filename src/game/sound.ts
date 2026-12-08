@@ -11,6 +11,12 @@ import { RATE } from './synth.ts';
 
 export const MAX_VOICES = 24;
 const STORE = 'birzha.sound';
+/** Where the recordings are (made by npm run add:sound). */
+export const SOUND_DIR = '/sounds';
+
+/** One recording of a sound, as public/sounds/sounds.json lists it (pipeline/add-sound.ts). */
+export interface Take { file: string; samples: number; lead?: number; source: string; licence: string; from: string; letter?: string }
+export interface Recorded { loop?: boolean; takes: Take[]; candidates: Take[] }
 
 export interface SoundSettings {
   /** Slider positions, 0–1. */
@@ -44,19 +50,19 @@ export interface Played {
   distance: number;
   /** About how loud it starts: its volume and the fall-off with distance, before the groups and master. */
   level: number;
-  /** played, or why not: off (no click yet, or the tab hidden), muted, far, crowded. */
-  result: 'played' | 'off' | 'muted' | 'far' | 'crowded';
+  /** played, or why not: off (no click yet, or the tab hidden), muted, far, crowded, silent (nothing to play yet). */
+  result: 'played' | 'off' | 'muted' | 'far' | 'crowded' | 'silent';
 }
 
 class Voice {
   ended = false;
-  readonly name: SoundName;
+  readonly name: string;
   readonly source: AudioBufferSourceNode;
   readonly gain: GainNode;
   readonly panner: PannerNode | null;
   readonly priority: number;
   readonly level: number;
-  constructor(name: SoundName, source: AudioBufferSourceNode, gain: GainNode, panner: PannerNode | null, priority: number, level: number) {
+  constructor(name: string, source: AudioBufferSourceNode, gain: GainNode, panner: PannerNode | null, priority: number, level: number) {
     this.name = name; this.source = source; this.gain = gain; this.panner = panner; this.priority = priority; this.level = level;
   }
 
@@ -91,6 +97,12 @@ export class Sound {
   private readonly analyser: AnalyserNode | null = null;
   private readonly scratch = new Float32Array(2048);
   private readonly buffers = new Map<SoundName, AudioBuffer[]>();
+  /** The recordings listed in sounds.json, by sound. */
+  recorded: Record<string, Recorded> = {};
+  /** Recordings decoded so far, by sound: these are played in place of the sounds made in code. */
+  private readonly decoded = new Map<string, AudioBuffer[]>();
+  /** Settles when the list of recordings has been read and every take decoded (or failed). */
+  readonly ready: Promise<void>;
   private readonly voices: Voice[] = [];
   /** Where the listener is (the player), kept for distances. */
   private readonly ear = { x: 0, y: 0, z: 0 };
@@ -99,6 +111,7 @@ export class Sound {
 
   constructor() {
     this.settings = load();
+    this.ready = this.loadRecorded();
     const AC = (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) as typeof AudioContext | undefined;
     this.ctx = AC ? new AC({ latencyHint: 'interactive' }) : null;
     const ctx = this.ctx;
@@ -193,7 +206,8 @@ export class Sound {
       weakest.stop(0.03);
       this.drop(weakest);
     }
-    const takes = this.takes(name, def);
+    const takes = this.decoded.get(name) ?? this.takes(name, def);
+    if (!takes.length) return note('silent');
     const source = new AudioBufferSourceNode(ctx, { buffer: takes[Math.floor(Math.random() * takes.length)] });
     source.playbackRate.value = (o.rate ?? 1) * (1 + (def.pitch ?? 0) * (Math.random() * 2 - 1));
     const gain = new GainNode(ctx, { gain: volume });
@@ -216,11 +230,11 @@ export class Sound {
     if (i >= 0) this.voices.splice(i, 1);
   }
 
-  /** The takes of a sound, made the first time it is asked for. */
+  /** The takes of a sound made in code, made the first time it is asked for (none when it is only recorded). */
   private takes(name: SoundName, def: SoundDef): AudioBuffer[] {
     let list = this.buffers.get(name);
     if (!list) {
-      list = def.make().map((data) => {
+      list = (def.make?.() ?? []).map((data) => {
         const b = new AudioBuffer({ length: data.length, numberOfChannels: 1, sampleRate: RATE });
         b.copyToChannel(data as Float32Array<ArrayBuffer>, 0);
         return b;
@@ -228,6 +242,62 @@ export class Sound {
       this.buffers.set(name, list);
     }
     return list;
+  }
+
+  /** Reads the list of recordings and decodes every take of a sound the game knows, one after another. */
+  private async loadRecorded(): Promise<void> {
+    try {
+      const r = await fetch(`${SOUND_DIR}/sounds.json`);
+      if (!r.ok) return;
+      this.recorded = ((await r.json()) as { sounds: Record<string, Recorded> }).sounds ?? {};
+    } catch { return; }
+    for (const [name, e] of Object.entries(this.recorded)) {
+      if (!(name in SOUNDS)) { console.warn(`sounds.json has "${name}", which the game does not know (src/game/sounds.ts).`); continue; }
+      const list: AudioBuffer[] = [];
+      for (const t of e.takes) {
+        const b = await this.buffer(t);
+        if (b) list.push(b);
+      }
+      if (list.length) this.decoded.set(name, list);
+    }
+  }
+
+  /** Fetches and decodes one recording, cut to its true length. Null when it cannot be read. */
+  async buffer(t: Take): Promise<AudioBuffer | null> {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    try {
+      const b = await ctx.decodeAudioData(await (await fetch(`${SOUND_DIR}/${t.file}`)).arrayBuffer());
+      // The file has spare samples at each end (pipeline/add-sound.ts, LEAD): only the middle is the sound.
+      // (Counted at 48 kHz; the browser may have decoded it at its own rate.)
+      const k = b.sampleRate / 48000, lead = Math.round((t.lead ?? 0) * k), n = Math.min(Math.round(t.samples * k), b.length - lead);
+      if (lead === 0 && n === b.length) return b;
+      const cut = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: b.sampleRate });
+      cut.copyToChannel(b.getChannelData(0).subarray(lead, lead + n), 0);
+      return cut;
+    } catch (e) {
+      console.warn(`Could not read the recording ${t.file}:`, e);
+      return null;
+    }
+  }
+
+  /** Plays one recording as the sound `as` would be played (its group, volume and fall-off): for the listening page. */
+  playBuffer(buffer: AudioBuffer, as: SoundName, o: PlayOptions = {}): Playing | null {
+    const was = this.decoded.get(as);
+    this.decoded.set(as, [buffer]);
+    try { return this.play(as, o); } finally { if (was) this.decoded.set(as, was); else this.decoded.delete(as); }
+  }
+
+  /** The recordings whose licence asks for a credit, as "source (licence)". */
+  credits(): string[] {
+    const free = /^(cc0|own|public domain)/i, out = new Set<string>();
+    for (const e of Object.values(this.recorded)) for (const t of e.takes) if (!free.test(t.licence.trim())) out.add(`${t.source} (${t.licence})`);
+    return [...out];
+  }
+
+  /** What a sound is made of now: recorded takes, code, or nothing yet. */
+  madeOf(name: SoundName): 'recorded' | 'code' | 'nothing' {
+    return this.decoded.has(name) ? 'recorded' : (SOUNDS[name] as SoundDef).make ? 'code' : 'nothing';
   }
 
   /** Each frame: the listener stands where the player is and faces the way the camera looks. */

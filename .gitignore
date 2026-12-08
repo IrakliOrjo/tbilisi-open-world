@@ -12,3 +12,5 @@ public/characters/standin/
 .wrangler/
 # Character models as downloaded (Meshy, Mixamo): too big for git; the game uses the .glb made from them.
 data/raw/characters/
+# Recordings as given to npm run add:sound: the game uses the files made from them in public/sounds.
+data/raw/sounds/

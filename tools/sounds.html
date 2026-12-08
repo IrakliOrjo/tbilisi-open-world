@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sound check</title>
+    <link rel="stylesheet" href="/src/ui.css" />
+    <style>
+      html, body { background: #e9edf1; overflow: auto; }
+      main { max-width: 980px; margin: 0 auto; padding: 20px 16px 60px; }
+      h1 { font-size: 22px; margin: 0 0 4px; }
+      h2 { font-size: 15px; margin: 22px 0 6px; }
+      .top { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+      .top .panel { position: static; }
+      table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); }
+      td { padding: 6px 10px; border-top: 1px solid #edf0f3; vertical-align: top; }
+      tr:first-child td { border-top: 0; }
+      td.name { font-weight: 600; white-space: nowrap; width: 150px; }
+      td.made { width: 270px; color: var(--dim); font-size: 12px; }
+      .made b { color: var(--ink); font-weight: 600; }
+      button.s { margin: 0 4px 4px 0; padding: 2px 8px; border-radius: 5px; border: 1px solid #c6cdd5; background: #f7f9fb; cursor: pointer; font: inherit; }
+      button.s:hover { background: #fff; border-color: #8a96a3; }
+      button.play { background: #f2c14e; border-color: #d9a733; font-weight: 600; }
+      button.cand { background: #e3efff; border-color: #9cb9e0; }
+      .cmd { font-family: ui-monospace, monospace; font-size: 11px; color: #39495a; user-select: all; }
+      #state { margin-top: 6px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Sound check</h1>
+      <div class="dim">Every sound of the game. <b>Play</b> plays it as the game does (a take at random, its usual pitch spread). The numbers are its takes; blue letters are candidates to choose between: say which one you like, or run the command under it.</div>
+      <div class="top">
+        <div id="controls" class="panel"></div>
+        <div class="panel">
+          <div><b>Where it is</b> (for sounds placed in the world)</div>
+          <label><input type="radio" name="at" value="none" checked /> no place</label>
+          <label><input type="radio" name="at" value="left" /> 4 m to the left</label>
+          <label><input type="radio" name="at" value="right" /> 4 m to the right</label>
+          <label><input type="radio" name="at" value="20" /> 20 m ahead</label>
+          <label><input type="radio" name="at" value="50" /> 50 m ahead</label>
+          <div id="state" class="dim">Click anywhere to let the page make sound.</div>
+        </div>
+      </div>
+      <div id="list"></div>
+    </main>
+    <script type="module" src="/tools/sounds.ts"></script>
+  </body>
+</html>
