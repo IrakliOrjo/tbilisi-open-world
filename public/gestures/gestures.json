@@ -1,0 +1,257 @@
+{
+  "gestures": [
+    {
+      "id": "arms-folded",
+      "name": "Arms Folded",
+      "seconds": 5.97,
+      "loop": true,
+      "from": "tako_TEXT_Arms_Folded.glb"
+    },
+    {
+      "id": "call-gesture",
+      "name": "Call Gesture",
+      "seconds": 7.5,
+      "loop": true,
+      "from": "tako_Call_Gesture_29.glb"
+    },
+    {
+      "id": "carry-heavy-object-walk",
+      "name": "Carry Heavy Object Walk",
+      "seconds": 6.5,
+      "loop": false,
+      "from": "tako_Carry_Heavy_Object_Walk_551.glb"
+    },
+    {
+      "id": "chair-sit-idle-female",
+      "name": "Chair Sit Idle Female",
+      "seconds": 11.33,
+      "loop": true,
+      "from": "tako_Chair_Sit_Idle_Female_32.glb"
+    },
+    {
+      "id": "chair-sit-idle-male",
+      "name": "Chair Sit Idle Male",
+      "seconds": 10.67,
+      "loop": true,
+      "from": "tako_Chair_Sit_Idle_Male_33.glb"
+    },
+    {
+      "id": "cowering",
+      "name": "Cowering",
+      "seconds": 5.97,
+      "loop": false,
+      "from": "tako_TEXT_Cowering.glb"
+    },
+    {
+      "id": "hand-on-hip-gesture",
+      "name": "Hand on Hip Gesture",
+      "seconds": 5,
+      "loop": true,
+      "from": "tako_Hand_on_Hip_Gesture_315.glb"
+    },
+    {
+      "id": "hand-over-object",
+      "name": "Hand Over Object",
+      "seconds": 3.97,
+      "loop": false,
+      "from": "tako_TEXT_Hand_Over_Object.glb"
+    },
+    {
+      "id": "hands-in-pockets",
+      "name": "Hands In Pockets",
+      "seconds": 7.97,
+      "loop": false,
+      "from": "tako_TEXT_Hands_In_Pockets.glb"
+    },
+    {
+      "id": "hands-up-surrender",
+      "name": "Hands Up Surrender",
+      "seconds": 5.97,
+      "loop": false,
+      "from": "tako_TEXT_Hands_Up_Surrender.glb"
+    },
+    {
+      "id": "idle-3",
+      "name": "Idle 3",
+      "seconds": 9.97,
+      "loop": true,
+      "from": "tako_Idle_3_243.glb"
+    },
+    {
+      "id": "laughing",
+      "name": "Laughing",
+      "seconds": 4.97,
+      "loop": false,
+      "from": "tako_TEXT_Laughing.glb"
+    },
+    {
+      "id": "lean-back-on-wall",
+      "name": "Lean Back On Wall",
+      "seconds": 7.97,
+      "loop": true,
+      "from": "tako_TEXT_Lean_Back_On_Wall.glb"
+    },
+    {
+      "id": "lie-down-hands-spread",
+      "name": "Lie Down Hands Spread",
+      "seconds": 3.7,
+      "loop": true,
+      "from": "tako_Lie_Down_Hands_Spread_266.glb"
+    },
+    {
+      "id": "listening-gesture",
+      "name": "Listening Gesture",
+      "seconds": 9.33,
+      "loop": true,
+      "from": "tako_Listening_Gesture_47.glb"
+    },
+    {
+      "id": "look-at-phone",
+      "name": "Look At Phone",
+      "seconds": 7.97,
+      "loop": true,
+      "from": "tako_TEXT_Look_At_Phone.glb"
+    },
+    {
+      "id": "over-shoulder-throw",
+      "name": "Over Shoulder Throw",
+      "seconds": 4.3,
+      "loop": false,
+      "from": "tako_Over_Shoulder_Throw_421.glb"
+    },
+    {
+      "id": "phone-call-gesture",
+      "name": "Phone Call Gesture",
+      "seconds": 10.03,
+      "loop": true,
+      "from": "tako_Phone_Call_Gesture_50.glb"
+    },
+    {
+      "id": "phone-conversation",
+      "name": "Phone Conversation",
+      "seconds": 4.83,
+      "loop": true,
+      "from": "tako_Phone_Conversation_312.glb"
+    },
+    {
+      "id": "point-at-person",
+      "name": "Point At Person",
+      "seconds": 4.47,
+      "loop": true,
+      "from": "tako_TEXT_Point_At_Person.glb"
+    },
+    {
+      "id": "point-at-person-v2",
+      "name": "Point At Person v2",
+      "seconds": 4.47,
+      "loop": true,
+      "from": "tako_TEXT_Point_At_Person_v2.glb"
+    },
+    {
+      "id": "shrug",
+      "name": "Shrug",
+      "seconds": 2,
+      "loop": true,
+      "from": "tako_Shrug_317.glb"
+    },
+    {
+      "id": "sit-on-chair-arms-crossed",
+      "name": "Sit on Chair Arms Crossed",
+      "seconds": 2.37,
+      "loop": false,
+      "from": "tako_Sit_on_Chair_Arms_Crossed_364.glb"
+    },
+    {
+      "id": "sit-to-stand-transition-female",
+      "name": "Sit to Stand Transition Female",
+      "seconds": 4.7,
+      "loop": false,
+      "from": "tako_Sit_to_Stand_Transition_Female_52.glb"
+    },
+    {
+      "id": "sit-to-stand-transition-male",
+      "name": "Sit to Stand Transition Male",
+      "seconds": 6.17,
+      "loop": false,
+      "from": "tako_Sit_to_Stand_Transition_Male_53.glb"
+    },
+    {
+      "id": "sitting-answering-questions",
+      "name": "Sitting Answering Questions",
+      "seconds": 9.67,
+      "loop": true,
+      "from": "tako_Sitting_Answering_Questions_307.glb"
+    },
+    {
+      "id": "stand-and-chat",
+      "name": "Stand and Chat",
+      "seconds": 5.17,
+      "loop": true,
+      "from": "tako_Stand_and_Chat_56.glb"
+    },
+    {
+      "id": "stand-talking-angry",
+      "name": "Stand Talking Angry",
+      "seconds": 20.8,
+      "loop": true,
+      "from": "tako_Stand_Talking_Angry_311.glb"
+    },
+    {
+      "id": "stand-to-sit-transition-male",
+      "name": "Stand to Sit Transition Male",
+      "seconds": 4.73,
+      "loop": false,
+      "from": "tako_Stand_to_Sit_Transition_Male_57.glb"
+    },
+    {
+      "id": "startled-step-back",
+      "name": "Startled Step Back",
+      "seconds": 2.97,
+      "loop": false,
+      "from": "tako_TEXT_Startled_Step_Back.glb"
+    },
+    {
+      "id": "take-offered-object",
+      "name": "Take Offered Object",
+      "seconds": 3.97,
+      "loop": false,
+      "from": "tako_TEXT_Take_Offered_Object.glb"
+    },
+    {
+      "id": "talk-passionately",
+      "name": "Talk Passionately",
+      "seconds": 10.27,
+      "loop": true,
+      "from": "tako_Talk_Passionately_308.glb"
+    },
+    {
+      "id": "talk-with-hands-open",
+      "name": "Talk with Hands Open",
+      "seconds": 3.97,
+      "loop": true,
+      "from": "tako_Talk_with_Hands_Open_313.glb"
+    },
+    {
+      "id": "talk-with-left-hand-raised",
+      "name": "Talk with Left Hand Raised",
+      "seconds": 4.63,
+      "loop": false,
+      "from": "tako_Talk_with_Left_Hand_Raised_310.glb"
+    },
+    {
+      "id": "talk-with-right-hand-open",
+      "name": "Talk with Right Hand Open",
+      "seconds": 3.73,
+      "loop": true,
+      "from": "tako_Talk_with_Right_Hand_Open_314.glb"
+    },
+    {
+      "id": "wave-one-hand",
+      "name": "Wave One Hand",
+      "seconds": 4.1,
+      "loop": true,
+      "from": "tako_Wave_One_Hand_290.glb"
+    }
+  ],
+  "credit": "Gestures, made with Meshy AI (meshy.ai)"
+}

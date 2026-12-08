@@ -12,6 +12,7 @@ export default defineConfig({
         map: resolve(import.meta.dirname, 'tools/map.html'),
         bench: resolve(import.meta.dirname, 'tools/bench.html'),
         character: resolve(import.meta.dirname, 'tools/character.html'),
+        gestures: resolve(import.meta.dirname, 'tools/gestures.html'),
         animal: resolve(import.meta.dirname, 'tools/animal.html'),
         vehicle: resolve(import.meta.dirname, 'tools/vehicle.html'),
       },

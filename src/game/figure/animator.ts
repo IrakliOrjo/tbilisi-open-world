@@ -54,6 +54,9 @@ export class Animator {
   private landLength = 0;
   private held: StateName | null = null;
   private heldFade = 0.25;
+  /** A clip of its own, played in place of any state (a gesture). */
+  private extra: THREE.AnimationAction | null = null;
+  private readonly extras = new Map<THREE.AnimationClip, THREE.AnimationAction>();
   /** Pistol in hand (the arms carry it while the legs stand, walk or run). */
   armed = false;
   /** Pistol raised to the eye. */
@@ -123,7 +126,39 @@ export class Animator {
     if (name) {
       this.actions.get(name)!.reset().play();
       this.enter('held');
-    } else if (this.mode === 'held') this.enter('ground');
+    } else if (this.mode === 'held' && !this.extra) this.enter('ground');
+  }
+
+  /**
+   * Plays a clip that belongs to no state (a gesture), over everything else, until play(null). A clip played once
+   * stays on its last pose. Afterwards the character is back in whatever state it was held in, or on its feet.
+   */
+  play(clip: THREE.AnimationClip | null, loop = true, fade = 0.3): void {
+    this.heldFade = Math.max(0.01, fade);
+    if (!clip) {
+      this.extra = null;
+      if (this.mode === 'held' && !this.held) this.enter('ground');
+      return;
+    }
+    let action = this.extras.get(clip);
+    if (!action) {
+      action = this.mixer.clipAction(clip);
+      action.play();
+      action.setEffectiveWeight(0);
+      this.extras.set(clip, action);
+      this.weight.set(action, 0);
+    }
+    action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    action.clampWhenFinished = !loop;
+    action.reset().play();
+    this.extra = action;
+    this.enter('held');
+  }
+
+  /** Whether a clip played once with play() has reached its end. */
+  get playedOut(): boolean {
+    const a = this.extra;
+    return !!a && a.loop === THREE.LoopOnce && a.time >= a.getClip().duration - 1e-3;
   }
 
   /** Whether the pistol motions can be played over walking. */
@@ -181,8 +216,8 @@ export class Animator {
     // How much of each action is wanted.
     this.want.clear();
     let rate = 12;
-    if (this.mode === 'held' && this.held) {
-      this.want.set(this.actions.get(this.held)!, 1);
+    if (this.mode === 'held' && (this.extra || this.held)) {
+      this.want.set(this.extra ?? this.actions.get(this.held!)!, 1);
       rate = 3 / this.heldFade;
     } else if (this.mode === 'jump') {
       this.want.set(jump!, 1);
@@ -251,6 +286,10 @@ export class Animator {
     for (const [name, action] of this.actions) {
       const w = this.weight.get(action)!;
       if (w > 0.02) parts.push(`${name} ${Math.round(w * 100)}%`);
+    }
+    for (const [clip, action] of this.extras) {
+      const w = this.weight.get(action)!;
+      if (w > 0.02) parts.push(`${clip.name} ${Math.round(w * 100)}%`);
     }
     return parts.join(' + ');
   }

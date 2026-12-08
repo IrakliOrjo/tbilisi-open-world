@@ -36,6 +36,11 @@ export type Step =
   | { kind: 'walk'; who: string; to: Where; hurry?: boolean; over?: boolean }
   /** They turn to face the player, another of the mission's people, or a spot; null: back to the way they stood. */
   | { kind: 'face'; who: string; to: 'player' | { who: string } | { at: Where } | null }
+  /**
+   * They play one of the shared gestures (public/gestures/gestures.json), nod or shake the head; null stops a gesture.
+   * `stay`: played once, they keep its last pose. The mission goes on at once, unless `wait` (then it waits it out).
+   */
+  | { kind: 'gesture'; who: string; name: string | null; stay?: boolean; wait?: boolean }
   /** They get into a seat of one of the mission's cars (0 the driver's, the default), walking to its door first. */
   | { kind: 'board'; who: string; car: string; seat?: Seat }
   /** They get out of the car they are in. */

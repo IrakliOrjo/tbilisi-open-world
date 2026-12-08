@@ -45,6 +45,7 @@ import { Pistol, Streaks } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
+import { gestureSet } from './game/figure/gestures.ts';
 import { Cast } from './game/cast.ts';
 import { Missions } from './game/missions/runner.ts';
 import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
@@ -196,6 +197,7 @@ async function start(): Promise<void> {
     player: () => ({ x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' }),
   });
   cast.onCredit = (credit) => peopleCredits([credit]);
+  void gestureSet().then((set) => { if (set.credit) peopleCredits([set.credit]); });
   driving.boarding = (car) => cast.makeRoom(car);
 
   // ---------------------------------------------------------------- police heat (step 13.1)

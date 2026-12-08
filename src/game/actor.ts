@@ -8,6 +8,8 @@
 import * as THREE from 'three/webgpu';
 import type { CharacterState } from './character.ts';
 import { tuckLegs } from './figure/humanoid.ts';
+import { Gesturer } from './figure/gestures.ts';
+import type { PlayOptions } from './figure/gestures.ts';
 import { loadFigure } from './figure/load.ts';
 import type { Figure } from './figure/load.ts';
 import type { Physics } from './physics.ts';
@@ -44,6 +46,8 @@ const smooth = (v: number): number => { const t = Math.min(1, Math.max(0, v)); r
 
 export class Actor {
   readonly figure: Figure;
+  /** Their gestures, and the nod and shake of the head. */
+  readonly gestures: Gesturer;
   readonly object: THREE.Object3D;
   /** Where they are, map metres; `z` the height of their feet. Radians clockwise from north. */
   x = 0;
@@ -84,9 +88,10 @@ export class Actor {
   private readonly physics: Physics;
   private readonly streets: Streets;
 
-  private constructor(id: string, figure: Figure, credit: string, scene: THREE.Scene, world: World, physics: Physics, streets: Streets) {
+  private constructor(id: string, figure: Figure, gestures: Gesturer, credit: string, scene: THREE.Scene, world: World, physics: Physics, streets: Streets) {
     this.id = id;
     this.figure = figure;
+    this.gestures = gestures;
     this.object = figure.object;
     this.credit = credit;
     this.world = world;
@@ -102,7 +107,7 @@ export class Actor {
       loadFigure(id),
       fetch(`/characters/${id}/character.json`).then((r) => r.json() as Promise<{ credit?: string }>).then((c) => c.credit ?? '', () => ''),
     ]);
-    return new Actor(id, figure, credit, scene, world, physics, streets);
+    return new Actor(id, figure, await Gesturer.for(figure), credit, scene, world, physics, streets);
   }
 
   // ---------------------------------------------------------------- standing
@@ -111,6 +116,7 @@ export class Actor {
   place(x: number, y: number, heading: number): void {
     this.leaveCar();
     this.unseat();
+    this.gestures.stop(0);
     this.way = null;
     this.onArrive = null;
     this.x = x;
@@ -405,6 +411,18 @@ export class Actor {
     return { throttle: err > 0.4 ? 1 : err < -1 && v > 0.8 ? -1 : 0, steer, handbrake: false };
   }
 
+  // ---------------------------------------------------------------- gestures
+
+  /**
+   * Plays one of the shared gestures (public/gestures) where they stand or sit; null stops it. Walking off, getting
+   * into a car or being put somewhere ends it. Returns its length in seconds, 0 when it cannot be played.
+   */
+  gesture(id: string | null, options: PlayOptions = {}): number {
+    if (id === null) { this.gestures.stop(); return 0; }
+    if (this.way || (this.ride && this.ride.stage !== 'seated')) return 0;
+    return this.gestures.play(id, options);
+  }
+
   // ---------------------------------------------------------------- each frame
 
   update(dt: number): void {
@@ -418,7 +436,9 @@ export class Actor {
     } else if (this.way) this.step(dt);
     else this.stand(dt);
     this.idle = r || this.way ? 0 : this.idle + dt;
+    if (this.gestures.playing && (this.way || (r && r.stage !== 'seated'))) this.gestures.stop(0.2);
     this.figure.update(dt, this.state);
+    this.gestures.update(dt);
     if (this.ride?.stage === 'seated') tuckLegs(this.figure.rig.humanoid ?? null, true);
     if (!this.ride && !this.bench) {
       o.position.set(this.x, this.z, -this.y);

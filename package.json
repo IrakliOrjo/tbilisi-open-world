@@ -17,6 +17,7 @@
     "fetch:character": "node pipeline/fetch-character.ts",
     "add:character": "node pipeline/add-character.ts",
     "add:animal": "node pipeline/add-animal.ts",
+    "add:gestures": "node pipeline/add-gestures.ts",
     "add:vehicle": "node pipeline/add-vehicle.ts",
     "pipeline": "node pipeline/fetch-osm.ts && node pipeline/fetch-dem.ts && node pipeline/fetch-textures.ts && node pipeline/fetch-character.ts && node pipeline/build-world.ts && node pipeline/build-greybox.ts",
     "deploy": "node pipeline/deploy.ts"

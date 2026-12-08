@@ -117,6 +117,23 @@ const face: Play<'face'> = (step, stage) => {
   };
 };
 
+const gesture: Play<'gesture'> = (step, stage) => {
+  let left: number | null = null;
+  return {
+    update: (dt) => {
+      const a = stage.people.get(step.who);
+      if (!a) return false;
+      if (left === null) {
+        if (step.name === 'nod') { a.gestures.nod(); left = 1; }
+        else if (step.name === 'shake') { a.gestures.shake(); left = 1.1; }
+        else left = a.gesture(step.name, { stay: step.stay });
+      }
+      left -= dt;
+      return !step.wait || left <= 0;
+    },
+  };
+};
+
 const board: Play<'board'> = (step, stage) => {
   let started = false;
   return {
@@ -157,7 +174,7 @@ const drive: Play<'drive'> = (step, stage) => {
 /** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
 export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff';
 
-const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, wait, goto, enter, deliver, hand, walk, face, board, alight, drive };
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, wait, goto, enter, deliver, hand, walk, face, gesture, board, alight, drive };
 
 /** Starts a step (not one of the runner's own kinds). */
 export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {
