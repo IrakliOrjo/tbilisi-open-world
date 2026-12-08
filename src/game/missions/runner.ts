@@ -3,7 +3,7 @@
 // offers Retry (back to the last checkpoint with what they had there, and no
 // heat) or Leave (the mission is over for now, at whatever it has cost).
 import { lari } from '../money.ts';
-import { LOCKS, MISSIONS } from './index.ts';
+import { HEAT_RULE, LOCKS, MISSIONS } from './index.ts';
 import { play } from './steps.ts';
 import type { Mission, Rules, SavedMission, Snapshot, Stage, StepRun } from './types.ts';
 
@@ -31,6 +31,13 @@ export class Missions {
   /** Is this still shut (see LOCKS)? */
   locked(key: string): boolean {
     return LOCKS.includes(key) && !this.stage.passed().some((id) => MISSIONS[id]?.opens?.includes(key));
+  }
+
+  /** The highest heat the story allows just now: HEAT_RULE.cap until mission 5 is passed or a later one is under way, then `all`. */
+  heatCap(all: number): number {
+    const free = (n: number): boolean => n >= HEAT_RULE.freeFrom;
+    if (this.mission && free(this.mission.number)) return all;
+    return this.stage.passed().some((id) => free((MISSIONS[id]?.number ?? 0) + 1)) ? all : HEAT_RULE.cap;
   }
 
   /** Starts a mission from its beginning. False when there is none of that name. */

@@ -67,6 +67,8 @@ export class Heat {
   dropped = 0;
   /** The last thing that raised the heat. */
   last: Crime | null = null;
+  /** The heat goes no higher than this level (step 15.9: the story keeps it to 2 in its first act). */
+  cap = LEVELS;
   /** Off (?police=0): nothing is counted. */
   on = true;
   private nextAct = 1;
@@ -112,9 +114,10 @@ export class Heat {
     if (!this.on || this.counted.has(act)) return;
     this.counted.add(act);
     if (this.counted.size > 4000) this.counted.clear();
-    const { level } = CRIMES[crime], was = this.level;
-    if (this.value < level) this.value = level;
-    else if (this.value < level + 1) this.value = Math.min(LEVELS, level + 1, this.value + STEP);
+    const { level } = CRIMES[crime], was = this.level, cap = this.cap;
+    if (this.value >= cap) return;
+    if (this.value < level) this.value = Math.min(cap, level);
+    else if (this.value < level + 1) this.value = Math.min(cap, level + 1, this.value + STEP);
     else return;
     this.last = crime;
     if (this.level !== was) this.onLevel?.(this.level, was, crime);
@@ -123,7 +126,7 @@ export class Heat {
   /** Sets the heat (losing it, a respray, an arrest). */
   set(value: number): void {
     const was = this.level;
-    this.value = Math.min(LEVELS, Math.max(0, value));
+    this.value = Math.min(this.cap, Math.max(0, value));
     if (this.value === 0) { this.calls.length = 0; this.last = null; }
     if (this.level !== was) this.onLevel?.(this.level, was, null);
   }

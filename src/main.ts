@@ -49,6 +49,7 @@ import { Gesturer, gestureSet } from './game/figure/gestures.ts';
 import { Hero, Scenes } from './game/scenes.ts';
 import { Phone } from './game/phone.ts';
 import { Cast } from './game/cast.ts';
+import { HEAT_RULE } from './game/missions/index.ts';
 import { Missions } from './game/missions/runner.ts';
 import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
 import { Wipers } from './game/wipers.ts';
@@ -767,6 +768,8 @@ async function start(): Promise<void> {
   };
   /** Step 15.2: the cars a mission brings. Each is made once the ground where it waits is loaded. */
   const missionCars = new Map<string, { spec: CarSpec; as: CarSnap | null; car: Vehicle | null; wipers: Wipers | null }>();
+  /** A mission's car the player is to be sat in as soon as it is made (see `restore`). */
+  let seatWaits: string | null = null;
   const makeMissionCar = (m: { spec: CarSpec; as: CarSnap | null; car: Vehicle | null; wipers: Wipers | null }): void => {
     const s = m.spec, at = m.as ?? { ...spotOf(s.at), heading: (s.heading * Math.PI) / 180 };
     if (world.groundState(at.x, -at.y) !== 'ready') return;
@@ -891,6 +894,7 @@ async function start(): Promise<void> {
         return m.car ? { x: m.car.object.position.x, y: -m.car.object.position.z } : m.as ?? spotOf(m.spec.at);
       },
       clear: () => {
+        seatWaits = null;
         for (const m of missionCars.values()) {
           m.wipers?.remove();
           if (m.car) { m.car.story = false; Object.assign(m.car.faults, { pull: 0, brakes: 1, wipers: false, miles: false }); }
@@ -923,7 +927,14 @@ async function start(): Promise<void> {
       health.value = s.health;
       atmosphere.setTime(s.hours);
       const c = s.car;
-      if (c) {
+      seatWaits = null;
+      if (c?.id && missionCars.has(c.id) && !missionCars.get(c.id)!.car) {
+        // At the wheel of one of the mission's cars that is not made yet (a game just loaded, its ground still to come):
+        // the player waits where it will stand, and is sat in it when it is there (step 15.9).
+        driving.bail();
+        character.teleport(c.x, c.z + 0.3, -c.y, c.heading);
+        seatWaits = c.id;
+      } else if (c) {
         // One of the mission's cars (already put back as it was); or the same car if it still stands somewhere; else one made like it.
         let car = c.id ? missionCars.get(c.id)?.car ?? null : checkpointCar && (driving.car === checkpointCar || driving.left.includes(checkpointCar)) ? checkpointCar : null;
         if (!car) {
@@ -951,6 +962,8 @@ async function start(): Promise<void> {
     toast: (text) => toast(text),
   };
   const missions = new Missions(stage);
+  /** Step 15.9: the story's limit on the heat, in force only when HEAT_RULE says so or with ?test=cap. */
+  const heatRule = HEAT_RULE.on || params.get('test') === 'cap';
   // The phone between missions: jobs on offer (a message, and a lettered marker to walk into) and calls. ?test=offers offers the check missions too.
   phone = new Phone({
     words, markers, missions, spot: spotOf,
@@ -1184,12 +1197,19 @@ async function start(): Promise<void> {
     streetEnvironment?.update();
     world.life.update(camera.position);
     // A mission's cars: made when their ground has loaded, and their wipers.
-    for (const m of missionCars.values()) { if (!m.car) makeMissionCar(m); m.wipers?.update(dt); }
+    for (const [id, m] of missionCars) {
+      if (!m.car) {
+        makeMissionCar(m);
+        if (m.car && seatWaits === id) { seatWaits = null; driving.board(m.car); }
+      }
+      m.wipers?.update(dt);
+    }
     for (const [who, m] of missionPeople) if (!m.put) m.put = putPerson(who, m);
     // (A friend a mission asked for before the fighters were loaded.)
     for (const [who, there] of missionFriends) if (!there) missionFriends.set(who, bringFriend(who));
     missions.update(dt);
     phone?.update(dt);
+    if (heatRule) heat.cap = missions.heatCap(5);
     if (!takoMarker && !missions.locked('tako')) takoMarker = markers.add({ x: tako.x, y: tako.y, colour: '#4fa3e0', letter: 'T', low: true });
     words.update(dt);
     smoke.update(dt, realCars(), camera);

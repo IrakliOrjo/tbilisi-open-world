@@ -14,3 +14,10 @@ export const MISSIONS: Record<string, Mission> = Object.fromEntries([potiSpecial
  * Kakha takes calls after mission 9; Tako's garage opens with mission 4, "Poti Special".
  */
 export const LOCKS: readonly string[] = ['kakha', 'tako'];
+
+/**
+ * The heat the story allows (decided 8 Dec 2026): no more than level 2 in the first act, every level from mission 6
+ * on. The rule is built (step 15.9) but not in force until the first act's missions exist (Phase 17): until then it
+ * is on only with ?test=cap.
+ */
+export const HEAT_RULE = { on: false, cap: 2, freeFrom: 6 };
