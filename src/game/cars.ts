@@ -856,6 +856,13 @@ export class Cars {
     return ((parts.body.geometry as THREE.BufferGeometry).getAttribute('ib') as THREE.InstancedBufferAttribute).getY(0);
   }
 
+  /** The paint and plate numbers a car made by `makeLive` was given, to make it again (0 and 0 for one from a model file). */
+  lookOf(parts: CarParts): { paint: number; plate: number } {
+    if (!this.paintable(parts)) return { paint: 0, plate: 0 };
+    const ib = (parts.body.geometry as THREE.BufferGeometry).getAttribute('ib') as THREE.InstancedBufferAttribute;
+    return { paint: ib.getY(0), plate: ib.getZ(0) };
+  }
+
   /** Gives a car made by `makeLive` another of the car colours (step 10.6, Tako's respray). */
   repaint(parts: CarParts, paintNumber: number): void {
     const ib = (parts.body.geometry as THREE.BufferGeometry).getAttribute('ib') as THREE.InstancedBufferAttribute;

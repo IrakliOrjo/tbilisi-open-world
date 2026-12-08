@@ -47,6 +47,8 @@ import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
 import { Nika } from './game/nika.ts';
 import { Tako } from './game/tako.ts';
+import { Missions } from './game/missions/runner.ts';
+import type { SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
 import { Temo } from './game/temo.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
@@ -201,12 +203,14 @@ async function start(): Promise<void> {
     pistol.rounds = pistol.spare = 0;
     words.message('Patrol police', `${had ? 'Pistol and rounds kept as evidence. ' : ''}${loss > 0 ? `${loss} lari "for the paperwork". ` : ''}You are free to go.`, 9);
     keep();
+    missions.fail('You were arrested.');
   };
   health.onKilled = () => {
     heat.set(0);
     const loss = forfeit(0.05, 'patched up');
     if (loss > 0) words.message('Clinic', `Stitches, a drip, no questions: ${loss} lari.`, 8);
     keep();
+    missions.fail('You did not make it.');
   };
   const heat = new Heat();
   heat.on = params.get('police') !== '0';
@@ -523,6 +527,8 @@ async function start(): Promise<void> {
   let progress: SaveData = newGame(spawn, atmosphere.hours);
   let playing = false;
   let written = '';
+  /** A mission the save was in the middle of: gone on with once the streets are there (step 15.1). */
+  let resume: SavedMission | null = null;
   /** Copies what the player has now into `progress` and writes it if anything changed. */
   const keep = (): void => {
     if (!playing) return;
@@ -551,6 +557,7 @@ async function start(): Promise<void> {
     pistol.spare = d.weapon.spare;
     if (!params.has('t')) atmosphere.setTime(d.hours);
     if (!params.has('x')) place(d.at.x, d.at.y, d.at.heading);
+    resume = d.mission ?? null;
     playing = true;
     written = '';
     keep();
@@ -723,6 +730,77 @@ async function start(): Promise<void> {
   ], 'Vano: "Cash. No receipts."');
   actions.add({ x: vano.x, y: vano.y, reach: 3.5, inCar: true, label: "Vano's boot", act: openVano });
 
+  // ---------------------------------------------------------------- missions (step 15.1)
+  /** The car the last checkpoint was reached in, while it still stands somewhere. */
+  let checkpointCar: Vehicle | null = null;
+  const stage: Stage = {
+    words, markers, money,
+    spot: (at: Where) => (typeof at === 'string' ? storyPlace(at) : at),
+    player: () => ({ x: character.position.x, y: -character.position.z, driving: driving.stage === 'driving' }),
+    snapshot: (): Snapshot => {
+      const p = character.position, car = driving.stage === 'driving' ? driving.car : null;
+      checkpointCar = car;
+      const o = car?.object.position;
+      return {
+        money: money.value, debt: money.debt,
+        weapon: { has: pistol.owned, rounds: pistol.rounds, spare: pistol.spare },
+        health: health.value, hours: atmosphere.hours,
+        at: { x: p.x, y: -p.z, z: p.y, heading: car ? car.heading : character.facing },
+        car: car && o ? { body: car.kind, ...world.life.cars.lookOf(car.parts as CarParts), x: o.x, y: -o.z, z: o.y, heading: car.heading, condition: car.condition, flat: [...car.flat] } : null,
+      };
+    },
+    restore: (s) => {
+      heat.set(0);
+      money.restore(s.money, s.debt);
+      pistol.putAway();
+      pistol.owned = s.weapon.has;
+      pistol.rounds = s.weapon.rounds;
+      pistol.spare = s.weapon.spare;
+      health.value = s.health;
+      atmosphere.setTime(s.hours);
+      const c = s.car;
+      if (c) {
+        // The same car if it still stands somewhere, as it was then; else one made like it.
+        let car = checkpointCar && (driving.car === checkpointCar || driving.left.includes(checkpointCar)) ? checkpointCar : null;
+        if (!car) {
+          car = new Vehicle(physics, world.life.cars.makeLive(c.body, c.paint, c.plate), CAR_SHAPES[c.body], c.body, c.x, c.z + 0.05, -c.y, c.heading);
+          driving.adopt(car);
+          checkpointCar = car;
+        }
+        car.repair();
+        c.flat.forEach((flat, i) => { if (flat) car.deflate(i); });
+        car.condition = c.condition;
+        pistol.dropMarks(car.body.handle);
+        driving.board(car);
+        driving.place(c.x, c.z + 0.05, -c.y, c.heading);
+      } else {
+        driving.bail();
+        character.teleport(s.at.x, s.at.z + 0.1, -s.at.y, s.at.heading);
+      }
+      follow.heading = s.at.heading;
+      keep();
+    },
+    passed: () => progress.missions,
+    record: (id, title) => {
+      if (!progress.missions.includes(id)) progress.missions.push(id);
+      const p = character.position;
+      saveAt({ x: Math.round(p.x), y: Math.round(-p.z), heading: Math.round((character.facing * 180) / Math.PI), name: `After "${title}"` });
+    },
+    hold: (m) => { progress.mission = m; keep(); },
+    toast: (text) => toast(text),
+  };
+  const missions = new Missions(stage);
+  // ?mission=poti starts a mission directly; otherwise a mission the save was in the middle of goes on from its checkpoint.
+  {
+    const wanted = params.get('mission');
+    const go = (): void => {
+      if (!playing || world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(go, 500); return; }
+      if (wanted) { if (!missions.start(wanted)) toast(`There is no mission "${wanted}".`, 5); }
+      else if (resume) missions.resume(resume);
+    };
+    go();
+  }
+
   // ---------------------------------------------------------------- input
   const held = new Set<string>();
   const input: MoveInput = { forward: 0, right: 0, run: false, jump: false };
@@ -732,7 +810,7 @@ async function start(): Promise<void> {
    * (Phase 15 sets `open`); `?test=kakha` opens him now.
    */
   const kakha = {
-    open: params.get('test') === 'kakha',
+    get open(): boolean { return params.get('test') === 'kakha' || !missions.locked('kakha'); },
     price: 500,
     calls: 0,
     call(): boolean {
@@ -756,6 +834,8 @@ async function start(): Promise<void> {
     if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
     if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
     if (!playing) return;
+    // A list to pick from (Retry or Leave) takes every key while it is up.
+    if (words.key(e)) { e.preventDefault(); return; }
     // The shop's list takes E, Esc and the number keys while it is open.
     if (shop.key(e)) { e.preventDefault(); return; }
     if (e.code === 'KeyE' && !e.repeat) {
@@ -883,7 +963,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { missions, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -899,7 +979,7 @@ async function start(): Promise<void> {
     input.jump = held.has('Space') || auto.jump;
     // Down and out, or at the start screen: nothing the player presses does anything.
     if (shop.isOpen && character.position.distanceTo(shopAt) > 9) shop.close();
-    if (health.out || !playing || shop.isOpen) { input.forward = input.right = 0; input.run = input.jump = false; pistol.wantAim = false; }
+    if (health.out || !playing || shop.isOpen || words.choosing) { input.forward = input.right = 0; input.run = input.jump = false; pistol.wantAim = false; }
     follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
     const p = character.position;
@@ -948,6 +1028,7 @@ async function start(): Promise<void> {
     atmosphere.update(camera);
     streetEnvironment?.update();
     world.life.update(camera.position);
+    missions.update(dt);
     words.update(dt);
     smoke.update(dt, realCars(), camera);
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);

@@ -18,6 +18,8 @@ export class Words {
   private readonly phoneEl: HTMLElement;
   private queue: { line: Line; done: () => void }[] = [];
   private current: { line: Line; left: number; done: () => void } | null = null;
+  private readonly choiceEl: HTMLElement;
+  private choice: { count: number; done: (n: number) => void } | null = null;
   private cardLeft = 0;
   private phoneLeft = 0;
   /** Set by the game: the time of day in hours, stamped on each message. */
@@ -36,6 +38,7 @@ export class Words {
     this.objEl = el('objective');
     this.cardEl = el('card');
     this.phoneEl = el('phone');
+    this.choiceEl = el('choice', 'panel');
   }
 
   /** Queues a spoken line; the promise settles when it has been shown. */
@@ -81,6 +84,59 @@ export class Words {
     this.cardEl.hidden = false;
     this.cardEl.animate([{ opacity: 0, transform: 'translate(-50%, -50%) scale(0.96)' }, { opacity: 1, transform: 'translate(-50%, -50%) scale(1)' }], { duration: 300, easing: 'ease-out' });
     this.cardLeft = seconds;
+  }
+
+  /**
+   * A short list to pick from, under the card, with a line over it or ("") none: Retry or Leave after a failed mission (step 15.1), an answer in a scene.
+   * Number keys or a click pick; the promise gives the number picked, from 0 (or -1 when the list was taken away).
+   */
+  choose(title: string, options: string[]): Promise<number> {
+    this.dismiss();
+    const head = Object.assign(document.createElement('div'), { className: 'title', textContent: title });
+    const rows = options.map((text, i) => {
+      const b = Object.assign(document.createElement('button'), { className: 'option' });
+      b.append(Object.assign(document.createElement('kbd'), { textContent: String(i + 1) }), Object.assign(document.createElement('span'), { textContent: text }));
+      b.onclick = () => this.pick(i);
+      return b;
+    });
+    this.choiceEl.replaceChildren(...(title ? [head] : []), ...rows);
+    this.choiceEl.hidden = false;
+    // The mouse is let go, so the list can be clicked.
+    if (document.pointerLockElement) document.exitPointerLock();
+    return new Promise((done) => { this.choice = { count: options.length, done }; });
+  }
+
+  /** True while a list is up: the game takes no other keys. */
+  get choosing(): boolean {
+    return this.choice !== null;
+  }
+
+  /** Picks the n-th option (from 0) of the list that is up. */
+  pick(n: number): void {
+    const c = this.choice;
+    if (!c || n >= c.count) return;
+    this.choice = null;
+    this.choiceEl.hidden = true;
+    c.done(n);
+  }
+
+  /** Takes the list away unanswered. */
+  dismiss(): void {
+    if (this.choice) this.pick(-1);
+  }
+
+  /** A key pressed while a list is up. True when the list used it. */
+  key(e: KeyboardEvent): boolean {
+    if (!this.choice) return false;
+    const n = Number(e.key);
+    if (n >= 1 && n <= this.choice.count && !e.repeat) this.pick(n - 1);
+    return true;
+  }
+
+  /** Takes the card away at once (a retry begins). */
+  clearCard(): void {
+    this.cardLeft = 0;
+    this.cardEl.hidden = true;
   }
 
   /** A text message: the phone comes up with it for a few seconds. */

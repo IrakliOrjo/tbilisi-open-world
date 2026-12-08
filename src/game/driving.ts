@@ -199,6 +199,33 @@ export class Driving {
     this.tidy();
   }
 
+  /** At the wheel of `car` at once, with no motion (step 15.1: a retry from a checkpoint reached by car). */
+  board(car: Vehicle): void {
+    if (this.stage === 'driving' && this.car === car) return;
+    if (this.stage !== 'foot') this.bail();
+    const i = this.left.indexOf(car);
+    if (i >= 0) this.left.splice(i, 1);
+    car.owned = true;
+    car.abandoned = false;
+    this.car = car;
+    this.boarding?.(car);
+    car.setMoving(true);
+    car.parked = false;
+    this.character.setCarried(true);
+    this.onFoot.distance = this.follow.distance;
+    this.onFoot.eye = this.follow.eye;
+    this.follow.distance = Math.max(this.follow.distance, CAMERA.distance + Math.max(0, car.shape.halfLength - 2.3) * 1.6);
+    this.follow.eye = CAMERA.eye + Math.max(0, car.shape.height - 1.5) * 0.8;
+    this.follow.handOver();
+    this.stage = 'driving';
+    this.character.visual.object.visible = true;
+    const s = this.seat(car);
+    this.character.carry(0, s.x, s.y, s.z, car.heading);
+    this.sitUp(car);
+    this.figure?.animator.hold('drive', 0);
+    this.remember(car);
+  }
+
   /** The spot on the ground beside a door (`side` -1 left, 1 right), in the world. */
   private door(car: Vehicle, side: number): THREE.Vector3 {
     return car.object.localToWorld(this.b.set(side * (car.shape.halfWidth + 0.5), 0, car.shape.seat));

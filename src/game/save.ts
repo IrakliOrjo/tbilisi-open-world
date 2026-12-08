@@ -3,6 +3,8 @@
 // whenever they change; the place to continue from is the last place the game
 // was saved by sitting on the courtyard bench or finishing a mission.
 
+import type { SavedMission } from './missions/types.ts';
+
 const KEY = 'birzha.save';
 const VERSION = 1;
 
@@ -21,6 +23,8 @@ export interface SaveData {
   hours: number;
   /** Where Continue puts the player, map metres, and what the place is called. */
   at: { x: number; y: number; heading: number; name: string };
+  /** A mission under way, at its last checkpoint (step 15.1): Continue goes on from there. */
+  mission?: SavedMission | null;
 }
 
 /** What a new game starts with (decided 7 Dec 2026): 200 ₾, no debt, the pistol with three spare magazines. */
