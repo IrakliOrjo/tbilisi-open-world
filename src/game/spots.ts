@@ -16,6 +16,13 @@ export const STORY_PLACES: StoryPlace[] = [
   { id: 'vano', name: "Vano's car boot", x: -4012, y: 1657, heading: 180 },
 ];
 
+/**
+ * Step 14.5: Bombora, the courtyard's dog, sleeps in the parking space beside the cars on the west side of the yard
+ * (picked on 8 Dec 2026 from above) and follows the player anywhere within YARD metres of it (the bench is 23 m off).
+ * Big (the largest size), sandy (fur shade 1), with a tag in one ear: the looks number of pack.ts.
+ */
+export const BOMBORA = { x: -2981, y: 1636, heading: 80, yard: 28, looks: 7 + 8 * 1 + 64 };
+
 export function storyPlace(id: string): StoryPlace {
   const p = STORY_PLACES.find((s) => s.id === id);
   if (!p) throw new Error(`No story place "${id}"`);

@@ -21,7 +21,7 @@ import { FULL as FIGHTER_FULL, OUT as FIGHTER_OUT, PLAYER_PUNCH } from './game/f
 import { BOARD, DOWN, FLOORED, HURT } from './game/peopleSim.ts';
 import type { Walker } from './game/peopleSim.ts';
 import { FULL as FULL_HEALTH, Health } from './game/health.ts';
-import { FOOD, FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
+import { DOG_FOOD_PRICE, FOOD, FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
 import { Money } from './game/money.ts';
 import { CRIMES, Heat, LEVELS } from './game/heat.ts';
 import type { Crime, Onlooker } from './game/heat.ts';
@@ -38,7 +38,9 @@ import type { CarParts } from './game/cars.ts';
 import { MAGAZINE } from './game/weapon.ts';
 import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
 import type { SaveData } from './game/save.ts';
-import { Actions, STORY_PLACES, storyPlace } from './game/spots.ts';
+import { Actions, BOMBORA, STORY_PLACES, storyPlace } from './game/spots.ts';
+import { FOLLOW } from './game/strays.ts';
+import type { Stray } from './game/strays.ts';
 import { Pistol, Streaks } from './game/weapon.ts';
 import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
@@ -622,6 +624,23 @@ async function start(): Promise<void> {
   } });
   markers.add({ x: bench.x, y: bench.y, colour: '#5ad16a', letter: 'H', low: true });
 
+  // ---------------------------------------------------------------- the dogs and the player (step 14.5)
+  const strays = population?.strays ?? null;
+  // Bombora sleeps in the courtyard's parking space and follows the player round the yard.
+  const bombora = strays?.addHome('Bombora', BOMBORA.x, BOMBORA.y, world.heightAt(BOMBORA.x, -BOMBORA.y), (BOMBORA.heading * Math.PI) / 180, BOMBORA.yard, BOMBORA.looks) ?? null;
+  const pickLine = (lines: string[]): string => lines[Math.floor(Math.random() * lines.length)];
+  const STROKED = ['It leans into your hand.', 'The tail goes, slowly.', 'It checks your pocket for food. Nothing. It forgives you.', 'It shuts its eyes and lets you.', 'It sighs, as if you are the hundredth today.'];
+  const STROKED_BOMBORA = ['Bombora sighs and leans on your leg.', 'Bombora rolls half over. Only half.', 'Bombora sniffs you for news of the yard.', 'Bombora thumps the tarmac with the tail twice. That is a lot, for Bombora.'];
+  /** The dog E would stroke now: the nearest one within reach of a player on foot (set each frame). */
+  let strokable: Stray | null = null;
+  const strokeAction = actions.add({ x: 0, y: 0, reach: 2.4, label: 'stroke the dog', when: () => strokable !== null, act: () => {
+    if (!strokable || !strays) return;
+    strays.stroke(strokable);
+    toast(strokable === bombora ? pickLine(STROKED_BOMBORA) : pickLine(STROKED), 3);
+  } });
+  /** The dog nearest the player that will take food from them, within `reach` metres. */
+  const hungryDog = (reach: number): Stray | null => (strays ? strays.near(character.position.x, -character.position.z, reach) : null);
+
   // ---------------------------------------------------------------- places to spend (step 10.6)
   const shop = new Shop($('shop'), money);
   // Food kiosks on Chavchavadze (step 12.4): 5 ₾ for 40 health, and as much again for Gizha when he is with you.
@@ -641,6 +660,15 @@ async function start(): Promise<void> {
         const f = friendNear(10)!;
         f.health = Math.min(FIGHTER_FULL, f.health + FOOD);
         return 'Gizha eats it in three bites and looks at yours.';
+      } },
+      // Step 14.5: a dog fed follows the player for a few minutes.
+      { label: 'Something for a dog', price: DOG_FOOD_PRICE, blocked: () => {
+        const d = hungryDog(10);
+        return !d ? 'There is no dog about to give it to.' : d.state === FOLLOW && (d.fed > 0 || d === bombora) ? 'That one is already following you.' : null;
+      }, buy: () => {
+        const d = hungryDog(10)!;
+        strays!.feed(d);
+        return d === bombora ? 'Bombora eats it without chewing and comes along, wherever this is going.' : 'Gone in one bite. The dog has decided you are its person. For now.';
       } },
     ], 'Hot, and only a little yesterday\'s.');
     actions.add({ x: at.x, y: at.y, reach: 2.2, label: `buy ${k.food.toLowerCase()}`, act: open });
@@ -924,6 +952,13 @@ async function start(): Promise<void> {
     const speed = car ? `${Math.round(driving.kmh)} km/h` : '';
     const offer = !driving.canToggle ? '' : driving.stage === 'foot' ? 'get in' : 'get out';
     // And what E would do here, if anything.
+    // A dog within reach can be stroked (step 14.5): the action stands where the nearest one is.
+    strokable = playing && driving.stage === 'foot' && strays ? strays.near(p.x, -p.z, strokeAction.reach) : null;
+    if (strokable) {
+      strokeAction.x = strokable.x;
+      strokeAction.y = strokable.y;
+      strokeAction.label = strokable === bombora ? 'stroke Bombora' : 'stroke the dog';
+    }
     const act = playing ? actions.at(p.x, -p.z, driving.stage === 'driving') : null;
     const doing = act && (driving.stage === 'foot' || (act.inCar && driving.stage === 'driving')) ? act.label : '';
     const prompt = hudVisible && playing ? `${speed}|${offer}|${doing}` : '||';

@@ -24,6 +24,8 @@ type Node = any;
 const FRAMES = 48, TURN = 0.75, BOW = 0.55, SLEEP = 0.85, PROUD = -0.35, GAPE = 0.4;
 export const AHEAD = 0, LEFT = 1, RIGHT = 2, COWER = 3, ASLEEP = 4, BARK = 5, WALK = 6, RUN = 7, RUN_BARK = 8;
 const LOOPS = 9;
+/** How big the ear tag is (radius of the patch, metres on an animal of the usual size), and its colour. */
+const TAG = 0.035, TAG_COLOUR = '#f2c200';
 /** Animals nearer than this get the fuller model and cast shadows; none are drawn beyond RANGE. */
 const NEAR = 22, RANGE = 140;
 /** Bones whose idle movement is kept: the rest stay as the model sits. */
@@ -183,6 +185,17 @@ export class Pack {
       bone.set([j[a], w[b] > 0 ? j[b] : j[a]], i * 2);
       weight[i] = w[a] / (w[a] + w[b] || 1);
     }
+    // The ear tag (step 14.5): a patch round the outermost point of the head on the animal's left (-x, facing -z),
+    // which on a dog is the outside of its ear. Painted on the animals whose looks say so.
+    const headBone = bones.map((b) => /head|jaw/i.test(b.name));
+    let tagAt = -1;
+    for (let i = 0; i < P.count; i++) if (headBone[bone[i * 2]] && (tagAt < 0 || pos[i * 3] < pos[tagAt * 3])) tagAt = i;
+    const tag = new Float32Array(P.count);
+    if (tagAt >= 0) for (let i = 0; i < P.count; i++) {
+      if (!headBone[bone[i * 2]]) continue;
+      const d = Math.hypot(pos[i * 3] - pos[tagAt * 3], pos[i * 3 + 1] - pos[tagAt * 3 + 1], pos[i * 3 + 2] - pos[tagAt * 3 + 2]);
+      if (d < TAG) tag[i] = 1;
+    }
     const full = g.index ? Uint32Array.from(g.index.array) : Uint32Array.from({ length: P.count }, (_, i) => i);
     const lod = (triangles: number, error: number): Uint32Array => (full.length / 3 <= triangles ? full : MeshoptSimplifier.simplify(full, pos, 3, triangles * 3, error)[0]);
     const make = (indices: Uint32Array): THREE.BufferGeometry => {
@@ -192,6 +205,7 @@ export class Pack {
       out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
       out.setAttribute('bone', new THREE.BufferAttribute(bone, 2));
       out.setAttribute('weight', new THREE.BufferAttribute(weight, 1));
+      out.setAttribute('tag', new THREE.BufferAttribute(tag, 1));
       out.setIndex(new THREE.BufferAttribute(indices, 1));
       return out;
     };
@@ -236,7 +250,7 @@ export class Pack {
 
 /**
  * Per animal: ia = x, y, z, turn; ib = pose A, pose B, how much of B, looks.
- * The looks are one whole number: size (8 steps, 0.85 to 1.27 times the usual) + 8 × fur shade (8).
+ * The looks are one whole number: size (8 steps, 0.85 to 1.27 times the usual) + 8 × fur shade (8) + 64 × ear tag (0 or 1).
  */
 function packMaterial(picture: THREE.DataTexture, map: THREE.Texture | null): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.9 });
@@ -263,7 +277,10 @@ function packMaterial(picture: THREE.DataTexture, map: THREE.Texture | null): TH
   let tint: Node = vec3(0, 0, 0);
   for (let k = 0; k < tints.length; k++) tint = tint.add(vec3(tints[k].r, tints[k].g, tints[k].b).mul(step(k - 0.5, shade).mul(step(shade, k + 0.5))));
   const fur: Node = map ? (texture(map, uv()) as Node).rgb : vec3(0.45, 0.35, 0.25);
-  const color: Node = fur.mul(varying(tint));
+  const tagged: Node = field(64, 2).mul(attribute('tag', 'float'));
+  const yellow = new THREE.Color(TAG_COLOUR);
+  const tint3: Node = varying(tint), tag1: Node = varying(tagged);
+  const color: Node = mix(fur.mul(tint3), vec3(yellow.r, yellow.g, yellow.b), tag1);
   m.colorNode = color;
   return lit(m, color);
 }

@@ -43,7 +43,10 @@ const GAP = 1.5;
 /** How much of the leader's trail is kept: one point every STEP metres. */
 const STEP = 0.3, TRAIL = 24;
 
-export const REST = 0, ROAM = 1, KERB_WAIT = 2, CROSS = 3, CHASE = 4, FLEE = 5;
+export const REST = 0, ROAM = 1, KERB_WAIT = 2, CROSS = 3, CHASE = 4, FLEE = 5, FOLLOW = 6, HOMEWARD = 7;
+/** Step 14.5: seconds a dog fed by the player follows them; how far behind it keeps, m; how far back the player's trail is kept. */
+export const FED = 180;
+const KEEP = 1.7, PLAYER_TRAIL = 80;
 
 export class Stray implements Posed {
   id = 0;
@@ -94,6 +97,17 @@ export class Stray implements Posed {
   bus: Car | null = null;
   /** The last bus that came by, chased or not: each is thought about once. */
   seen: Car | null = null;
+  /** Step 14.5: a dog of the story's own name (Bombora); null for a stray. */
+  name: string | null = null;
+  /** Where a dog of the story lives (map metres; heading), and how far round it it follows the player about. */
+  home: { x: number; y: number; z: number; heading: number; yard: number } | null = null;
+  /** Seconds it will still follow the player who fed it; seconds of being stroked left. */
+  fed = 0;
+  stroked = 0;
+  /** Following the player: the next point of the player's trail it walks to (counted from the first ever kept), and
+   * seconds the player has stood still near it. */
+  ti = 0;
+  idle = 0;
   /** Followers: the dog it follows and its place behind (1, 2). Leaders: their trail, newest point last. */
   lead: Stray | null = null;
   rank = 0;
@@ -115,7 +129,7 @@ export class Stray implements Posed {
 }
 
 /** Someone the dogs watch (map metres). */
-export interface Passer { x: number; y: number }
+export interface Passer { x: number; y: number; z?: number }
 /** A car that frightens a dog it comes near (the player's): map metres, m/s. */
 export interface Danger { x: number; y: number; speed: number }
 /** Somewhere in the road a dog is, for the cars: map metres. */
@@ -166,8 +180,10 @@ export class Strays {
     let staying = 0;
     for (let i = this.dogs.length - 1; i >= 0; i--) {
       const d = this.dogs[i], far = Math.hypot(d.x - x, d.y - y);
+      // A dog of the story never goes; one following the player goes only when left far behind.
+      if (d.home) continue;
       if (d.lead) { staying++; continue; }
-      const gone = far > 170 || (d.leaving && far > 12 && hidden(d.x, d.y) && d.state !== CROSS) || (staying >= target && far > 60 && hidden(d.x, d.y) && d.state !== CROSS);
+      const gone = far > 170 || (d.state === FOLLOW ? false : (d.leaving && far > 12 && hidden(d.x, d.y) && d.state !== CROSS) || (staying >= target && far > 60 && hidden(d.x, d.y) && d.state !== CROSS));
       if (gone) {
         if (d.leaving && far <= 170) this.left++;
         this.remove(d);
@@ -224,6 +240,8 @@ export class Strays {
     d.phase = r() * 10;
     // Size, then fur shade (see pack.ts). Strays run bigger than the model: the larger sizes come up more often.
     d.looks = Math.min(7, Math.floor(Math.sqrt(r()) * 8)) + 8 * Math.floor(r() * 8);
+    // Two in five have been caught, seen to and let go again: a tag in one ear (see pack.ts).
+    if (r() < 0.4) d.looks += 64;
     d.glance = r() * 4;
     return d;
   }
@@ -368,6 +386,9 @@ export class Strays {
   }
 
   private frighten(d: Stray, x: number, y: number, seconds: number): void {
+    // A dog of the story cowers where it is, or keeps by the player, and stays.
+    if (d.home) { d.fear = Math.max(d.fear, seconds); d.asleep = false; return; }
+    d.fed = 0;
     if (!d.leaving) this.frightened++;
     d.fear = Math.max(d.fear, seconds);
     d.dangerX = x;
@@ -377,7 +398,7 @@ export class Strays {
     d.bus = null;
     // In the middle of a crossing it keeps going over (fast); anywhere else it runs.
     if (d.state === CROSS || d.lead) return;
-    if (d.state === REST && !this.onto(d, 8)) return;
+    if ((d.state === REST || d.state === FOLLOW) && !this.onto(d, 8)) { d.state = REST; return; }
     d.state = FLEE;
     d.guide = null;
     // Away from it.
@@ -491,15 +512,24 @@ export class Strays {
   update(dt: number): void {
     const player = this.player;
     this.still.length = 0;
+    this.trace(player);
     // Leaders first: their followers walk their trails.
     for (const d of this.dogs) if (!d.lead) this.think(d, dt, player);
     for (const d of this.dogs) if (d.lead) this.follow(d, dt, player);
     for (const d of this.dogs) {
+      // Being stroked: it looks up at the player and leans its head into the hand.
+      if (d.stroked > 0) {
+        d.stroked -= dt;
+        if (player) d.want = this.towards(d, player.x, player.y);
+      }
       d.look += (d.want - d.look) * Math.min(1, 2.5 * dt);
-      d.bow += ((d.fear > 0 && d.state === REST ? 1 : 0) - d.bow) * Math.min(1, (d.fear > 0 ? 8 : 1.5) * dt);
-      d.sleep += ((d.asleep && d.state === REST ? 1 : 0) - d.sleep) * Math.min(1, (d.asleep ? 0.8 : 4) * dt);
+      const bow = d.fear > 0 && (d.state === REST || d.home) ? 1 : d.stroked > 0 ? 0.35 : 0;
+      d.bow += (bow - d.bow) * Math.min(1, (d.fear > 0 ? 8 : 1.5) * dt);
+      // Following the player and left standing a while, it lies down by them.
+      const asleep = (d.asleep && d.state === REST) || (d.state === FOLLOW && d.idle > 12);
+      d.sleep += ((asleep ? 1 : 0) - d.sleep) * Math.min(1, (asleep ? 0.8 : 4) * dt);
       d.bark += ((d.bus || (d.lead?.bus ?? null) ? (Math.sin(d.phase * 7 + d.cycle * 6.283) > -0.2 ? 1 : 0) : 0) - d.bark) * Math.min(1, 12 * dt);
-      if (d.state === REST && d.speed < 0.05) this.still.push(d);
+      if ((d.state === REST || d.state === FOLLOW) && d.speed < 0.05) this.still.push(d);
     }
   }
 
@@ -509,7 +539,7 @@ export class Strays {
     for (const c of this.dangers) if (c.speed > 3 && Math.hypot(c.x - d.x, c.y - d.y) < 7) this.frighten(d, c.x, c.y, 4 + r() * 3);
     if (d.fear > 0) d.fear -= dt;
     // A marshrutka going by: half the dogs awake run after it, barking.
-    if (!d.bus && !d.leaving && (d.state === REST || d.state === ROAM)) {
+    if (!d.bus && !d.leaving && !d.home && (d.state === REST || d.state === ROAM)) {
       for (const c of this.cars) {
         if (c.body !== BODY_MINIBUS || c.v < 2.5 || c === d.seen || Math.abs(c.x - d.x) > BUS_NEAR || Math.abs(c.y - d.y) > BUS_NEAR) continue;
         if (Math.hypot(c.x - d.x, c.y - d.y) > BUS_NEAR) continue;
@@ -528,6 +558,11 @@ export class Strays {
     switch (d.state) {
       case REST: {
         d.speed = 0;
+        // A dog of the story gets up for the player coming into its yard, and follows them about it.
+        if (d.home) {
+          if (player && this.inYard(d, player, 0) && Math.hypot(player.x - d.x, player.y - d.y) < 9) { this.startFollowing(d); break; }
+          d.timer = 60;
+        }
         d.gait += (0 - d.gait) * Math.min(1, 6 * dt);
         if (d.asleep) {
           d.want = 0;
@@ -608,6 +643,38 @@ export class Strays {
           const next = this.choose(d, false, Math.sin(c.heading), Math.cos(c.heading));
           if (next < 0) { d.speed = 0; d.dir = -d.dir; d.timer = Math.min(d.timer, 1.5); }
           else this.enter(d, next);
+        }
+        break;
+      }
+      case FOLLOW: {
+        d.fed = Math.max(0, d.fed - dt);
+        if (d.home) {
+          // Round its yard (a little further once out of it), or anywhere while it has been fed.
+          if (!player || (d.fed <= 0 && !this.inYard(d, player, 8))) { d.state = HOMEWARD; break; }
+        } else if (d.fed <= 0 || !player || Math.hypot(player.x - d.x, player.y - d.y) > 40) {
+          // Fed and followed long enough, or left behind: back to its own life.
+          d.fed = 0;
+          if (!this.onto(d, 8)) this.rest(d);
+          break;
+        }
+        this.followPlayer(d, dt, player);
+        break;
+      }
+      case HOMEWARD: {
+        const h = d.home!;
+        if (player && this.inYard(d, player, 0)) { this.startFollowing(d); break; }
+        const x = d.x, y = d.y, far = Math.hypot(h.x - d.x, h.y - d.y);
+        d.speed += (AMBLE - d.speed) * Math.min(1, 3 * dt);
+        const go = Math.min(far, d.speed * dt);
+        if (far > 0.01) { d.x += ((h.x - d.x) / far) * go; d.y += ((h.y - d.y) / far) * go; }
+        d.z += (h.z - d.z) * Math.min(1, 2 * dt);
+        this.face(d, x, y, dt);
+        d.want = 0;
+        if (far < 0.2) {
+          // Back in its place: round, and down.
+          d.heading = h.heading;
+          this.rest(d);
+          d.asleep = true;
         }
         break;
       }
@@ -752,11 +819,140 @@ export class Strays {
     d.path = lead.path;
   }
 
+  // ---------------------------------------------------------------- step 14.5: the player and the dogs
+
+  /** The player's trail: three numbers a point (x, map y, height of the feet), one every STEP metres walked. */
+  private readonly steps: number[] = [];
+  /** How many points have been dropped off the start of the trail. */
+  private stepBase = 0;
+  /** For the checks: strokes and feeds. */
+  strokes = 0;
+  feeds = 0;
+
+  /** Keeps the player's trail, which a dog following them walks: where the player has been, it can go. */
+  private trace(player: Passer | null): void {
+    if (!player) return;
+    const t = this.steps, n = t.length;
+    const z = player.z ?? (n ? t[n - 1] : 0);
+    if (n && Math.hypot(player.x - t[n - 3], player.y - t[n - 2]) > 5) {
+      // A jump (a teleport, out of a car somewhere else): the old trail leads nowhere now.
+      this.stepBase += n / 3;
+      t.length = 0;
+    }
+    if (n && t.length && Math.hypot(player.x - t[t.length - 3], player.y - t[t.length - 2]) < STEP) return;
+    t.push(player.x, player.y, z);
+    if (t.length > PLAYER_TRAIL * 3) { t.splice(0, 3); this.stepBase++; }
+  }
+
+  /** Is the player in (or within `more` metres of) a dog's yard? */
+  private inYard(d: Stray, player: Passer, more: number): boolean {
+    const h = d.home!;
+    return Math.hypot(player.x - h.x, player.y - h.y) < h.yard + more;
+  }
+
+  private startFollowing(d: Stray): void {
+    d.state = FOLLOW;
+    d.asleep = false;
+    d.leaving = false;
+    d.guide = null;
+    d.bus = null;
+    d.idle = 0;
+    // From the newest point of the trail: it is near the player already.
+    d.ti = this.stepBase + Math.max(0, this.steps.length / 3 - 1);
+  }
+
+  /** Walks a dog along the player's trail to KEEP metres behind them; it stands (and in time lies down) when they stop. */
+  private followPlayer(d: Stray, dt: number, player: Passer | null): void {
+    const P = this.steps, n = P.length / 3;
+    if (!player || !n) { d.speed = 0; return; }
+    let k = Math.max(0, d.ti - this.stepBase);
+    // Further along the trail than the point it is making for? (It cut a corner, or the player doubled back.)
+    for (let i = k + 1; i < n; i++) if (Math.hypot(P[i * 3] - d.x, P[i * 3 + 1] - d.y) < Math.hypot(P[k * 3] - d.x, P[k * 3 + 1] - d.y) - 0.05) k = i;
+    let rem = 0, px = d.x, py = d.y;
+    for (let i = k; i < n; i++) { rem += Math.hypot(P[i * 3] - px, P[i * 3 + 1] - py); px = P[i * 3]; py = P[i * 3 + 1]; }
+    rem += Math.hypot(player.x - px, player.y - py);
+    const x = d.x, y = d.y, keep = d.home ? KEEP + 0.2 : KEEP;
+    if (rem > keep + 0.25 && Math.hypot(player.x - d.x, player.y - d.y) > keep) {
+      const v = rem > 9 ? RUN : rem > 4 ? TROT : 1.6;
+      d.speed += (v - d.speed) * Math.min(1, 4 * dt);
+      let go = Math.min(d.speed * dt, rem - keep);
+      while (go > 1e-4) {
+        const tx = k < n ? P[k * 3] : player.x, ty = k < n ? P[k * 3 + 1] : player.y, dd = Math.hypot(tx - d.x, ty - d.y);
+        if (dd <= go) { d.x = tx; d.y = ty; go -= dd; if (k >= n) break; k++; } else { d.x += ((tx - d.x) / dd) * go; d.y += ((ty - d.y) / dd) * go; go = 0; }
+      }
+      d.ti = this.stepBase + k;
+      d.idle = 0;
+    } else {
+      d.speed = 0;
+      d.idle += dt;
+    }
+    const tz = k < n ? P[k * 3 + 2] : (player.z ?? d.z);
+    d.z += (tz - d.z) * Math.min(1, 6 * dt);
+    d.lift = 0;
+    this.face(d, x, y, dt);
+    if (d.speed === 0 && d.idle < 12) d.want = this.towards(d, player.x, player.y);
+    else if (d.speed > 0) d.want = 0;
+  }
+
+  /** The dog nearest a point (map metres) within `reach` that will let itself be stroked or fed: one not running off, over a road or after a bus. */
+  near(x: number, y: number, reach: number): Stray | null {
+    let best: Stray | null = null, d0 = reach;
+    for (const d of this.dogs) {
+      if (d.fear > 0 || d.leaving || d.state === CROSS || d.state === CHASE || d.state === FLEE) continue;
+      const far = Math.hypot(d.x - x, d.y - y);
+      if (far < d0) { d0 = far; best = d; }
+    }
+    return best;
+  }
+
+  /** The player strokes a dog: it wakes, stops where it is for a while, and leans into the hand. */
+  stroke(d: Stray): void {
+    d.asleep = false;
+    d.stroked = 2.5;
+    d.idle = 0;
+    if (d.state === ROAM || d.state === KERB_WAIT) {
+      d.state = REST;
+      d.speed = 0;
+      d.next = -1;
+      d.timer = 10 + this.random() * 10;
+    }
+    this.strokes++;
+  }
+
+  /** The player feeds a dog: it follows them for FED seconds (its friends, if it has any, follow it). */
+  feed(d: Stray): void {
+    if (d.lead) { d.lead = null; d.rank = 0; }
+    d.fed = FED;
+    d.fear = 0;
+    this.startFollowing(d);
+    this.feeds++;
+  }
+
+  /** Puts down a dog of the story at its home (map metres), asleep: it never goes, and follows the player round its yard. */
+  addHome(name: string, x: number, y: number, z: number, heading: number, yard: number, looks: number): Stray {
+    const d = this.make();
+    d.name = name;
+    d.home = { x, y, z, heading, yard };
+    d.x = x;
+    d.y = y;
+    d.z = z;
+    d.heading = heading;
+    d.looks = looks;
+    d.state = REST;
+    d.asleep = true;
+    d.sleep = 1;
+    d.timer = 60;
+    this.dogs.push(d);
+    return d;
+  }
+
   /** The dogs out in the road (on a crossing), for the cars to stop for as they do for people. */
   inTheRoad(out: DogInRoad[] = []): DogInRoad[] {
     const nav = this.nav;
     for (const d of this.dogs) {
-      if (d.state !== CROSS && !(d.path >= 0 && nav.pathKind[d.path] === PATH_CROSSING && d.state !== REST)) continue;
+      // (One following the player, or going home, goes where they went: in the road too, sometimes.)
+      const loose = d.state === FOLLOW || d.state === HOMEWARD;
+      if (loose ? nav.fromLanes(d.x, d.y, d.z, 2) >= 2 : d.state !== CROSS && !(d.path >= 0 && nav.pathKind[d.path] === PATH_CROSSING && d.state !== REST)) continue;
       out.push({ x: d.x, y: d.y, r: 0.5, vx: Math.sin(d.heading) * d.speed, vy: Math.cos(d.heading) * d.speed, brief: true });
     }
     return out;

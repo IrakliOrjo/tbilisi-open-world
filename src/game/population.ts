@@ -240,7 +240,7 @@ export class Population {
     }
     const strays = this.strays;
     if (strays && this.pack) {
-      strays.player = onFoot ? { x: px, y: py } : null;
+      strays.player = onFoot ? { x: px, y: py, z: p.y } : null;
       strays.dangers = hazards;
       const hidden = unseen(80);
       strays.populate(px, py, Math.round(DOGS * this.options.dogs), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 6);

@@ -39,6 +39,8 @@ export const KIOSKS: Kiosk[] = [
 
 /** What a bite gives back, health; and what it costs, ₾. */
 export const FOOD = 40, FOOD_PRICE = 5;
+/** Step 14.5: what something for a dog costs at a kiosk, ₾. */
+export const DOG_FOOD_PRICE = 2;
 
 /** Half the booth's width and depth, and its height, metres. */
 const HALF_W = 1.1, HALF_D = 0.7, HEIGHT = 2.5;
