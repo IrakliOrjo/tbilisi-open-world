@@ -47,6 +47,7 @@ import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
 import { Nika } from './game/nika.ts';
 import { Tako } from './game/tako.ts';
+import { Temo } from './game/temo.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -856,6 +857,13 @@ async function start(): Promise<void> {
     (window as unknown as { game: Record<string, unknown> }).game.tako = t;
     if (t.credit) peopleCredits([t.credit]);
   }).catch((e) => console.warn('Tako could not be loaded.', e));
+  // Temo dzia sits on his bench in the courtyard, just behind the spot where you rest and save (the bench is built with him).
+  let temo: Temo | null = null;
+  Temo.load(scene, world, physics).then((t) => {
+    temo = t;
+    (window as unknown as { game: Record<string, unknown> }).game.temo = t;
+    if (t.credit) peopleCredits([t.credit]);
+  }).catch((e) => console.warn('Temo dzia could not be loaded.', e));
   // ?debug shows where you stand and how fast the picture is drawn.
   const debug = params.has('debug');
   $('spot').hidden = $('perf').hidden = !debug;
@@ -905,6 +913,7 @@ async function start(): Promise<void> {
     population?.update(dt, camera);
     nika?.update(dt);
     takoFigure?.update(dt, p.x, p.z);
+    temo?.update(dt);
     kiosks.update();
     if (police) {
       const cv = car?.body.linvel(), was = police.suspect;
