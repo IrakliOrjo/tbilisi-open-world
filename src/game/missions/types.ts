@@ -58,6 +58,8 @@ export type Step =
   /** A marked place to reach, with the line that says so. `by`: on foot, at the wheel, or either (the default). */
   | { kind: 'goto'; at: Where; text: string; reach?: number; by?: 'foot' | 'car'; letter?: string }
   | { kind: 'wait'; seconds: number }
+  /** A phone call (`out`: the player rings them). The mission waits until it is over, unless `over`. */
+  | { kind: 'call'; from: string; lines: Line[]; out?: boolean; over?: boolean }
   /** Get into one of the mission's cars. */
   | { kind: 'enter'; car: string; text: string }
   /** Bring one of the mission's cars to a place and stop there, at its wheel. */
@@ -137,6 +139,21 @@ export interface Mission {
   pays?: number;
   /** What passing it opens for good (see LOCKS in index.ts), e.g. "tako". */
   opens?: string[];
+  /** How it is offered (step 15.6). Without this it starts only when something starts it (?mission=…). */
+  offer?: Offer;
+}
+
+/**
+ * A job on offer: once the missions under `after` are passed, the giver sends `text` to the phone and a marker with
+ * their `letter` stands at `at` (on the minimap too); walking into it starts the mission. Left unfinished, it is
+ * offered again a little later, with `again` for a message if there is one.
+ */
+export interface Offer {
+  at: Where;
+  letter: string;
+  text: string;
+  again?: string;
+  after?: string[];
 }
 
 /** A car as a checkpoint remembers it: enough to stand it there again. Map metres; `z` is its height. */

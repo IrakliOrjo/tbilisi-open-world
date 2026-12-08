@@ -21,6 +21,9 @@ export class Missions {
   private rules: Rules = { timer: null, keeps: [] };
   private readonly stage: Stage;
 
+  /** Told when a failed mission is left unfinished (it is offered again later). */
+  onLeft: ((id: string) => void) | null = null;
+
   constructor(stage: Stage) {
     this.stage = stage;
   }
@@ -94,8 +97,10 @@ export class Missions {
   }
 
   private leave(): void {
+    const id = this.mission?.id;
     this.log.push('leave');
     this.stop();
+    if (id) this.onLeft?.(id);
   }
 
   /** Ends whatever mission is under way without passing it. */

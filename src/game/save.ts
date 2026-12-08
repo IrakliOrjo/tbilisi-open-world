@@ -16,6 +16,9 @@ export interface SaveData {
   debt: number;
   /** Ids of the missions passed, in the order they were passed. */
   missions: string[];
+  /** Jobs the phone has told the player of, and calls already had (step 15.6): ids. */
+  offered?: string[];
+  calls?: string[];
   /** Answers given in scenes (step 15.5), by the question's id: the number of the answer, from 0. */
   choices?: Record<string, number>;
   /** Ids of the businesses the player owns. */

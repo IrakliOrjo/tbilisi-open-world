@@ -47,6 +47,7 @@ import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
 import { Gesturer, gestureSet } from './game/figure/gestures.ts';
 import { Hero, Scenes } from './game/scenes.ts';
+import { Phone } from './game/phone.ts';
 import { Cast } from './game/cast.ts';
 import { Missions } from './game/missions/runner.ts';
 import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
@@ -563,8 +564,11 @@ async function start(): Promise<void> {
   };
   money.onChange = keep;
   /** Starts play from saved data (or a new game). */
+  // (Made further down, once there are missions: job offers and calls, step 15.6.)
+  let phone: Phone | null = null;
   const begin = (d: SaveData): void => {
     progress = d;
+    phone?.reset();
     money.restore(d.money, d.debt);
     pistol.owned = d.weapon.has;
     pistol.rounds = d.weapon.rounds;
@@ -909,6 +913,14 @@ async function start(): Promise<void> {
     toast: (text) => toast(text),
   };
   const missions = new Missions(stage);
+  // The phone between missions: jobs on offer (a message, and a lettered marker to walk into) and calls. ?test=offers offers the check missions too.
+  phone = new Phone({
+    words, markers, missions, spot: spotOf,
+    player: () => ({ x: character.position.x, y: -character.position.z, driving: driving.stage !== 'foot' }),
+    passed: () => progress.missions,
+    memory: () => ({ offered: (progress.offered ??= []), calls: (progress.calls ??= []) }),
+    quiet: () => playing && !scenes.active && !shop.isOpen && !health.out && !words.choosing && heat.level === 0,
+  }, params.get('test') === 'offers');
   // ?mission=poti starts a mission directly; otherwise a mission the save was in the middle of goes on from its checkpoint.
   {
     const wanted = params.get('mission');
@@ -936,10 +948,13 @@ async function start(): Promise<void> {
       if (!this.open) return false;
       const level = heat.level, cost = level * this.price;
       this.calls++;
-      if (level === 0) { words.message('Kakha', 'Why are you calling me? Nobody is looking for you.'); return false; }
-      if (money.value < cost || !money.spend(cost, 'Kakha')) { words.message('Kakha', `That is ${cost} lari. Call me when you have it.`); return false; }
-      heat.set(0);
-      words.message('Kakha', `Done. They never saw you. ${cost} lari, and do not make it a habit.`);
+      // A call (step 15.6): it rings, he answers, and what he does is done when he hangs up.
+      if (words.calling) return false;
+      const K = 'Kakha', S = 'Sandro';
+      if (level === 0) { void words.call(K, [{ speaker: K, text: 'Why are you calling me? Nobody is looking for you.' }], true); return false; }
+      if (money.value < cost) { void words.call(K, [{ speaker: S, text: 'Kakha. I have a problem.' }, { speaker: K, text: `That is ${cost} lari. Call me when you have it.` }], true); return false; }
+      void words.call(K, [{ speaker: S, text: 'Kakha. I have a problem.' }, { speaker: K, text: `Done. They never saw you. ${cost} lari, and do not make it a habit.` }], true)
+        .then(() => { if (money.spend(cost, K)) heat.set(0); });
       return true;
     },
   };
@@ -1060,7 +1075,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { missions, missionCars, cast, scenes, hero, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1134,6 +1149,7 @@ async function start(): Promise<void> {
     for (const m of missionCars.values()) { if (!m.car) makeMissionCar(m); m.wipers?.update(dt); }
     for (const [who, m] of missionPeople) if (!m.put) m.put = putPerson(who, m);
     missions.update(dt);
+    phone?.update(dt);
     words.update(dt);
     smoke.update(dt, realCars(), camera);
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);

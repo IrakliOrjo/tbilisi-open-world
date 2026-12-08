@@ -24,6 +24,9 @@ export class Words {
   private choice: { count: number; done: (n: number) => void } | null = null;
   private cardLeft = 0;
   private phoneLeft = 0;
+  /** A phone call in progress (step 15.6): ringing while `ring` lasts, then its lines one by one. */
+  private callNow: { who: string; out: boolean; lines: Line[]; i: number; ring: number; left: number; done: () => void } | null = null;
+  private readonly unseen: Message[] = [];
   /** Set by the game: the time of day in hours, stamped on each message. */
   hours: () => number = () => 12;
   /** Called when a message arrives (for a sound, later). */
@@ -158,12 +161,63 @@ export class Words {
     const h = this.hours(), at = `${Math.floor(h)}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
     const m = { from, text, at };
     this.messages.push(m);
-    this.showPhone([m], seconds);
+    // (During a call the message waits its turn.)
+    if (this.callNow) this.unseen.push(m); else this.showPhone([m], seconds);
     this.onMessage?.(m);
+  }
+
+  /**
+   * A phone call, on the small phone: it rings for a moment (`out`: the player is the one calling), then the lines
+   * come up one by one, each for as long as it takes to read. The player goes on playing meanwhile. The promise
+   * settles when the call is over. A call during another call does not happen (the promise settles at once).
+   */
+  call(who: string, lines: Line[], out = false): Promise<void> {
+    if (this.callNow) return Promise.resolve();
+    return new Promise((done) => {
+      this.callNow = { who, out, lines, i: -1, ring: 1.8, left: 0, done };
+      this.drawCall();
+    });
+  }
+
+  /** Whose call is on, or null. */
+  get calling(): string | null {
+    return this.callNow?.who ?? null;
+  }
+
+  /** Ends the call that is on. */
+  hangUp(): void {
+    const c = this.callNow;
+    if (!c) return;
+    this.callNow = null;
+    this.phoneEl.hidden = true;
+    this.phoneLeft = 0;
+    c.done();
+    const m = this.unseen.splice(0);
+    if (m.length) this.showPhone(m.slice(-3), 7);
+  }
+
+  private drawCall(): void {
+    const c = this.callNow!;
+    const screen = Object.assign(document.createElement('div'), { className: 'screen call' });
+    const ringing = c.i < 0;
+    screen.append(Object.assign(document.createElement('div'), { className: 'bar', textContent: ringing ? (c.out ? 'Calling…' : 'Incoming call') : 'On a call' }));
+    screen.append(Object.assign(document.createElement('div'), { className: ringing ? 'caller ringing' : 'caller', textContent: c.who }));
+    // The line being said, and the one before it.
+    for (const l of c.lines.slice(Math.max(0, c.i - 1), c.i + 1)) {
+      const b = Object.assign(document.createElement('div'), { className: l.speaker === c.who ? 'bubble' : 'bubble mine' });
+      b.append(Object.assign(document.createElement('div'), { className: 'from', textContent: l.speaker }), Object.assign(document.createElement('div'), { className: 'text', textContent: l.text }));
+      screen.append(b);
+    }
+    this.phoneEl.replaceChildren(screen);
+    const was = this.phoneEl.hidden;
+    this.phoneEl.hidden = false;
+    if (was) this.phoneEl.animate([{ transform: 'translateY(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'ease-out' });
+    this.phoneLeft = 0;
   }
 
   /** Brings the phone up with the last few messages (a key), or puts it away. */
   togglePhone(): void {
+    if (this.callNow) return;
     if (!this.phoneEl.hidden) { this.phoneLeft = 0; this.phoneEl.hidden = true; return; }
     this.showPhone(this.messages.slice(-3), 8, true);
   }
@@ -201,5 +255,13 @@ export class Words {
     }
     if (this.cardLeft > 0 && (this.cardLeft -= dt) <= 0) this.cardEl.hidden = true;
     if (this.phoneLeft > 0 && (this.phoneLeft -= dt) <= 0) this.phoneEl.hidden = true;
+    const c = this.callNow;
+    if (c) {
+      if (c.ring > 0) { if ((c.ring -= dt) > 0) return; }
+      else if ((c.left -= dt) > 0) return;
+      if (++c.i >= c.lines.length) { this.hangUp(); return; }
+      c.left = c.lines[c.i].seconds ?? readTime(c.lines[c.i].text);
+      this.drawCall();
+    }
   }
 }

@@ -17,6 +17,12 @@ const message: Play<'message'> = (step, stage) => {
   return left > 0 ? { update: (dt) => (left -= dt) <= 0 } : undefined;
 };
 
+const call: Play<'call'> = (step, stage) => {
+  let done = false;
+  void stage.words.call(step.from, step.lines, step.out).then(() => { done = true; });
+  return step.over ? undefined : { update: () => done, end: () => { if (!done) stage.words.hangUp(); } };
+};
+
 const wait: Play<'wait'> = (step) => {
   let left = step.seconds;
   return { update: (dt) => (left -= dt) <= 0 };
@@ -263,7 +269,7 @@ const drive: Play<'drive'> = (step, stage) => {
 /** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
 export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff';
 
-const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, wait, goto, enter, deliver, hand, walk, face, gesture, board, alight, drive, scene, shot, choice, when };
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, face, gesture, board, alight, drive, scene, shot, choice, when };
 
 /** Starts a step (not one of the runner's own kinds). */
 export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {
