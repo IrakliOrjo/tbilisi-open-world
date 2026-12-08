@@ -13,7 +13,7 @@ import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
 import type { Collider } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
-import { Fighters, GIZHA, bodyStrike, dressFromLook, tracksuit } from './game/fighters.ts';
+import { Fighters, GIZHA, LASHA, bodyStrike, dressFromLook, tracksuit } from './game/fighters.ts';
 import type { Seat } from './game/fighters.ts';
 import { onGlass } from './game/glass.ts';
 import type { Fighter } from './game/fightSim.ts';
@@ -44,6 +44,7 @@ import { Population } from './game/population.ts';
 import { World } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
 import { Nika } from './game/nika.ts';
+import { Tako } from './game/tako.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -371,6 +372,7 @@ async function start(): Promise<void> {
     // Step 12.6: a moving car runs into them as into the player, the car the player drives as well.
     made.cars = (x, z) => population?.carUpon(x, z, true) ?? null;
     (window as unknown as { game: Record<string, unknown> }).game.fighters = made;
+    Object.assign((window as unknown as { game: Record<string, unknown> }).game, { gizha: () => gizha(), lasha: () => lasha() });
     // Step 12.3: whoever rides with the player takes the same knocks in a crash.
     health.crashed = (amount) => { if (driving.car) made.jolt(driving.car, amount); };
     // Step 12.5: whoever sits at the wheel of the car the player gets into makes room.
@@ -380,10 +382,11 @@ async function start(): Promise<void> {
     const test = params.get('test');
     // ?test=carfight: three of them sitting in a black four-by-four ahead (12.5).
     // ?test=brawl and ?test=shootout: three against three, you, Gizha and a second friend against three of them, with fists or pistols (12.6).
-    if (test === 'fight' || test === 'gunfight' || test === 'carfight' || test === 'brawl' || test === 'shootout' || params.has('friend')) {
+    if (test === 'fight' || test === 'gunfight' || test === 'carfight' || test === 'brawl' || test === 'shootout' || params.has('friend') || params.has('lasha')) {
       const begin = (): void => {
         if (!playing || world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(begin, 500); return; }
         if (params.has('friend')) gizha();
+        if (params.has('lasha')) lasha();
         if (test === 'fight') testFight(3); else if (test === 'gunfight') testFight(2, true); else if (test === 'carfight') testCar();
         else if (test === 'brawl' || test === 'shootout') testThrees(test === 'shootout');
       };
@@ -409,8 +412,11 @@ async function start(): Promise<void> {
     if (!fighters) return;
     gizha();
     const p = character.position, h = character.facing;
-    const second = fighters.spawn('friend', p.x - Math.sin(h) * 2.5 - Math.cos(h) * 1.6, -p.z - Math.cos(h) * 2.5 + Math.sin(h) * 1.6, h, { ...GIZHA, shirt: '#8a8d93', hair: '#2a1d14', size: 1.01, model: undefined }, 0, true);
-    second.follows = true;
+    // (The second friend is Lasha, armed for this check.)
+    if (!fighters.named('lasha')) {
+      const second = fighters.spawn('friend', p.x - Math.sin(h) * 2.5 - Math.cos(h) * 1.6, -p.z - Math.cos(h) * 2.5 + Math.sin(h) * 1.6, h, LASHA, 0, true);
+      second.follows = true;
+    }
     testFight(3, armed);
   };
   /**
@@ -435,10 +441,20 @@ async function start(): Promise<void> {
   /** Gizha, a few steps behind the player (step 12.3): until the missions bring him (Phase 15), he comes with ?friend or game.gizha(). */
   const gizha = (): Fighter | null => {
     if (!fighters) return null;
-    const there = fighters.sim.fighters.find((f) => f.follows);
+    const there = fighters.named('gizha');
     if (there) return there;
     const p = character.position, h = character.facing;
     const f = fighters.spawn('friend', p.x - Math.sin(h) * 2.5, -p.z - Math.cos(h) * 2.5, h, GIZHA, 0, true);
+    f.follows = true;
+    return f;
+  };
+  /** Lasha, the clever friend, unarmed, on the player's left (the second follower): until the missions bring him, he comes with ?lasha or game.lasha(). */
+  const lasha = (): Fighter | null => {
+    if (!fighters) return null;
+    const there = fighters.named('lasha');
+    if (there) return there;
+    const p = character.position, h = character.facing;
+    const f = fighters.spawn('friend', p.x - Math.sin(h) * 2.5 - Math.cos(h) * 1.6, -p.z - Math.cos(h) * 2.5 + Math.sin(h) * 1.6, h, LASHA);
     f.follows = true;
     return f;
   };
@@ -594,7 +610,7 @@ async function start(): Promise<void> {
   const bench = storyPlace('courtyard');
   /** Gizha, when he is with the player and standing (step 12.4): within this many metres. */
   const friendNear = (reach: number): Fighter | null => {
-    const f = fighters?.sim.fighters.find((o) => o.follows), p = character.position;
+    const f = fighters?.named('gizha') ?? fighters?.sim.fighters.find((o) => o.follows), p = character.position;
     return f && f.state !== FIGHTER_OUT && !f.riding && Math.hypot(f.x - p.x, f.y + p.z) < reach ? f : null;
   };
   // Resting on the bench brings health back in full, Gizha's too if he is there (step 12.4), and saves.
@@ -804,6 +820,14 @@ async function start(): Promise<void> {
     (window as unknown as { game: Record<string, unknown> }).game.nika = n;
     if (n.credit) peopleCredits([n.credit]);
   }).catch((e) => console.warn('Nika could not be loaded.', e));
+  // Tako stands in her garage's yard by the mark (she comes when her model has loaded).
+  let takoFigure: Tako | null = null;
+  Tako.load(world, physics).then((t) => {
+    takoFigure = t;
+    scene.add(t.object);
+    (window as unknown as { game: Record<string, unknown> }).game.tako = t;
+    if (t.credit) peopleCredits([t.credit]);
+  }).catch((e) => console.warn('Tako could not be loaded.', e));
   // ?debug shows where you stand and how fast the picture is drawn.
   const debug = params.has('debug');
   $('spot').hidden = $('perf').hidden = !debug;
@@ -852,6 +876,7 @@ async function start(): Promise<void> {
     if (population) population.pistolRaised = pistol.aiming && driving.stage === 'foot' ? follow.heading : null;
     population?.update(dt, camera);
     nika?.update(dt);
+    takoFigure?.update(dt, p.x, p.z);
     kiosks.update();
     if (police) {
       const cv = car?.body.linvel(), was = police.suspect;
@@ -927,7 +952,7 @@ async function start(): Promise<void> {
     }
 
     // Gizha's health (step 12.3): a bar above the others while he is with you.
-    const friend = fighters?.sim.fighters.find((f) => f.follows);
+    const friend = fighters?.named('gizha') ?? fighters?.sim.fighters.find((f) => f.follows);
     const friendState = friend && hudVisible ? `${Math.ceil(friend.health / 2)}|${friend.state === FIGHTER_OUT}|${!!carState}` : '';
     if (friendState !== friendShown) {
       friendShown = friendState;

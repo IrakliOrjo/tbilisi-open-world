@@ -59,8 +59,13 @@ export function dressFromLook(look: number): Dress {
  * shirt of no real club, are what he wears if it cannot be loaded.
  */
 export const GIZHA: Dress = { shirt: '#2f6fd0', trousers: '#2a2d33', skin: SKINS[1], hair: HAIRS[0], shortSleeves: true, size: 0.97, model: 'gizha' };
+/**
+ * Lasha (story tab, the cast): 24, the clever one, slim, in a clean hoodie; no pistol. His own model
+ * (public/characters/lasha, Meshy); the colours are what he wears if it cannot be loaded.
+ */
+export const LASHA: Dress = { shirt: '#5b6270', trousers: '#1f2a3a', skin: SKINS[0], hair: HAIRS[0], shortSleeves: false, size: 0.98, model: 'lasha' };
 /** The characters with models of their own that fighters can be, loaded with the stand-in. */
-const OWN_MODELS = ['gizha'];
+const OWN_MODELS = ['gizha', 'lasha'];
 
 /** One of Rezo's men, picked by `n`. */
 export function tracksuit(n: number): Dress {
@@ -71,6 +76,8 @@ export function tracksuit(n: number): Dress {
 /** The body of one fighter: the animated figure and the walking code that moves it. */
 interface Body {
   fighter: Fighter;
+  /** Who he is, when he is someone with a model of his own (Dress.model), whether or not it loaded. */
+  who: string | undefined;
   object: THREE.Object3D;
   animator: Animator;
   humanoid: Humanoid | null;
@@ -168,6 +175,11 @@ export class Fighters {
     return [...this.own.values()].map((f) => f.report.credit).filter((c): c is string => !!c);
   }
 
+  /** Someone with a model of his own (Gizha, Lasha) who is here, by id; null when he is not. */
+  named(id: string): Fighter | null {
+    return this.bodies.find((b) => b.who === id)?.fighter ?? null;
+  }
+
   /** How many fighters there are, standing and down. */
   get count(): number {
     return this.bodies.length;
@@ -214,7 +226,7 @@ export class Fighters {
     this.scene.add(object);
     let gun: THREE.Object3D | null = null;
     if (armed) { gun = pistolModel(); gun.visible = false; this.scene.add(gun); }
-    this.bodies.push({ fighter: f, object, animator, humanoid, walker, held: null, down: false, gun, ride: null, wait: 0, wounds: [], stain: undefined, slide: new THREE.Vector3() });
+    this.bodies.push({ fighter: f, who: dress.model, object, animator, humanoid, walker, held: null, down: false, gun, ride: null, wait: 0, wounds: [], stain: undefined, slide: new THREE.Vector3() });
     return f;
   }
 
