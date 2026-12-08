@@ -17,6 +17,7 @@ export class Words {
   private readonly cardEl: HTMLElement;
   private readonly phoneEl: HTMLElement;
   private queue: { line: Line; done: () => void }[] = [];
+  private waiting: { left: number; lines: Line[] }[] = [];
   private current: { line: Line; left: number; done: () => void } | null = null;
   private readonly choiceEl: HTMLElement;
   private readonly clockEl: HTMLElement;
@@ -62,8 +63,14 @@ export class Words {
     if (this.current) this.current.left = 0;
   }
 
+  /** Lines to be said in a while (a remark on the way): dropped by hush() if the moment never comes. */
+  later(seconds: number, lines: Line[]): void {
+    this.waiting.push({ left: seconds, lines });
+  }
+
   /** Drops every line still to come. */
   hush(): void {
+    this.waiting = [];
     for (const q of this.queue) q.done();
     this.queue = [];
     this.skip();
@@ -242,6 +249,8 @@ export class Words {
 
   /** Each frame. */
   update(dt: number): void {
+    for (const w of this.waiting) if ((w.left -= dt) <= 0) void this.talk(w.lines);
+    if (this.waiting.length) this.waiting = this.waiting.filter((w) => w.left > 0);
     if (this.current) {
       this.current.left -= dt;
       if (this.current.left <= 0) { this.current.done(); this.current = null; this.subEl.hidden = true; }

@@ -5,6 +5,8 @@ import type { Beat, Performer, Stage, Step, StepRun } from './types.ts';
 type Play<K extends Step['kind']> = (step: Extract<Step, { kind: K }>, stage: Stage) => StepRun | void;
 
 const say: Play<'say'> = (step, stage) => {
+  // A remark for later, on the way: the mission goes on at once.
+  if (step.after) { stage.words.later(step.after, step.lines); return undefined; }
   let done = false;
   void stage.words.talk(step.lines).then(() => { done = true; });
   // (Spoken over what comes next, the mission does not wait for them.)

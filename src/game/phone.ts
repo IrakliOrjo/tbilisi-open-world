@@ -27,7 +27,7 @@ const TELL = 4, AGAIN = 30;
 const REACH = 2.2;
 const COLOUR = '#6fd08c';
 
-interface Open { mission: Mission; marker: Marker; x: number; y: number; armed: boolean; tell: number }
+interface Open { mission: Mission; marker: Marker | null; x: number; y: number; armed: boolean; tell: number }
 
 export class Phone {
   /** Jobs with a marker standing now, by mission id. */
@@ -56,7 +56,7 @@ export class Phone {
   }
 
   private close(): void {
-    for (const o of this.open.values()) this.game.markers.remove(o.marker);
+    for (const o of this.open.values()) if (o.marker) this.game.markers.remove(o.marker);
     this.open.clear();
   }
 
@@ -72,24 +72,34 @@ export class Phone {
     const passed = g.passed(), memory = g.memory(), p = g.player();
     for (const m of Object.values(MISSIONS)) {
       const on = this.available(m, passed), o = this.open.get(m.id);
-      if (!on) { if (o) { g.markers.remove(o.marker); this.open.delete(m.id); } continue; }
+      if (!on) { if (o) { if (o.marker) g.markers.remove(o.marker); this.open.delete(m.id); } continue; }
+      const offer = m.offer!;
       if (!o) {
-        const at = g.spot(m.offer!.at);
-        const marker = g.markers.add({ x: at.x, y: at.y, colour: COLOUR, letter: m.offer!.letter });
+        // A marker where it starts, unless it is given by a call.
+        const at = offer.at ? g.spot(offer.at) : null;
+        const marker = at ? g.markers.add({ x: at.x, y: at.y, colour: COLOUR, letter: offer.letter }) : null;
         // Standing in it already (the mission just ended here): it waits for them to step out first.
-        this.open.set(m.id, { mission: m, marker, x: at.x, y: at.y, armed: Math.hypot(p.x - at.x, p.y - at.y) > REACH + 1.5, tell: TELL });
+        this.open.set(m.id, { mission: m, marker, x: at?.x ?? 0, y: at?.y ?? 0, armed: !at || Math.hypot(p.x - at.x, p.y - at.y) > REACH + 1.5, tell: TELL });
         continue;
       }
-      const d = Math.hypot(p.x - o.x, p.y - o.y);
+      const d = o.marker ? Math.hypot(p.x - o.x, p.y - o.y) : Infinity;
       if (!o.armed && d > REACH + 1.5) o.armed = true;
-      // The message: once when the job opens, and again each time it comes back.
+      // The message or the call: once when the job opens, and again each time it comes back.
       if (o.tell > 0 && g.quiet() && !g.words.calling && (o.tell -= dt) <= 0) {
         const told = memory.offered.includes(m.id);
-        g.words.message(m.giver, told ? m.offer!.again ?? m.offer!.text : m.offer!.text);
         if (!told) memory.offered.push(m.id);
         this.log.push(`told ${m.id}`);
+        if (offer.call) {
+          // Given by phone: the mission begins when the call is over.
+          void g.words.call(m.giver, told ? offer.callAgain ?? offer.call : offer.call).then(() => {
+            if (g.missions.state !== 'idle' || !this.open.has(m.id)) return;
+            this.log.push(`start ${m.id}`);
+            g.missions.start(m.id);
+            this.close();
+          });
+        } else if (offer.text) g.words.message(m.giver, told ? offer.again ?? offer.text : offer.text);
       }
-      if (o.armed && d <= REACH && !p.driving && g.quiet()) {
+      if (o.marker && o.armed && d <= REACH && !p.driving && g.quiet()) {
         this.log.push(`start ${m.id}`);
         g.missions.start(m.id);
         this.close();

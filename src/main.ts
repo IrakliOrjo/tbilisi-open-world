@@ -703,7 +703,8 @@ async function start(): Promise<void> {
   const shopAt = new THREE.Vector3();
   // Tako's garage: drive a car onto the mark. Repair mends what knocks and bullets did (step 11.4), takes the bullet holes out and sets it upright.
   const tako = storyPlace('tako');
-  markers.add({ x: tako.x, y: tako.y, colour: '#4fa3e0', letter: 'T', low: true });
+  // (It opens with mission 4, "Poti Special": until then there is no mark and nothing to do there. Step 15.7.)
+  let takoMarker: ReturnType<typeof markers.add> | null = null;
   /** The car being driven, if its paint can be changed (a car of the street, not a bus). */
   const paintable = (): CarParts | null => {
     const parts = driving.stage === 'driving' ? driving.car?.parts : null;
@@ -736,7 +737,7 @@ async function start(): Promise<void> {
       return `Resprayed ${CAR_PAINTS[next]}.`;
     } },
   ], driving.stage === 'driving' ? 'Tako looks at the car, then at you.' : 'Tako: "Bring me a car, not your feet."');
-  actions.add({ x: tako.x, y: tako.y, reach: 7, inCar: true, label: "Tako's garage", act: openTako });
+  actions.add({ x: tako.x, y: tako.y, reach: 7, inCar: true, label: "Tako's garage", when: () => !missions.locked('tako') && missions.state === 'idle', act: openTako });
   // Vano sells rounds from the boot of his car.
   const vano = storyPlace('vano');
   markers.add({ x: vano.x, y: vano.y, colour: '#e0a84f', letter: 'V', low: true });
@@ -777,7 +778,7 @@ async function start(): Promise<void> {
     // (The mission's to take: getting into it is no theft, and it is not cleared away.)
     car.story = car.owned = true;
     car.abandoned = false;
-    Object.assign(car.faults, { pull: 0, brakes: 1, wipers: false }, s.faults);
+    Object.assign(car.faults, { pull: 0, brakes: 1, wipers: false, miles: false }, s.faults);
     wearAs(car, m.as?.condition ?? s.condition ?? 1, m.as?.flat ?? []);
     if (car.faults.wipers) m.wipers = new Wipers(car);
     m.car = car;
@@ -811,6 +812,9 @@ async function start(): Promise<void> {
   scenes.where = (who) => {
     if (who === 'player') return { x: character.position.x, y: -character.position.z, z: character.position.y, facing: character.facing };
     if (typeof who !== 'string') return { x: who.x, y: who.y, z: world.heightAt(who.x, -who.y), facing: 0 };
+    // (One of the mission's cars may be looked at too.)
+    const car = missionCars.get(who)?.car;
+    if (car) return { x: car.object.position.x, y: -car.object.position.z, z: car.object.position.y - 0.5, facing: car.heading };
     const a = cast.actors.get(who);
     return a ? { x: a.x, y: a.y, z: a.z, facing: a.facing } : null;
   };
@@ -855,7 +859,7 @@ async function start(): Promise<void> {
       clear: () => {
         for (const m of missionCars.values()) {
           m.wipers?.remove();
-          if (m.car) { m.car.story = false; Object.assign(m.car.faults, { pull: 0, brakes: 1, wipers: false }); }
+          if (m.car) { m.car.story = false; Object.assign(m.car.faults, { pull: 0, brakes: 1, wipers: false, miles: false }); }
         }
         missionCars.clear();
       },
@@ -1150,6 +1154,7 @@ async function start(): Promise<void> {
     for (const [who, m] of missionPeople) if (!m.put) m.put = putPerson(who, m);
     missions.update(dt);
     phone?.update(dt);
+    if (!takoMarker && !missions.locked('tako')) takoMarker = markers.add({ x: tako.x, y: tako.y, colour: '#4fa3e0', letter: 'T', low: true });
     words.update(dt);
     smoke.update(dt, realCars(), camera);
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);
@@ -1162,7 +1167,7 @@ async function start(): Promise<void> {
     if (msg.hidden === waiting) msg.hidden = !waiting;
 
     // The line at the bottom: the speed while driving, and what G would do right now.
-    const speed = car ? `${Math.round(driving.kmh)} km/h` : '';
+    const speed = !car ? '' : car.faults.miles ? `${Math.round(driving.kmh * 0.621)} mph` : `${Math.round(driving.kmh)} km/h`;
     const offer = !driving.canToggle ? '' : driving.stage === 'foot' ? 'get in' : 'get out';
     // And what E would do here, if anything.
     // A dog within reach can be stroked (step 14.5): the action stands where the nearest one is.

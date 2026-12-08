@@ -122,9 +122,9 @@ const X = new THREE.Vector3(1, 0, 0);
 /**
  * Step 15.2: what a mission says is wrong with a car, beyond its wear. `pull`: the steering drags this many radians to
  * one side whenever the wheel is let go (negative: to the left). `brakes`: the share of its braking that is left.
- * `wipers`: they start by themselves (drawn by wipers.ts).
+ * `wipers`: they start by themselves (drawn by wipers.ts). `miles`: the speed is shown in miles an hour.
  */
-export interface Faults { pull: number; brakes: number; wipers: boolean }
+export interface Faults { pull: number; brakes: number; wipers: boolean; /** Its screen shows miles an hour (an import that was never set up). */ miles: boolean }
 
 export interface VehicleParts { body: THREE.Object3D; wheels: THREE.Object3D[] }
 
@@ -163,7 +163,7 @@ export class Vehicle {
   /** Step 15.2: a car of a mission; it is never cleared away with the cars left standing. */
   story = false;
   /** Step 15.2: what a mission has made wrong with it. */
-  readonly faults: Faults = { pull: 0, brakes: 1, wipers: false };
+  readonly faults: Faults = { pull: 0, brakes: 1, wipers: false, miles: false };
   /** Told of each knock and bullet: how much it took (a share of the whole), and what did it. */
   onDamage: ((amount: number, cause: 'crash' | 'bullet' | 'tyre') => void) | null = null;
   /** The way a worn car's steering pulls when nothing else does: -1 left, 1 right. */

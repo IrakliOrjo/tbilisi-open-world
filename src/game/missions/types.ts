@@ -52,7 +52,7 @@ export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | '
 
 export type Step =
   /** Lines as subtitles. The mission waits for them, unless they are spoken `over` what comes next. */
-  | { kind: 'say'; lines: Line[]; over?: boolean }
+  | { kind: 'say'; lines: Line[]; over?: boolean; /** Said this many seconds from now, over whatever is going on then (a remark on the way). */ after?: number }
   /** A message on the phone; the mission goes on at once, or after `wait` seconds. */
   | { kind: 'message'; from: string; text: string; wait?: number }
   /** A marked place to reach, with the line that says so. `by`: on foot, at the wheel, or either (the default). */
@@ -149,10 +149,17 @@ export interface Mission {
  * offered again a little later, with `again` for a message if there is one.
  */
 export interface Offer {
-  at: Where;
-  letter: string;
-  text: string;
+  /** Where the marker stands, its letter, and the message that tells of it. */
+  at?: Where;
+  letter?: string;
+  text?: string;
   again?: string;
+  /**
+   * Offered by a phone call instead: the giver rings, and the mission begins when the call is over. `callAgain` is
+   * the call when it comes back after being left.
+   */
+  call?: Line[];
+  callAgain?: Line[];
   after?: string[];
 }
 
