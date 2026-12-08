@@ -820,8 +820,42 @@ async function start(): Promise<void> {
   };
   scenes.onSkip = () => words.hush();
   scenes.onEnd = () => { hero.release(); follow.heading = character.facing; };
+  /** Step 15.8: the men a mission has sent at the player, and the friends it has brought (true once they are there). */
+  const missionFoes: Fighter[] = [];
+  const missionFriends = new Map<string, boolean>();
+  const bringFriend = (who: string): boolean => {
+    if (!fighters) return false;
+    // (Made anew: whole, on his feet, and beside the player.)
+    const there = fighters.named(who);
+    if (there) fighters.remove(there);
+    return (who === 'lasha' ? lasha() : gizha()) !== null;
+  };
   const stage: Stage = {
     words, markers, money, actions, scenes, hero,
+    fail: (why) => missions.fail(why),
+    heat: { level: () => heat.level, set: (level) => heat.set(level) },
+    fights: {
+      friend: (who) => { missionFriends.set(who, bringFriend(who)); },
+      down: (who) => fighters?.named(who)?.state === FIGHTER_OUT,
+      foes: (count, from, armed) => {
+        if (!fighters || world.groundState(from.x, -from.y) !== 'ready') return false;
+        // In a line across the way to the player, facing them.
+        const p = character.position, h = Math.atan2(p.x - from.x, -p.z - from.y);
+        for (let k = 0; k < count; k++) {
+          const side = (k - (count - 1) / 2) * (armed ? 3 : 1.6);
+          const f = fighters.spawn('foe', from.x + Math.cos(h) * side, from.y - Math.sin(h) * side, h, tracksuit(k * 3 + 1), 0, armed);
+          f.target = 'player';
+          missionFoes.push(f);
+        }
+        return true;
+      },
+      standing: () => missionFoes.filter((f) => f.state !== FIGHTER_OUT).length,
+      clear: () => {
+        for (const f of missionFoes) fighters?.remove(f);
+        missionFoes.length = 0;
+      },
+      over: () => { missionFoes.length = 0; missionFriends.clear(); },
+    },
     answer: (id, n) => { (progress.choices ??= {})[id] = n; },
     answered: (id) => progress.choices?.[id],
     people: {
@@ -1152,6 +1186,8 @@ async function start(): Promise<void> {
     // A mission's cars: made when their ground has loaded, and their wipers.
     for (const m of missionCars.values()) { if (!m.car) makeMissionCar(m); m.wipers?.update(dt); }
     for (const [who, m] of missionPeople) if (!m.put) m.put = putPerson(who, m);
+    // (A friend a mission asked for before the fighters were loaded.)
+    for (const [who, there] of missionFriends) if (!there) missionFriends.set(who, bringFriend(who));
     missions.update(dt);
     phone?.update(dt);
     if (!takoMarker && !missions.locked('tako')) takoMarker = markers.add({ x: tako.x, y: tako.y, colour: '#4fa3e0', letter: 'T', low: true });

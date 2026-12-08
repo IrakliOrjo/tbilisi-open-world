@@ -102,6 +102,31 @@ export type Step =
   | { kind: 'alight'; who: string }
   /** At the wheel, they drive to a spot along the lanes, through the traffic, and stop there. `speed` in m/s. */
   | { kind: 'drive'; who: string; to: Where; speed?: number; over?: boolean; /** Spots to drive straight to first, out of a yard no lane runs into. */ via?: Where[] }
+  /**
+   * Step 15.8. Follow one of the mission's people to where they are going (on foot, or at the wheel if they sit at
+   * one) without being noticed: nearer than `near` metres they notice by and by, sooner in front of them and at once
+   * very close; further than `far` for some seconds and they are lost.
+   */
+  | { kind: 'tail'; who: string; to: Where; text: string; via?: Where[]; speed?: number; hurry?: boolean; near?: number; far?: number; noticed: string; lost: string }
+  /**
+   * Chase the car one of the mission's people drives off in and stop it: knock it down to `stop` of its condition
+   * (0.4), or hold it still. It fails when they get where they are going, or further than `far` for some seconds.
+   */
+  | { kind: 'chase'; who: string; to: Where; text: string; via?: Where[]; speed?: number; stop?: number; far?: number; escaped: string; lost: string }
+  /** Run down one of the mission's people, who makes off on foot at `pace` m/s: caught within `reach` metres, on foot. */
+  | { kind: 'catch'; who: string; to: Where; text: string; pace?: number; reach?: number; far?: number; escaped: string; lost: string }
+  /** The police are after the player from now, at this level. */
+  | { kind: 'heat'; level: number }
+  /** Lose the police: done when no heat is left. */
+  | { kind: 'loseHeat'; text: string }
+  /**
+   * Hold a place: men come at the player in waves (each from a spot, the next when the last is down), and it is done
+   * when none is left standing. Going further than `radius` metres from it for some seconds fails with `left`.
+   */
+  | { kind: 'defend'; at: Where; text: string; radius?: number; waves: { count: number; from: Where; armed?: boolean }[]; left: string }
+  /** From now one of the mission's friends must stay on his feet: when he is down the mission fails. Until `protectOff` or the end. */
+  | { kind: 'protect'; who: string; fail: string }
+  | { kind: 'protectOff'; who: string }
   /** From here a retry starts again: what the player has now is remembered and saved. `name` ends "Retry from …". */
   | { kind: 'checkpoint'; name: string };
 
@@ -135,6 +160,8 @@ export interface Mission {
   cars?: CarSpec[];
   /** The people it uses. They go back to what they do when it is over. */
   people?: PersonSpec[];
+  /** The friends who come along and fight beside the player (step 15.8): "gizha", "lasha". On their feet again at every retry. */
+  friends?: string[];
   /** Lari paid when it is passed. */
   pays?: number;
   /** What passing it opens for good (see LOCKS in index.ts), e.g. "tako". */
@@ -187,7 +214,7 @@ export interface Snapshot {
 }
 
 /** The clock and the conditions in force at a checkpoint. */
-export interface Rules { timer: { left: number; fail: string } | null; keeps: { car: string; above: number; fail: string }[] }
+export interface Rules { timer: { left: number; fail: string } | null; keeps: { car: string; above: number; fail: string }[]; protects?: { who: string; fail: string }[] }
 
 /** A mission under way, as the save keeps it: Continue starts again from this checkpoint. */
 export interface SavedMission { id: string; step: number; name: string; snap: Snapshot; rules?: Rules }
@@ -235,6 +262,24 @@ export interface Stage {
   scenes: Scenes;
   /** The player as one of a scene's people. */
   hero: Performer;
+  /** The mission has failed, and why (a step that can be lost says so itself). */
+  fail(why: string): void;
+  heat: { level(): number; set(level: number): void };
+  /** Step 15.8: the fighting a mission brings. */
+  fights: {
+    /** Brings a friend to the player's side, on his feet and whole. */
+    friend(who: string): void;
+    /** Is that friend down? */
+    down(who: string): boolean;
+    /** Men who come at the player from a spot. False when they could not be made yet. */
+    foes(count: number, from: { x: number; y: number }, armed: boolean): boolean;
+    /** How many of the mission's men are still on their feet. */
+    standing(): number;
+    /** A retry: the mission's men are taken away. */
+    clear(): void;
+    /** The mission is over: its men and friends are nobody's concern from now. */
+    over(): void;
+  };
   /** Keeps the answer to a question (from 0); `answered` gives it back, undefined when it was never asked. */
   answer(id: string, n: number): void;
   answered(id: string): number | undefined;

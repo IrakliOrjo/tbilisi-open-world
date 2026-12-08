@@ -268,10 +268,149 @@ const drive: Play<'drive'> = (step, stage) => {
   };
 };
 
-/** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
-export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff';
+// ---------------------------------------------------------------- the second set of objectives (step 15.8)
 
-const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, face, gesture, board, alight, drive, scene, shot, choice, when };
+/** A mark that keeps over somebody, on the minimap too (kept on its rim when they are off it). */
+function shadow(stage: Stage, colour: string): { at(x: number, y: number): void; drop(): void } {
+  let m: ReturnType<Stage['markers']['add']> | null = null;
+  return {
+    at: (x, y) => {
+      if (!m) { m = stage.markers.add({ x, y, colour, low: true }); m.blip.edge = true; }
+      else stage.markers.move(m, x, y);
+    },
+    drop: () => { if (m) stage.markers.remove(m); m = null; },
+  };
+}
+
+/** Counts up to 1 while something is so for `seconds`, and back down (twice as slowly) while it is not. */
+const fill = (now: number, on: boolean, seconds: number, dt: number): number => Math.max(0, Math.min(1, now + (on ? dt / seconds : -dt / (seconds * 2))));
+
+const tail: Play<'tail'> = (step, stage) => {
+  const to = stage.spot(step.to), near = step.near ?? 12, far = step.far ?? 60, mark = shadow(stage, '#4fa3e0');
+  let started = false, notice = 0, away = 0;
+  stage.words.objective(step.text);
+  return {
+    update: (dt) => {
+      const a = stage.people.get(step.who);
+      if (!a) return false;
+      if (!started) {
+        started = a.riding ? a.riding.stage === 'seated' && a.driveTo(to.x, to.y, step.speed, (step.via ?? []).map((v) => stage.spot(v))) : a.walkTo(to.x, to.y, step.hurry ? 3.2 : undefined);
+        if (!started) return false;
+      }
+      const w = a.whereabouts, p = stage.player(), dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy);
+      mark.at(w.x, w.y);
+      // Seen sooner in front of them than behind, and at once when on their heels.
+      const ahead = d > 0.01 && (dx * Math.sin(w.heading) + dy * Math.cos(w.heading)) / d > 0.5;
+      const seen = d < near * 0.3 ? 0.8 : ahead && d < near * 2 ? 1.5 : d < near ? 3.5 : 0;
+      notice = seen ? Math.min(1, notice + dt / seen) : Math.max(0, notice - dt / 6);
+      away = fill(away, d > far, 8, dt);
+      stage.words.meter(notice > 0.02 ? 'Noticed' : away > 0.02 ? 'Losing them' : null, notice > 0.02 ? notice : away);
+      if (notice >= 1) { stage.fail(step.noticed); return false; }
+      if (away >= 1) { stage.fail(step.lost); return false; }
+      return !a.walking && !a.driving;
+    },
+    end: () => { stage.people.get(step.who)?.halt(); mark.drop(); stage.words.meter(null); stage.words.objective(null); },
+  };
+};
+
+const chase: Play<'chase'> = (step, stage) => {
+  const to = stage.spot(step.to), far = step.far ?? 120, stop = step.stop ?? 0.4, mark = shadow(stage, '#e0584f');
+  let started = false, away = 0, held = 0, time = 0;
+  stage.words.objective(step.text);
+  return {
+    update: (dt) => {
+      const a = stage.people.get(step.who);
+      if (!a) return false;
+      if (!started) {
+        started = a.riding?.stage === 'seated' && a.driveTo(to.x, to.y, step.speed ?? 15, (step.via ?? []).map((v) => stage.spot(v)));
+        if (!started) return false;
+      }
+      time += dt;
+      // Thrown out of it, or out of it some other way: stopped.
+      const car = a.riding?.seat === 0 ? a.riding.car : null;
+      if (!car) return true;
+      const w = a.whereabouts, p = stage.player(), d = Math.hypot(p.x - w.x, p.y - w.y);
+      mark.at(w.x, w.y);
+      if (car.condition <= stop || car.dead) return true;
+      // Held still with the player beside it (boxed in, or against a wall).
+      held = time > 4 && Math.abs(car.speed) < 1 && d < 9 ? held + dt : 0;
+      if (held > 3) return true;
+      if (!a.driving) { stage.fail(step.escaped); return false; }
+      away = fill(away, d > far, 7, dt);
+      stage.words.meter(away > 0.02 ? 'Losing them' : null, away);
+      if (away >= 1) { stage.fail(step.lost); return false; }
+      return false;
+    },
+    end: () => { stage.people.get(step.who)?.halt(); mark.drop(); stage.words.meter(null); stage.words.objective(null); },
+  };
+};
+
+const catchUp: Play<'catch'> = (step, stage) => {
+  const to = stage.spot(step.to), far = step.far ?? 60, reach = step.reach ?? 1.8, mark = shadow(stage, '#e0584f');
+  let started = false, away = 0, caught = false;
+  stage.words.objective(step.text);
+  return {
+    update: (dt) => {
+      const a = stage.people.get(step.who);
+      if (!a) return false;
+      if (!started && !(started = a.walkTo(to.x, to.y, step.pace ?? 4.4))) return false;
+      const p = stage.player(), d = Math.hypot(p.x - a.x, p.y - a.y);
+      mark.at(a.x, a.y);
+      if (!p.driving && d <= reach) { caught = true; return true; }
+      if (!a.walking) { stage.fail(step.escaped); return false; }
+      away = fill(away, d > far, 6, dt);
+      stage.words.meter(away > 0.02 ? 'Losing them' : null, away);
+      if (away >= 1) { stage.fail(step.lost); return false; }
+      return false;
+    },
+    end: () => {
+      const a = stage.people.get(step.who);
+      a?.halt();
+      if (caught) a?.face(() => stage.player());
+      mark.drop();
+      stage.words.meter(null);
+      stage.words.objective(null);
+    },
+  };
+};
+
+const heat: Play<'heat'> = (step, stage) => { stage.heat.set(step.level); };
+
+const loseHeat: Play<'loseHeat'> = (step, stage) => {
+  stage.words.objective(step.text);
+  return { update: () => stage.heat.level() === 0, end: () => stage.words.objective(null) };
+};
+
+const defend: Play<'defend'> = (step, stage) => {
+  const at = stage.spot(step.at), radius = step.radius ?? 25;
+  const marker = stage.markers.add({ x: at.x, y: at.y, colour: '#f2c14e', flat: true });
+  let wave = 0, pause = 0, away = 0, shown = '';
+  return {
+    update: (dt) => {
+      const left = stage.fights.standing();
+      if (left === 0) {
+        if (wave >= step.waves.length) return true;
+        if ((pause -= dt) <= 0) {
+          const w = step.waves[wave];
+          if (stage.fights.foes(w.count, stage.spot(w.from), !!w.armed)) { wave++; pause = 3; }
+        }
+      }
+      const text = left ? `${step.text} (${left} left)` : step.text;
+      if (text !== shown) stage.words.objective((shown = text));
+      const p = stage.player();
+      away = fill(away, Math.hypot(p.x - at.x, p.y - at.y) > radius, 6, dt);
+      stage.words.meter(away > 0.02 ? 'Leaving' : null, away);
+      if (away >= 1) { stage.fail(step.left); return false; }
+      return false;
+    },
+    end: () => { stage.markers.remove(marker); stage.words.meter(null); stage.words.objective(null); },
+  };
+};
+
+/** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
+export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff' | 'protect' | 'protectOff';
+
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, face, gesture, board, alight, drive, scene, shot, choice, when, tail, chase, catch: catchUp, heat, loseHeat, defend };
 
 /** Starts a step (not one of the runner's own kinds). */
 export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {

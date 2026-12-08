@@ -18,7 +18,7 @@ export class Missions {
   private run: StepRun | null = null;
   private checkpoint: { index: number; name: string; snap: Snapshot; rules: Rules } | null = null;
   /** The clock and the conditions in force now (step 15.2). */
-  private rules: Rules = { timer: null, keeps: [] };
+  private rules: Rules = { timer: null, keeps: [], protects: [] };
   private readonly stage: Stage;
 
   /** Told when a failed mission is left unfinished (it is offered again later). */
@@ -41,9 +41,10 @@ export class Missions {
     this.mission = m;
     this.index = 0;
     this.state = 'running';
-    this.rules = { timer: null, keeps: [] };
+    this.rules = { timer: null, keeps: [], protects: [] };
     for (const car of m.cars ?? []) this.stage.cars.put(car);
     for (const person of m.people ?? []) this.stage.people.put(person);
+    for (const friend of m.friends ?? []) this.stage.fights.friend(friend);
     this.log.push(`start ${id}`);
     this.mark(0, 'the start');
     return true;
@@ -55,7 +56,7 @@ export class Missions {
     if (!m || saved.step > m.steps.length) { this.stage.hold(null); return false; }
     this.stop();
     this.mission = m;
-    this.checkpoint = { index: saved.step, name: saved.name, snap: saved.snap, rules: saved.rules ?? { timer: null, keeps: [] } };
+    this.checkpoint = { index: saved.step, name: saved.name, snap: saved.snap, rules: saved.rules ?? { timer: null, keeps: [], protects: [] } };
     this.stage.hold(saved);
     this.back();
     this.state = 'running';
@@ -91,8 +92,11 @@ export class Missions {
     const c = this.checkpoint!;
     for (const car of this.mission!.cars ?? []) this.stage.cars.put(car, c.snap.cars?.[car.id]);
     for (const person of this.mission!.people ?? []) this.stage.people.put(person, c.snap.people?.[person.who]);
+    this.stage.fights.clear();
     this.stage.restore(c.snap);
-    this.rules = { timer: c.rules.timer && { ...c.rules.timer }, keeps: [...c.rules.keeps] };
+    // (Friends beside the player where the checkpoint has him, whole again.)
+    for (const friend of this.mission!.friends ?? []) this.stage.fights.friend(friend);
+    this.rules = { timer: c.rules.timer && { ...c.rules.timer }, keeps: [...c.rules.keeps], protects: [...(c.rules.protects ?? [])] };
     this.index = c.index;
   }
 
@@ -117,8 +121,10 @@ export class Missions {
 
   /** The mission is over, passed or not: no clock, no conditions, and its cars are nobody's. */
   private over(): void {
-    this.rules = { timer: null, keeps: [] };
+    this.rules = { timer: null, keeps: [], protects: [] };
     this.stage.words.clock(null);
+    this.stage.words.meter(null);
+    this.stage.fights.over();
     this.stage.people.clear();
     this.stage.cars.clear();
   }
@@ -131,7 +137,7 @@ export class Missions {
 
   private mark(index: number, name: string): void {
     const snap = this.stage.snapshot();
-    const rules: Rules = { timer: this.rules.timer && { ...this.rules.timer }, keeps: [...this.rules.keeps] };
+    const rules: Rules = { timer: this.rules.timer && { ...this.rules.timer }, keeps: [...this.rules.keeps], protects: [...(this.rules.protects ?? [])] };
     this.checkpoint = { index, name, snap, rules };
     this.stage.hold({ id: this.mission!.id, step: index, name, snap, rules });
     if (index > 0) { this.log.push(`checkpoint ${name}`); this.stage.toast('Checkpoint'); }
@@ -165,6 +171,7 @@ export class Missions {
       const car = this.stage.cars.get(k.car);
       if (car && car.condition < k.above) { this.fail(k.fail); return; }
     }
+    for (const p of r.protects ?? []) if (this.stage.fights.down(p.who)) { this.fail(p.fail); return; }
     // (Several steps can pass in one frame: a checkpoint, a message, the start of the next objective.)
     for (let guard = 0; guard < 16; guard++) {
       if (!this.run) {
@@ -175,9 +182,13 @@ export class Missions {
         if (step.kind === 'timerOff') { r.timer = null; this.index++; continue; }
         if (step.kind === 'keep') { r.keeps.push({ car: step.car, above: step.above, fail: step.fail }); this.index++; continue; }
         if (step.kind === 'keepOff') { r.keeps = r.keeps.filter((k) => k.car !== step.car); this.index++; continue; }
+        if (step.kind === 'protect') { (r.protects ??= []).push({ who: step.who, fail: step.fail }); this.index++; continue; }
+        if (step.kind === 'protectOff') { r.protects = (r.protects ?? []).filter((p) => p.who !== step.who); this.index++; continue; }
         this.run = play(step, this.stage);
       }
       if (this.run.update && !this.run.update(dt)) return;
+      // (A step that failed the mission has been ended already.)
+      if (!this.run) return;
       this.run.end?.();
       this.run = null;
       this.index++;

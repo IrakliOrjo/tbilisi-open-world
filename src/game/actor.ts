@@ -160,6 +160,19 @@ export class Actor {
     return this.way !== null;
   }
 
+  /** Stops where they are: no more walking, and at a wheel the brakes go on (step 15.8: caught, or forced to stop). */
+  halt(): void {
+    this.way = null;
+    this.onArrive = null;
+    if (this.trip) { this.trip = null; if (this.ride) this.ride.car.pilot = null; }
+  }
+
+  /** Where they are just now, in a car or out of it, and which way they are heading (map metres, radians). */
+  get whereabouts(): { x: number; y: number; heading: number } {
+    const car = this.ride && this.ride.stage !== 'out' ? this.ride.car : null;
+    return car ? { x: car.object.position.x, y: -car.object.position.z, heading: car.heading } : { x: this.x, y: this.y, heading: this.facing };
+  }
+
   /** How far they still have to walk, metres. */
   get toGo(): number {
     return this.way ? this.arc[this.arc.length - 1] - this.s : 0;

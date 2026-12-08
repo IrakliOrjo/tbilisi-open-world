@@ -126,6 +126,13 @@ body.bare #subtitle, body.bare #objective, body.bare #card, body.bare #phone, bo
 #clock { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); padding: 3px 12px; border-radius: 8px; background: rgba(10, 14, 20, 0.62); color: #fff; font-size: 22px; font-weight: 700; pointer-events: none; }
 #clock.low { color: #ff6b5a; }
 body.bare #clock { visibility: hidden; }
+/* Step 15.8: a bar under the objective (how nearly noticed, how nearly lost). */
+#meter { position: fixed; left: 50%; top: 96px; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 4px 12px; border-radius: 8px; background: rgba(10, 14, 20, 0.62); color: #fff; font-size: 13px; font-weight: 600; pointer-events: none; }
+#meter[hidden] { display: none; }
+#meter i { display: block; width: 130px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.22); overflow: hidden; }
+#meter b { display: block; height: 100%; background: #f2c14e; }
+#meter.low b { background: #ff6b5a; }
+body.bare #meter, body.scene #meter { visibility: hidden; }
 #pick { top: 96px; }
 /* Step 15.1: a list to pick from under the card (Retry or Leave). */
 #choice { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); width: 320px; z-index: 7; }

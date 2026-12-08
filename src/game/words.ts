@@ -22,6 +22,8 @@ export class Words {
   private readonly choiceEl: HTMLElement;
   private readonly clockEl: HTMLElement;
   private clockShown = '';
+  private readonly meterEl: HTMLElement;
+  private meterShown = '';
   private choice: { count: number; done: (n: number) => void } | null = null;
   private cardLeft = 0;
   private phoneLeft = 0;
@@ -46,6 +48,9 @@ export class Words {
     this.phoneEl = el('phone');
     this.choiceEl = el('choice', 'panel');
     this.clockEl = el('clock', 'mono');
+    this.meterEl = el('meter');
+    this.meterEl.append(document.createElement('span'), document.createElement('i'));
+    this.meterEl.lastElementChild!.append(document.createElement('b'));
   }
 
   /** Queues a spoken line; the promise settles when it has been shown. */
@@ -144,6 +149,21 @@ export class Words {
     const n = Number(e.key);
     if (n >= 1 && n <= this.choice.count && !e.repeat) this.pick(n - 1);
     return true;
+  }
+
+  /**
+   * A bar under the objective (step 15.8) with a word beside it ("Noticed", "Losing them"): 0 empty to 1 full, red
+   * from three quarters; null takes it away.
+   */
+  meter(label: string | null, value = 0): void {
+    const v = Math.max(0, Math.min(1, value)), text = label === null ? '' : `${label}|${Math.round(v * 50)}`;
+    if (text === this.meterShown) return;
+    this.meterShown = text;
+    this.meterEl.hidden = label === null;
+    if (label === null) return;
+    this.meterEl.firstElementChild!.textContent = label;
+    (this.meterEl.querySelector('b') as HTMLElement).style.width = `${v * 100}%`;
+    this.meterEl.classList.toggle('low', v >= 0.75);
   }
 
   /** The time left, under the objective (step 15.2), red in the last half minute; null takes it away. */

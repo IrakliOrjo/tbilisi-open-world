@@ -122,6 +122,13 @@ export class Markers {
     if (this.target === m) this.lead(null);
   }
 
+  /** Moves a marker (one that keeps over somebody: step 15.8). */
+  move(m: Marker, x: number, y: number, height = this.heightAt(x, -y)): void {
+    m.x = m.blip.x = x;
+    m.y = m.blip.y = y;
+    m.object.position.set(x, height, -y);
+  }
+
   /** Leads the line to a marker, or (null) takes it away. The target's map mark stays on the rim when off the map. */
   lead(m: Marker | null): void {
     if (this.target) this.target.blip.edge = false;
