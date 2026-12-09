@@ -5,6 +5,7 @@
 import type { PlayOptions } from '../figure/gestures.ts';
 import type { Scenes } from '../scenes.ts';
 import type { Markers } from '../markers.ts';
+import type { Group } from '../outfit.ts';
 import type { Money } from '../money.ts';
 import type { Actor, Seat } from '../actor.ts';
 import type { Actions } from '../spots.ts';
@@ -122,8 +123,9 @@ export type Step =
   /**
    * Hold a place: men come at the player in waves (each from a spot, the next when the last is down), and it is done
    * when none is left standing. Going further than `radius` metres from it for some seconds fails with `left`.
+   * `group` says whose men a wave is (step 16.2): left out, Rezo's.
    */
-  | { kind: 'defend'; at: Where; text: string; radius?: number; waves: { count: number; from: Where; armed?: boolean }[]; left: string }
+  | { kind: 'defend'; at: Where; text: string; radius?: number; waves: { count: number; from: Where; armed?: boolean; group?: Group }[]; left: string }
   /** From now one of the mission's friends must stay on his feet: when he is down the mission fails. Until `protectOff` or the end. */
   | { kind: 'protect'; who: string; fail: string }
   | { kind: 'protectOff'; who: string }
@@ -271,8 +273,8 @@ export interface Stage {
     friend(who: string): void;
     /** Is that friend down? */
     down(who: string): boolean;
-    /** Men who come at the player from a spot. False when they could not be made yet. */
-    foes(count: number, from: { x: number; y: number }, armed: boolean): boolean;
+    /** Men who come at the player from a spot, dressed as their group (left out: Rezo's men). False when they could not be made yet. */
+    foes(count: number, from: { x: number; y: number }, armed: boolean, group?: Group): boolean;
     /** How many of the mission's men are still on their feet. */
     standing(): number;
     /** A retry: the mission's men are taken away. */

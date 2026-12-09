@@ -392,7 +392,7 @@ const defend: Play<'defend'> = (step, stage) => {
         if (wave >= step.waves.length) return true;
         if ((pause -= dt) <= 0) {
           const w = step.waves[wave];
-          if (stage.fights.foes(w.count, stage.spot(w.from), !!w.armed)) { wave++; pause = 3; }
+          if (stage.fights.foes(w.count, stage.spot(w.from), !!w.armed, w.group)) { wave++; pause = 3; }
         }
       }
       const text = left ? `${step.text} (${left} left)` : step.text;

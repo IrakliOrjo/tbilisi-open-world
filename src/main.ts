@@ -15,6 +15,8 @@ import type { Collider } from './game/physics.ts';
 import { Fists } from './game/fists.ts';
 import { Fighters, GIZHA, LASHA, bodyStrike, dressFromLook, tracksuit } from './game/fighters.ts';
 import type { Seat } from './game/fighters.ts';
+import { GROUPS } from './game/outfit.ts';
+import type { Group } from './game/outfit.ts';
 import { onGlass } from './game/glass.ts';
 import type { Fighter } from './game/fightSim.ts';
 import { FULL as FIGHTER_FULL, OUT as FIGHTER_OUT, PLAYER_PUNCH } from './game/fightSim.ts';
@@ -496,14 +498,17 @@ async function start(): Promise<void> {
     }
   }).catch((e) => console.warn('Nobody will fight back: the fighters could not be made ready.', e));
   const streaks = new Streaks(scene);
-  /** Puts `n` of Rezo's men in front of the player, coming at them: about ten metres off, or twenty when `armed`. */
-  const testFight = (n: number, armed = false): void => {
+  /**
+   * Puts `n` men in front of the player, coming at them: about ten metres off, or twenty when `armed`. They are Rezo's, or
+   * of the group `?group=` names (step 16.2: police, rezo, security, builders, otar).
+   */
+  const testFight = (n: number, armed = false, group: Group = (params.get('group') ?? '') in GROUPS ? params.get('group') as Group : 'rezo'): void => {
     if (!fighters) return;
     const p = character.position, h = character.facing;
     for (let k = 0; k < n; k++) {
       const side = (k - (n - 1) / 2) * (armed ? 4 : 1.6), ahead = (armed ? 20 : 10) + (k % 2) * 1.5;
       const x = p.x + Math.sin(h) * ahead + Math.cos(h) * side, y = -p.z + Math.cos(h) * ahead - Math.sin(h) * side;
-      fighters.spawn('foe', x, y, h + Math.PI, tracksuit(k * 3 + 1), 0, armed).target = 'player';
+      fighters.spawn('foe', x, y, h + Math.PI, GROUPS[group].dress(k * 3 + 1), 0, armed).target = 'player';
     }
   };
   /**
@@ -922,13 +927,13 @@ async function start(): Promise<void> {
     fights: {
       friend: (who) => { missionFriends.set(who, bringFriend(who)); },
       down: (who) => fighters?.named(who)?.state === FIGHTER_OUT,
-      foes: (count, from, armed) => {
+      foes: (count, from, armed, group = 'rezo') => {
         if (!fighters || world.groundState(from.x, -from.y) !== 'ready') return false;
         // In a line across the way to the player, facing them.
         const p = character.position, h = Math.atan2(p.x - from.x, -p.z - from.y);
         for (let k = 0; k < count; k++) {
           const side = (k - (count - 1) / 2) * (armed ? 3 : 1.6);
-          const f = fighters.spawn('foe', from.x + Math.cos(h) * side, from.y - Math.sin(h) * side, h, tracksuit(k * 3 + 1), 0, armed);
+          const f = fighters.spawn('foe', from.x + Math.cos(h) * side, from.y - Math.sin(h) * side, h, GROUPS[group].dress(k * 3 + 1), 0, armed);
           f.target = 'player';
           missionFoes.push(f);
         }
