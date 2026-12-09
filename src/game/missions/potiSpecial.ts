@@ -15,7 +15,7 @@ const HIS_MARK = { x: -2730.5, y: 1634.5 }, HER_MARK = { x: -2728.6, y: 1636.6 }
 export const potiSpecial: Mission = {
   id: 'poti-special',
   number: 4,
-  title: 'ფოთის სპეციალი',
+  title: 'ფოთიდან ჩამოყვანილი',
   giver: T,
   pays: 400,
   opens: ['tako'],
@@ -50,7 +50,7 @@ export const potiSpecial: Mission = {
       { speaker: S, text: 'პატრონმა ზღვაში ჩააგდო.' },
       { speaker: T, text: 'მარგოც ორჯერ ჩავარდა მტკვარში. სიყვარული ეგეთია.' },
     ] },
-    { kind: 'deliver', car: 'poti', at: 'tako', text: 'მიიყვანე თაკოს გარაჟში, 60 %-ზე მეტით', reach: 6 },
+    { kind: 'deliver', car: 'poti', at: 'tako', text: 'მიიყვანე თაკოს გარაჟში, ზიანის გარეშე', reach: 6 },
     { kind: 'timerOff' },
     { kind: 'keepOff', car: 'poti' },
     { kind: 'checkpoint', name: 'the garage' },
