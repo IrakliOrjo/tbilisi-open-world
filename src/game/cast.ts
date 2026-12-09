@@ -1,8 +1,10 @@
 // Step 15.3: the named people of the story and what each does when no mission
 // needs them. Tako stands beside the mark in her garage's yard and looks at the
 // player when he comes near; Nika walks the length of Chavchavadze Avenue and
-// back; Temo dzia sits on his bench in the courtyard. All three are the same
-// kind of actor (actor.ts). A mission takes one by name, tells them what to do,
+// back; Temo dzia sits on his bench in the courtyard; Vano stands by his marker
+// at the end of Dariali Lane (step 16.1). All are the same kind of actor
+// (actor.ts), and anybody on the list in people.ts can be taken by name: those
+// with no model yet come as a stand-in under their name. A mission takes one by name, tells them what to do,
 // and gives them back when it is over.
 import type * as THREE from 'three/webgpu';
 import { Actor } from './actor.ts';
@@ -15,6 +17,8 @@ import type { World } from './world.ts';
 /** Where Tako stands, map metres from the garage's mark (x east, y north), clear of a car driven onto it; she looks at the player from this close. */
 export const TAKO_FROM_MARK = { x: 0, y: -3.6 };
 const TAKO_LOOKS = 14;
+/** Step 16.1: where Vano stands, map metres from his marker, clear of a car driven up to it. (His own car, with its boot open, is not there yet.) */
+export const VANO_FROM_MARK = { x: 2.4, y: 0 };
 /** The two ends of Nika's walk, map metres, and how long he stands at each, s. */
 export const NIKA_FROM = { x: -2784, y: 1827 };
 export const NIKA_TO = { x: -1986, y: 1799 };
@@ -50,6 +54,13 @@ export class Cast {
     this.routines.set('tako', {
       begin: (a) => {
         a.place(tx, ty, Math.atan2(mark.x - tx, mark.y - ty));
+        a.face(() => { const p = streets.player(); return Math.hypot(p.x - a.x, p.y - a.y) < TAKO_LOOKS ? p : null; });
+      },
+    });
+    const boot = storyPlace('vano'), vx = boot.x + VANO_FROM_MARK.x, vy = boot.y + VANO_FROM_MARK.y;
+    this.routines.set('vano', {
+      begin: (a) => {
+        a.place(vx, vy, Math.atan2(boot.x - vx, boot.y - vy));
         a.face(() => { const p = streets.player(); return Math.hypot(p.x - a.x, p.y - a.y) < TAKO_LOOKS ? p : null; });
       },
     });

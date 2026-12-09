@@ -12,11 +12,9 @@
 // part of the body, and someone shot down bleeds on the ground, as people off
 // the street do (blood.ts). A car that runs into a fighter knocks him about.
 import * as THREE from 'three/webgpu';
-import { attribute, mix, step, uniform } from 'three/tsl';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Character } from './character.ts';
 import type { CharacterState, CharacterVisual, MoveInput } from './character.ts';
-import { FOREARM, HAIR, HAIRS, OFFICER_LOOK, SHIRT, SHIRTS, SHOES, SKIN, SKINS, TROUSERS, TROUSER_COLOURS, UNIFORM, bodyParts } from './crowd.ts';
 import { Animator } from './figure/animator.ts';
 import type { StateName } from './figure/animator.ts';
 import { tuckLegs } from './figure/humanoid.ts';
@@ -27,51 +25,18 @@ import type { Stage } from './driving.ts';
 import { AIM, CLOSE, FightSim, GUARD, OUT, REEL, WAIT } from './fightSim.ts';
 import type { BodyPart, Fighter, Side } from './fightSim.ts';
 import { RANGE, STAIN_AFTER, bloodMeshes, markSize, stainRadius } from './blood.ts';
-import { lit } from './light.ts';
+import { markParts, putOn } from './outfit.ts';
+import type { Dress } from './outfit.ts';
 import type { Physics } from './physics.ts';
 import type { Vehicle } from './vehicle.ts';
 import { pistolModel, placeInHand } from './weapon.ts';
 import type { World } from './world.ts';
 
-// Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Node = any;
+export { GIZHA, LASHA, dressFromLook, tracksuit } from './outfit.ts';
+export type { Dress } from './outfit.ts';
 
-/**
- * What someone wears, as colours; or, with `model`, a character of his own from public/characters (made in Meshy),
- * which keeps its own look, so the colours are not used.
- */
-export interface Dress { shirt: string; trousers: string; skin: string; hair: string; shortSleeves: boolean; size: number; model?: string }
-
-/** Rezo's men: tracksuits (story tab, "Groups with no names"). The top and the trousers match. */
-const TRACKSUITS = ['#15171b', '#1c2742', '#2c2e33', '#3b1d26', '#173328'];
-
-/** Clothes and build from the crowd's packed look number (see crowd.ts), for someone off the street. */
-export function dressFromLook(look: number): Dress {
-  const field = (from: number, size: number): number => Math.floor(look / from) % size;
-  // An officer (step 13.2): the uniform, and the cap where the hair is.
-  if (field(OFFICER_LOOK, 2)) return { shirt: UNIFORM.shirt, trousers: UNIFORM.trousers, skin: SKINS[field(256, 4)], hair: UNIFORM.cap, shortSleeves: false, size: field(8192, 8) * 0.022 + 0.9 };
-  return { shirt: SHIRTS[field(1, 16)], trousers: TROUSER_COLOURS[field(16, 16)], skin: SKINS[field(256, 4)], hair: HAIRS[field(1024, 8)], shortSleeves: field(65536, 2) === 1, size: field(8192, 8) * 0.022 + 0.9 };
-}
-
-/**
- * Gizha (story tab, the cast): Gio, 25, wiry. His own model (public/characters/gizha, Meshy); the colours, a football
- * shirt of no real club, are what he wears if it cannot be loaded.
- */
-export const GIZHA: Dress = { shirt: '#2f6fd0', trousers: '#2a2d33', skin: SKINS[1], hair: HAIRS[0], shortSleeves: true, size: 0.97, model: 'gizha' };
-/**
- * Lasha (story tab, the cast): 24, the clever one, slim, in a clean hoodie; no pistol. His own model
- * (public/characters/lasha, Meshy); the colours are what he wears if it cannot be loaded.
- */
-export const LASHA: Dress = { shirt: '#5b6270', trousers: '#1f2a3a', skin: SKINS[0], hair: HAIRS[0], shortSleeves: false, size: 0.98, model: 'lasha' };
 /** The characters with models of their own that fighters can be, loaded with the stand-in. */
 const OWN_MODELS = ['gizha', 'lasha'];
-
-/** One of Rezo's men, picked by `n`. */
-export function tracksuit(n: number): Dress {
-  const suit = TRACKSUITS[n % TRACKSUITS.length];
-  return { shirt: suit, trousers: suit, skin: SKINS[(n >> 2) % 3], hair: HAIRS[n % 2 ? 0 : 4], shortSleeves: false, size: 0.99 + ((n * 7) % 5) * 0.015 };
-}
 
 /** The body of one fighter: the animated figure and the walking code that moves it. */
 interface Body {
@@ -201,17 +166,9 @@ export class Fighters {
     const limbs = (l: Humanoid['left']): Humanoid['left'] => ({ shoulder: bone(l.shoulder), upperArm: bone(l.upperArm), lowerArm: bone(l.lowerArm), hand: bone(l.hand), upperLeg: bone(l.upperLeg), lowerLeg: bone(l.lowerLeg), foot: bone(l.foot), toes: bone(l.toes), fingers: Object.fromEntries(Object.entries(l.fingers).map(([k, v]) => [k, v.map(bone)])) });
     const humanoid: Humanoid | null = h ? { hips: bone(h.hips), spine: h.spine.map(bone), neck: h.neck.map(bone), head: bone(h.head), left: limbs(h.left), right: limbs(h.right) } : null;
 
-    const material = clothes(dress);
-    object.traverse((o) => {
-      const mesh = o as THREE.SkinnedMesh;
-      if (!mesh.isMesh) return;
-      if (mesh.geometry.getAttribute('part')) mesh.material = material;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
-    });
-    // (A model of his own is already the height its character.json gives.)
-    if (!ownModel) object.scale.setScalar(dress.size);
+    // (A model of his own keeps its own look, and is already the height its character.json gives.)
+    if (ownModel) object.traverse((o) => { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; });
+    else putOn(object, dress);
     // The upper body's bones, for the pistol motions laid over walking (step 12.2).
     let upper: Set<string> | undefined;
     if (humanoid) { upper = new Set(); humanoid.spine[0]?.traverse((o) => upper!.add(o.name)); }
@@ -747,47 +704,4 @@ function rayCapsule(o: THREE.Vector3, u: THREE.Vector3, a: THREE.Vector3, b: THR
   const d2 = (o.x + u.x * t - qx) ** 2 + (o.y + u.y * t - qy) ** 2 + (o.z + u.z * t - qz) ** 2;
   if (d2 >= r * r) return Infinity;
   return Math.max(0, t - Math.sqrt(r * r - d2));
-}
-
-/** Gives every corner of the model a `part` (skin, shirt, trousers…), as the crowd's model has, for `clothes` to colour. */
-function markParts(figure: Figure): void {
-  const rig = figure.rig, partOf = bodyParts(rig.humanoid);
-  rig.rest();
-  rig.object.updateMatrixWorld(true);
-  const headY = rig.humanoid ? new THREE.Vector3().setFromMatrixPosition(rig.humanoid.head.matrixWorld) : null;
-  const v = new THREE.Vector3();
-  let top = 0;
-  const heads: { g: THREE.BufferAttribute; i: number; y: number; z: number }[] = [];
-  for (const mesh of rig.meshes) {
-    const g = mesh.geometry, P = g.getAttribute('position'), J = g.getAttribute('skinIndex'), W = g.getAttribute('skinWeight');
-    const part = new THREE.Float32BufferAttribute(new Float32Array(P.count), 1);
-    for (let i = 0; i < P.count; i++) {
-      let a = 0;
-      for (let k = 1; k < 4; k++) if (W.getComponent(i, k) > W.getComponent(i, a)) a = k;
-      const what = partOf(mesh.skeleton.bones[J.getComponent(i, a)]);
-      part.setX(i, what);
-      v.fromBufferAttribute(P as THREE.BufferAttribute, i).applyMatrix4(mesh.matrixWorld);
-      top = Math.max(top, v.y);
-      if (what === HAIR) heads.push({ g: part, i, y: v.y, z: v.z });
-    }
-    g.setAttribute('part', part);
-  }
-  // The head is all "hair" so far: below the hairline it is skin. Hair covers the crown, and comes lower at the back (the figure faces -z).
-  if (headY) for (const h of heads) {
-    const up = (h.y - headY.y) / Math.max(0.05, top - headY.y), back = h.z - headY.z;
-    if (!(up > 0.66 || (back > 0.01 && up > 0.3))) h.g.setX(h.i, SKIN);
-  }
-}
-
-/** A material that colours the model's parts as `dress` says. */
-function clothes(dress: Dress): THREE.MeshStandardNodeMaterial {
-  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.85 });
-  const part: Node = attribute('part', 'float');
-  const is = (k: number): Node => step(k - 0.5, part).mul(step(part, k + 0.5));
-  const c = (hex: string): Node => uniform(new THREE.Color(hex));
-  const shirt = c(dress.shirt), skin = c(dress.skin);
-  const color: Node = skin.mul(is(SKIN)).add(shirt.mul(is(SHIRT))).add(c(dress.trousers).mul(is(TROUSERS))).add(c('#0d0b0a').mul(is(SHOES)))
-    .add(c(dress.hair).mul(is(HAIR))).add(mix(shirt, skin, dress.shortSleeves ? 1 : 0).mul(is(FOREARM)));
-  m.colorNode = color;
-  return lit(m, color);
 }

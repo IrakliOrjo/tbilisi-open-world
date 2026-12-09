@@ -10,8 +10,8 @@ import type { CharacterState } from './character.ts';
 import { tuckLegs } from './figure/humanoid.ts';
 import { Gesturer } from './figure/gestures.ts';
 import type { PlayOptions } from './figure/gestures.ts';
-import { loadFigure } from './figure/load.ts';
 import type { Figure } from './figure/load.ts';
+import { loadPerson, nameTag } from './people.ts';
 import type { Physics } from './physics.ts';
 import type { Vehicle } from './vehicle.ts';
 import type { World } from './world.ts';
@@ -101,12 +101,11 @@ export class Actor {
     scene.add(this.object);
   }
 
-  /** Loads the character public/characters/<id>. They are not seen until put somewhere. */
+  /** Loads the character public/characters/<id>, or one of the named people as a stand-in while they have no model. They are not seen until put somewhere. */
   static async load(id: string, scene: THREE.Scene, world: World, physics: Physics, streets: Streets): Promise<Actor> {
-    const [figure, credit] = await Promise.all([
-      loadFigure(id),
-      fetch(`/characters/${id}/character.json`).then((r) => r.json() as Promise<{ credit?: string }>).then((c) => c.credit ?? '', () => ''),
-    ]);
+    const figure = await loadPerson(id), credit = figure.report.credit ?? '';
+    // A stand-in carries the name of who they are standing in for over their head (step 16.1).
+    if (figure.report.standIn) figure.object.add(nameTag(figure.report.name, figure.rig.height));
     return new Actor(id, figure, await Gesturer.for(figure), credit, scene, world, physics, streets);
   }
 

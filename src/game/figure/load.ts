@@ -42,6 +42,8 @@ export interface FigureReport {
   notes: string[];
   /** Who made it, from character.json, for the credits line. */
   credit?: string;
+  /** Set for a named person who wears the stand-in's body until a model of their own arrives (people.ts). */
+  standIn?: boolean;
 }
 
 export class Figure implements CharacterVisual {
@@ -108,6 +110,11 @@ async function readConfig(id: string): Promise<CharacterConfig> {
   }
   if (typeof cfg.model !== 'string') throw new FigureError(`${url} must name the model file, for example { "model": "model.glb" }.`);
   return cfg;
+}
+
+/** Whether there is a character in public/characters/<id>. */
+export function hasCharacter(id: string): Promise<boolean> {
+  return grab(`${CHARACTERS}/${id}/character.json`).then(() => true, () => false);
 }
 
 /** Which character the game uses when the address does not say: "use" in public/characters/characters.json. */
