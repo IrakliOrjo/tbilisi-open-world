@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cast check</title>
+    <link rel="stylesheet" href="/src/ui.css" />
+    <style>
+      html, body { background: #aebccb; }
+      #info { top: 12px; left: 12px; width: 330px; max-height: calc(100% - 44px); overflow: auto; }
+      #info button { display: block; width: 100%; text-align: left; margin: 2px 0; }
+      #info .len { float: right; opacity: 0.65; font-variant-numeric: tabular-nums; }
+      #info h4 { margin: 10px 0 4px; font: 600 12px system-ui; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; }
+      #people button small { display: block; opacity: 0.7; font-weight: 400; }
+      #controls { bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 900px; text-align: center; }
+      #controls button { margin: 2px; }
+      .note { margin: 4px 0; padding: 4px 8px; border-left: 3px solid #c98a1b; background: #fff6e2; border-radius: 4px; }
+      .bad { border-left-color: #b3372f; background: #fdecea; }
+      .good { border-left-color: #2f8a4b; background: #e9f6ec; }
+      button.on { background: #1d5fa8; border-color: #1d5fa8; color: #fff; }
+      .tagline { position: absolute; transform: translate(-50%, 0); font: 600 12px system-ui; color: #1c2530; background: #ffffffcc; padding: 1px 6px; border-radius: 8px; pointer-events: none; white-space: nowrap; text-align: center; }
+      .tagline.standin { background: #fff1c9; }
+      .tagline small { display: block; font-weight: 400; opacity: 0.75; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="names"></div>
+    <div id="info" class="panel">
+      <div class="title">Cast check</div>
+      <div class="row dim" id="status">Loading…</div>
+      <div id="notes"></div>
+      <h4>The named people</h4>
+      <div id="people"></div>
+      <h4>Gestures</h4>
+      <div id="list"></div>
+    </div>
+    <div id="controls" class="panel">
+      <div class="row" id="moves"></div>
+      <div class="row">
+        <button id="nod">Nod</button>
+        <button id="shake">Shake the head</button>
+        <button id="all">Try every gesture on everyone</button>
+        <button id="whole">Show everyone</button>
+        <label><input id="stay" type="checkbox" /> keep the last pose</label>
+        <label><input id="slow" type="checkbox" /> slow motion</label>
+        <label><input id="pause" type="checkbox" /> pause</label>
+      </div>
+      <div class="row dim">Front row: the named people (a yellow label is a stand-in waiting for its model). Back row: the groups. Click a name on the left to walk up to them · drag to look around · wheel to zoom</div>
+    </div>
+    <script type="module" src="/tools/cast.ts"></script>
+  </body>
+</html>
