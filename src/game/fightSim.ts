@@ -189,6 +189,9 @@ export class FightSim {
    * and calls `playerShot` or `shot` for whoever it strikes. Without it (the headless check) the dice decide.
    */
   onFire: ((f: Fighter, target: Fighter | 'player', spread: number) => void) | null = null;
+  /** Phase S: a punch lands (on the player or a fighter, where they stand), and a fighter begins to reload. */
+  onStruck: ((by: Fighter, x: number, y: number, z: number) => void) | null = null;
+  onReload: ((f: Fighter) => void) | null = null;
   /** Set by the game: can this fighter see that target (nothing solid between their eyes and its chest)? Without it, always. */
   sees: ((f: Fighter, target: Fighter | 'player') => boolean) | null = null;
   /** For the checks: shots fired by fighters, and how many struck the player. */
@@ -553,7 +556,7 @@ export class FightSim {
     }
     // ---- firing
     if (f.reloadLeft > 0 || f.aimLeft > 0 || f.shotLeft > 0 || Math.abs(angle(toward - f.heading)) > 0.25) return;
-    if (f.rounds === 0) { f.reloadLeft = RELOAD; f.reloadNow = true; return; }
+    if (f.rounds === 0) { f.reloadLeft = RELOAD; f.reloadNow = true; this.onReload?.(f); return; }
     f.rounds--;
     f.shotLeft = SHOT_MIN + this.random() * SHOT_MORE;
     f.firedNow = true;
@@ -587,6 +590,8 @@ export class FightSim {
     }
     if (!best) return;
     this.landed++;
+    if (best === 'player') this.onStruck?.(f, this.player!.x, this.player!.y, this.player!.z);
+    else this.onStruck?.(f, best.x, best.y, best.z);
     if (best === 'player') {
       this.onPlayerPunched?.(PUNCH_ON_PLAYER, f.x, f.y);
       this.onBlow?.(f.x, f.y);

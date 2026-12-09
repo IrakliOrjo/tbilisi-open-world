@@ -24,6 +24,10 @@ export interface Shot {
   direction: THREE.Vector3;
   /** What it struck, if anything within range. */
   hit: { collider: Collider; normal: THREE.Vector3 } | null;
+  /** It struck a person (Phase S: which sound it makes where it lands). */
+  body: boolean;
+  /** It struck a car's glass, and stopped there or went through it. */
+  glass: boolean;
 }
 
 /** A plain pistol with no maker's marks: a slide and a grip. Its barrel points along -z, the grip hangs down. */
@@ -59,6 +63,10 @@ export class Pistol {
   wantAim = false;
   /** Called for every shot fired, after its mark is made. */
   onShot: ((shot: Shot) => void) | null = null;
+  /** Phase S: a reload begins (its length in seconds), the trigger is pulled with nothing left, the pistol comes out or goes away. */
+  onReload: ((seconds: number) => void) | null = null;
+  onEmpty: (() => void) | null = null;
+  onDraw: ((out: boolean) => void) | null = null;
   /**
    * Set by the game: a solid box that stands for a car is not what the eye sees. Given such a box, this tells where
    * the bullet's line meets the car as drawn, or null when it passes the car by. Undefined for anything that is not a car.
@@ -126,8 +134,10 @@ export class Pistol {
 
   /** Draws the pistol, or puts it away. */
   toggle(): void {
+    const was = this.drawn;
     this.drawn = this.owned && !this.drawn;
     if (!this.drawn) this.putAway();
+    if (this.drawn !== was) this.onDraw?.(this.drawn);
   }
 
   putAway(): void {
@@ -139,12 +149,18 @@ export class Pistol {
   reload(): void {
     if (!this.drawn || this.reloadLeft > 0 || this.rounds === MAGAZINE || this.spare === 0) return;
     this.reloadLeft = this.figure?.animator.reload() ?? 1.2;
+    this.onReload?.(this.reloadLeft);
   }
 
   /** The trigger is pulled. `camera` is the view the player aims through. */
   trigger(camera: THREE.Camera): void {
     if (!this.drawn || this.cooldown > 0 || this.reloadLeft > 0) return;
-    if (this.rounds === 0) { this.reload(); return; }
+    if (this.rounds === 0) {
+      // Nothing to reload with: the hammer falls on nothing.
+      if (this.spare === 0) { this.cooldown = BETWEEN_SHOTS; this.onEmpty?.(); }
+      this.reload();
+      return;
+    }
     this.rounds--;
     this.fired++;
     this.cooldown = BETWEEN_SHOTS;
@@ -160,7 +176,7 @@ export class Pistol {
     const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
     dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
     const origin = camera.position.clone().addScaledVector(dir, this.follow.reach);
-    const { to, hit, normal, pane } = this.cast(origin, dir, this.character.collider);
+    const { to, hit, normal, pane, body, glass } = this.cast(origin, dir, this.character.collider);
     if (hit && normal) this.mark(to, normal, hit.collider);
     if (pane) this.mark(pane.to, pane.normal, pane.collider);
 
@@ -178,14 +194,14 @@ export class Pistol {
 
     // The kick.
     this.follow.rotate((Math.random() - 0.5) * 0.006, -0.011);
-    this.onShot?.({ from, to, direction: dir, hit: hit && normal ? { collider: hit.collider, normal } : null });
+    this.onShot?.({ from, to, direction: dir, hit: hit && normal ? { collider: hit.collider, normal } : null, body, glass });
   }
 
   /**
    * Where a bullet from `origin` along `dir` stops: on a wall, a car as drawn (not the plain box round it), or a
    * person (`flesh`, which hits them). `exclude` is the shooter's own collider. Used for others' shots too (step 12.2).
    */
-  cast(origin: THREE.Vector3, dir: THREE.Vector3, exclude: Collider | undefined, flesh = this.flesh): { to: THREE.Vector3; hit: { distance: number; collider: Collider } | null; normal: THREE.Vector3 | null; body: boolean; pane: { to: THREE.Vector3; normal: THREE.Vector3; collider: Collider } | null } {
+  cast(origin: THREE.Vector3, dir: THREE.Vector3, exclude: Collider | undefined, flesh = this.flesh): { to: THREE.Vector3; hit: { distance: number; collider: Collider } | null; normal: THREE.Vector3 | null; body: boolean; pane: { to: THREE.Vector3; normal: THREE.Vector3; collider: Collider } | null; glass: boolean } {
     // A car's solid box is bigger than the car: the bullet stops on the bonnet, the glass or the door it would
     // really meet, and flies on past a box whose car it misses (over the bonnet, past a corner).
     const passed = new Set<number>();
@@ -206,7 +222,7 @@ export class Pistol {
     // The glass it went through keeps a hole.
     const pane = body !== null && hit && normal && body > hit.distance ? { to: origin.clone().addScaledVector(dir, hit.distance), normal, collider: hit.collider } : null;
     if (body !== null) hit = normal = null;
-    return { to: origin.clone().addScaledVector(dir, body ?? (hit ? hit.distance : RANGE)), hit, normal, body: body !== null, pane };
+    return { to: origin.clone().addScaledVector(dir, body ?? (hit ? hit.distance : RANGE)), hit, normal, body: body !== null, pane, glass: through > 0 };
   }
 
   /** Each frame, after the character has moved. `onFoot` is false in a car or getting into one. */

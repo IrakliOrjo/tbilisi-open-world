@@ -14,3 +14,5 @@ public/characters/standin/
 data/raw/characters/
 # Recordings as given to npm run add:sound: the game uses the files made from them in public/sounds.
 data/raw/sounds/
+# Free sound libraries as downloaded (Phase S); the sounds taken from them are in public/sounds.
+data/raw/library/

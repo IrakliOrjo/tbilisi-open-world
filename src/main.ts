@@ -168,7 +168,40 @@ async function start(): Promise<void> {
   let struck = false, fallenBefore = 0;
   /** Set once there are police: they have heard the player fire (step 13.4). */
   let policeHeard: (() => void) | null = null;
+  // Phase S, step S.3: what a shot sounds like where it is fired and where it lands.
+  const carMatrix = new THREE.Matrix4();
+  const carInverse = new THREE.Matrix4(), glassAt = new THREE.Vector3(), glassFacing = new THREE.Vector3();
+  /** What a bullet struck at `at`: a car's glass, a car's body, or anything else (a wall, the ground). */
+  const struckOn = (c: Collider, at: THREE.Vector3, normal: THREE.Vector3 | null): 'glass' | 'metal' | 'wall' => {
+    let kind = world.life.parkedCar(c, carMatrix) ?? population?.trafficCar(c, carMatrix) ?? null;
+    let shape = kind !== null ? CAR_SHAPES[kind] : null;
+    if (kind === null) {
+      const mine = realCars().find((v) => v.collider.handle === c.handle);
+      if (!mine) return 'wall';
+      mine.object.updateMatrixWorld();
+      carMatrix.copy(mine.object.matrixWorld);
+      shape = mine.shape;
+    }
+    if (!shape || !normal) return 'metal';
+    carInverse.copy(carMatrix).invert();
+    glassAt.copy(at).applyMatrix4(carInverse);
+    glassFacing.copy(normal).transformDirection(carInverse);
+    return onGlass(shape.glass, glassAt.x, glassAt.y, glassAt.z, glassFacing.x, glassFacing.y) ? 'glass' : 'metal';
+  };
+  const shotSound = (from: THREE.Vector3, to: THREE.Vector3, hit: { collider: Collider } | null, normal: THREE.Vector3 | null, body: boolean, glass: boolean): void => {
+    // From further off the recording made at a distance is used (it sounds different, not only fainter).
+    sound.play(from.distanceTo(driving.focus) > 40 ? 'pistol-shot-far' : 'pistol-shot', { at: from });
+    if (body) { sound.play('bullet-body', { at: to }); sound.play('cry', { at: to }); }
+    else if (glass) sound.play('bullet-glass', { at: to });
+    else if (hit) sound.play(`bullet-${struckOn(hit.collider, to, normal)}`, { at: to });
+  };
+  /** A place given as the game's map coordinates (x east, y north, z up), as a point in the scene. */
+  const scenePoint = (x: number, y: number, z: number) => ({ x, y: z + 1.2, z: -y });
+  pistol.onReload = () => sound.play('pistol-reload', { at: character.position });
+  pistol.onEmpty = () => sound.play('pistol-empty', { at: character.position });
+  pistol.onDraw = (out) => sound.play(out ? 'pistol-draw' : 'pistol-holster', { at: character.position });
   pistol.onShot = (shot) => {
+    shotSound(shot.from, shot.to, shot.hit, shot.hit?.normal ?? null, shot.body, shot.glass);
     shotHeard(shot.from, shot.to, shot.hit);
     // A shot is a crime when somebody notices it; worse when it struck a person off the street (step 13.1).
     const fell = population?.people?.fallen ?? 0;
@@ -318,7 +351,16 @@ async function start(): Promise<void> {
   const crime = (kind: Crime, loud = false, act?: number): number => heat.commit(kind, character.position.x, -character.position.z, loud, act);
   // A punch on someone off the street; a fight with Rezo's men is their own business.
   // (A punch on an officer is counted where the officer feels it.)
-  fists.onLanded = (walker, fighter) => { if (!walker?.officer && !fighter?.officer && (walker || fighter?.fromStreet || fighter?.side === 'friend')) crime('punch'); };
+  fists.onThrow = () => sound.play('punch-swing', { at: character.position });
+  fists.onLanded = (walker, fighter) => {
+    const who = walker ?? fighter;
+    if (who) {
+      const at = scenePoint(who.x, who.y, who.z);
+      sound.play('punch-hit', { at });
+      if (Math.random() < 0.4) sound.play('cry', { at });
+    }
+    if (!walker?.officer && !fighter?.officer && (walker || fighter?.fromStreet || fighter?.side === 'friend')) crime('punch');
+  };
   // A car that is not the player's: taken from where it stood, or from its driver.
   driving.taken = (_car, jacked) => { crime(jacked ? 'carjack' : 'theft'); };
   if (population?.people) population.people.onRunDown = (_w, killed) => { crime(killed ? 'kill' : 'rundown', true); };
@@ -354,6 +396,9 @@ async function start(): Promise<void> {
   Fighters.create(scene, physics, world).then((made) => {
     fighters = made;
     peopleCredits(made.credits);
+    // Phase S: their punches land, and they reload.
+    made.sim.onStruck = (_by, x, y, z) => sound.play('punch-hit', { at: scenePoint(x, y, z) });
+    made.sim.onReload = (f) => sound.play('pistol-reload', { at: scenePoint(f.x, f.y, f.z) });
     made.sim.onPlayerPunched = (amount, fx, fy) => {
       const p = character.position, dx = p.x - fx, dz = p.z + fy, d = Math.hypot(dx, dz) || 1;
       health.struck(amount, 'punch', Math.random() < 0.5 ? 'hitHead' : 'hitChest', (dx / d) * 1.4, (dz / d) * 1.4);
@@ -408,6 +453,7 @@ async function start(): Promise<void> {
       if (shot.hit && shot.normal) pistol.mark(shot.to, shot.normal, shot.hit.collider);
       if (shot.pane) pistol.mark(shot.pane.to, shot.pane.normal, shot.pane.collider);
       streaks.show(muzzle, shot.to);
+      shotSound(muzzle, shot.to, shot.hit, shot.normal, shot.body, shot.glass);
       shotHeard(muzzle, shot.to, shot.hit);
     };
     if (population) population.fighters = () => made.sim.fighters;

@@ -29,6 +29,8 @@ export class Fists {
   fightsBack: ((w: Walker) => Fighter | null) | null = null;
   /** Set by the game (step 13.1): a punch has landed on this person off the street, or on this fighter. */
   onLanded: ((walker: Walker | null, fighter: Fighter | null) => void) | null = null;
+  /** Phase S: a punch is thrown (its sound through the air). */
+  onThrow: (() => void) | null = null;
   private readonly character: Character;
   private readonly figure: Figure | null;
   private readonly people: () => PeopleSim | null;
@@ -71,6 +73,7 @@ export class Fists {
   punch(): void {
     if (this.left > 0) return;
     this.left = BETWEEN;
+    this.onThrow?.();
     this.toLand = LANDS;
     this.thrown++;
     // Turns to face whoever is close in front, so the punch goes at them.

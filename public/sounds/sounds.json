@@ -1,3 +1,374 @@
 {
-  "sounds": {}
+  "sounds": {
+    "bullet-body": {
+      "takes": [
+        {
+          "file": "bullet-body/1.m4a",
+          "samples": 5525,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactSoft_medium_000.ogg"
+        },
+        {
+          "file": "bullet-body/2.m4a",
+          "samples": 8659,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactSoft_medium_001.ogg"
+        },
+        {
+          "file": "bullet-body/3.m4a",
+          "samples": 6350,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactSoft_medium_002.ogg"
+        },
+        {
+          "file": "bullet-body/4.m4a",
+          "samples": 6592,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactSoft_medium_003.ogg"
+        },
+        {
+          "file": "bullet-body/5.m4a",
+          "samples": 6924,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactSoft_medium_004.ogg"
+        }
+      ],
+      "candidates": []
+    },
+    "bullet-glass": {
+      "takes": [
+        {
+          "file": "bullet-glass/1.m4a",
+          "samples": 25942,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactGlass_medium_000.ogg"
+        },
+        {
+          "file": "bullet-glass/2.m4a",
+          "samples": 25942,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactGlass_medium_001.ogg"
+        },
+        {
+          "file": "bullet-glass/3.m4a",
+          "samples": 25942,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactGlass_medium_002.ogg"
+        },
+        {
+          "file": "bullet-glass/4.m4a",
+          "samples": 25942,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactGlass_medium_003.ogg"
+        },
+        {
+          "file": "bullet-glass/5.m4a",
+          "samples": 21770,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactGlass_medium_004.ogg"
+        }
+      ],
+      "candidates": []
+    },
+    "bullet-metal": {
+      "takes": [
+        {
+          "file": "bullet-metal/1.m4a",
+          "samples": 25696,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_medium_000.ogg"
+        },
+        {
+          "file": "bullet-metal/2.m4a",
+          "samples": 29579,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_medium_001.ogg"
+        },
+        {
+          "file": "bullet-metal/3.m4a",
+          "samples": 24732,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_medium_002.ogg"
+        },
+        {
+          "file": "bullet-metal/4.m4a",
+          "samples": 28829,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_medium_003.ogg"
+        },
+        {
+          "file": "bullet-metal/5.m4a",
+          "samples": 25647,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_medium_004.ogg"
+        }
+      ],
+      "candidates": []
+    },
+    "bullet-wall": {
+      "takes": [
+        {
+          "file": "bullet-wall/1.m4a",
+          "samples": 33819,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMining_000.ogg"
+        },
+        {
+          "file": "bullet-wall/2.m4a",
+          "samples": 31460,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMining_001.ogg"
+        },
+        {
+          "file": "bullet-wall/3.m4a",
+          "samples": 26481,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMining_002.ogg"
+        },
+        {
+          "file": "bullet-wall/4.m4a",
+          "samples": 33520,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMining_003.ogg"
+        },
+        {
+          "file": "bullet-wall/5.m4a",
+          "samples": 30503,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMining_004.ogg"
+        }
+      ],
+      "candidates": []
+    },
+    "pistol-shot": {
+      "takes": [
+        {
+          "file": "pistol-shot/1.m4a",
+          "samples": 22465,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Walther PPQ near",
+          "licence": "CC0",
+          "from": "X_39P.wav #1"
+        },
+        {
+          "file": "pistol-shot/2.m4a",
+          "samples": 23766,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Walther PPQ near",
+          "licence": "CC0",
+          "from": "X_39P.wav #2"
+        },
+        {
+          "file": "pistol-shot/3.m4a",
+          "samples": 23758,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Walther PPQ near",
+          "licence": "CC0",
+          "from": "X_39P.wav #3"
+        }
+      ],
+      "candidates": [
+        {
+          "file": "candidates/pistol-shot/A.m4a",
+          "samples": 39822,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Colt 1911 .45 near",
+          "licence": "CC0",
+          "from": "A_42P.wav #1",
+          "letter": "A"
+        },
+        {
+          "file": "candidates/pistol-shot/B.m4a",
+          "samples": 33084,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Colt 1911 .45 near",
+          "licence": "CC0",
+          "from": "A_42P.wav #2",
+          "letter": "B"
+        },
+        {
+          "file": "candidates/pistol-shot/C.m4a",
+          "samples": 63988,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Bersa .380 near",
+          "licence": "CC0",
+          "from": "F_47P.wav #1",
+          "letter": "C"
+        },
+        {
+          "file": "candidates/pistol-shot/D.m4a",
+          "samples": 42922,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Bersa .380 near",
+          "licence": "CC0",
+          "from": "F_47P.wav #2",
+          "letter": "D"
+        },
+        {
+          "file": "candidates/pistol-shot/E.m4a",
+          "samples": 22250,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Smith & Wesson 642 revolver near",
+          "licence": "CC0",
+          "from": "V_27P.wav #1",
+          "letter": "E"
+        },
+        {
+          "file": "candidates/pistol-shot/F.m4a",
+          "samples": 22244,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Smith & Wesson 642 revolver near",
+          "licence": "CC0",
+          "from": "V_27P.wav #2",
+          "letter": "F"
+        }
+      ]
+    },
+    "pistol-shot-far": {
+      "takes": [
+        {
+          "file": "pistol-shot-far/1.m4a",
+          "samples": 72859,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Walther PPQ mid distance",
+          "licence": "CC0",
+          "from": "X_31P.wav #1"
+        },
+        {
+          "file": "pistol-shot-far/2.m4a",
+          "samples": 68646,
+          "lead": 2048,
+          "source": "The Free Firearm Sound Library, Walther PPQ mid distance",
+          "licence": "CC0",
+          "from": "X_31P.wav #2"
+        }
+      ],
+      "candidates": []
+    },
+    "punch-hit": {
+      "takes": [
+        {
+          "file": "punch-hit/1.m4a",
+          "samples": 15085,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_medium_000.ogg"
+        },
+        {
+          "file": "punch-hit/2.m4a",
+          "samples": 14283,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_medium_001.ogg"
+        },
+        {
+          "file": "punch-hit/3.m4a",
+          "samples": 18478,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_medium_002.ogg"
+        },
+        {
+          "file": "punch-hit/4.m4a",
+          "samples": 15804,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_medium_003.ogg"
+        },
+        {
+          "file": "punch-hit/5.m4a",
+          "samples": 18546,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_medium_004.ogg"
+        },
+        {
+          "file": "punch-hit/6.m4a",
+          "samples": 25141,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_heavy_000.ogg"
+        },
+        {
+          "file": "punch-hit/7.m4a",
+          "samples": 21305,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_heavy_001.ogg"
+        },
+        {
+          "file": "punch-hit/8.m4a",
+          "samples": 18903,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_heavy_002.ogg"
+        },
+        {
+          "file": "punch-hit/9.m4a",
+          "samples": 19018,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_heavy_003.ogg"
+        },
+        {
+          "file": "punch-hit/10.m4a",
+          "samples": 21321,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPunch_heavy_004.ogg"
+        }
+      ],
+      "candidates": []
+    }
+  }
 }

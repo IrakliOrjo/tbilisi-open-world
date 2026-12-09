@@ -66,16 +66,21 @@ export class Track {
   }
 
   /** Adds a burst of noise passed through a band-pass filter round `centre` Hz (q: how narrow). */
-  noise(at: number, o: { length: number; centre: number; q?: number; attack?: number; decay?: number; gain?: number; seed?: number }): this {
+  noise(at: number, o: { length: number; centre: number; q?: number; attack?: number; decay?: number; gain?: number; seed?: number; /** The centre glides to this by the end. */ to?: number }): this {
     const rnd = random(o.seed ?? 1);
     const attack = Math.max(0.0005, o.attack ?? 0.001), decay = o.decay ?? Infinity, gain = o.gain ?? 1;
-    // A band-pass biquad (the usual cookbook one, peak gain 1).
-    const w0 = (2 * Math.PI * Math.min(o.centre, RATE * 0.45)) / RATE, alpha = Math.sin(w0) / (2 * (o.q ?? 1));
-    const a0 = 1 + alpha, b0 = alpha / a0, b2 = -alpha / a0, a1 = (-2 * Math.cos(w0)) / a0, a2 = (1 - alpha) / a0;
+    // A band-pass biquad (the usual cookbook one, peak gain 1), its centre gliding when `to` is given.
+    let b0 = 0, b2 = 0, a1 = 0, a2 = 0;
+    const tune = (centre: number): void => {
+      const w0 = (2 * Math.PI * Math.min(centre, RATE * 0.45)) / RATE, alpha = Math.sin(w0) / (2 * (o.q ?? 1)), a0 = 1 + alpha;
+      b0 = alpha / a0; b2 = -alpha / a0; a1 = (-2 * Math.cos(w0)) / a0; a2 = (1 - alpha) / a0;
+    };
+    tune(o.centre);
     let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     const start = Math.round(at * RATE), n = Math.min(this.data.length - start, Math.ceil((o.length + 0.005) * RATE));
     for (let i = 0; i < n; i++) {
       const t = i / RATE;
+      if (o.to !== undefined && i % 32 === 0) tune(o.centre * (o.to / o.centre) ** Math.min(1, t / o.length));
       let env = t < attack ? t / attack : Number.isFinite(decay) ? Math.exp(-(t - attack) / decay) : 1;
       if (t > o.length) env *= Math.max(0, 1 - (t - o.length) / 0.005);
       const x = (rnd() * 2 - 1) * env;
@@ -194,4 +199,86 @@ export function objective(): Float32Array {
     .tone(0, 784, { length: 0.3, partials: BELL, decay: 0.15, release: 0.15 })
     .tone(0.08, 1174.7, { length: 0.35, partials: BELL, decay: 0.18, release: 0.15 })
     .level();
+}
+
+// ---------------------------------------------------------------- fists, and the street round a sound
+
+/** A fist through the air: a short rush of noise rising in pitch. */
+export function punchSwing(seed = 1): Float32Array {
+  return new Track(0.24).noise(0, { length: 0.17, centre: 500, to: 1800, q: 0.9, attack: 0.06, decay: 0.07, seed }).level();
+}
+
+/**
+ * How a street between buildings answers a loud sound: a few early echoes off the fronts across the way (25 to
+ * 190 ms), then a tail that dies away over about 1.3 s, darker as it goes. Two channels, a little different, so
+ * the echo has width. Played through the mixer's echo (a convolver), which only some sounds feed.
+ */
+export function streetEcho(seed = 11): [Float32Array, Float32Array] {
+  const len = Math.round(1.6 * RATE);
+  return [0, 1].map((ch) => {
+    const d = new Float32Array(len), rnd = random(seed + ch * 101);
+    // Early echoes: the facades.
+    for (let k = 0; k < 7; k++) {
+      const at = Math.round((0.025 + rnd() * 0.165) * RATE), g = (0.55 - k * 0.05) * (rnd() < 0.5 ? -1 : 1);
+      for (let i = 0; i < 48 && at + i < len; i++) d[at + i] += g * Math.exp(-i / 10) * (rnd() * 2 - 1);
+    }
+    // The tail: noise falling by 60 dB in 1.3 s, low-passed more and more as it goes.
+    let lp = 0;
+    for (let i = Math.round(0.04 * RATE); i < len; i++) {
+      const t = i / RATE, env = 0.22 * Math.exp((-6.9 * t) / 1.3), k = Math.max(0.04, 0.5 * Math.exp(-t * 2.2));
+      lp += k * ((rnd() * 2 - 1) - lp);
+      d[i] += lp * env * 2;
+    }
+    // Fade the very end to nothing.
+    for (let i = 0; i < 2400; i++) d[len - 1 - i] *= i / 2400;
+    return d;
+  }) as [Float32Array, Float32Array];
+}
+
+// ---------------------------------------------------------------- the pistol's handling (no recordings of it yet)
+
+/** A small metal click: a tick of noise and two short inharmonic rings. */
+function clack(t: Track, at: number, f: number, gain: number, seed: number, ring = 0.012): void {
+  t.noise(at, { length: 0.003, centre: f * 1.4, q: 1.8, decay: 0.0015, gain: 2.2 * gain, seed });
+  t.tone(at, f, { length: ring * 3, partials: [[1, 1], [1.73, 0.6, 1.5], [2.9, 0.3, 2.2]], attack: 0.0005, decay: ring, release: 0.005, gain: 0.5 * gain });
+}
+
+/** The hammer falling on an empty chamber. */
+export function pistolEmpty(seed = 1): Float32Array {
+  const t = new Track(0.12), r = random(seed);
+  clack(t, 0, 3000 + r() * 400, 1, seed, 0.01);
+  return t.level();
+}
+
+/** Changing the magazine, about 1.2 s: release, the old one out, the new one in, the slide back and forward. */
+export function pistolReload(seed = 1): Float32Array {
+  const t = new Track(1.4), r = random(seed);
+  const j = () => (r() - 0.5) * 0.03;
+  clack(t, 0.1 + j(), 2600, 0.45, seed + 1);
+  t.noise(0.16 + j(), { length: 0.12, centre: 1400, to: 2600, q: 1.2, attack: 0.02, decay: 0.06, gain: 0.25, seed: seed + 2 });
+  // The new magazine in: a dull knock, then its catch.
+  t.tone(0.56 + j(), 170, { length: 0.06, partials: [[1, 1], [2.3, 0.4, 2]], attack: 0.001, decay: 0.03, release: 0.02, gain: 0.7 });
+  t.noise(0.56, { length: 0.02, centre: 900, q: 1, decay: 0.01, gain: 0.8, seed: seed + 3 });
+  clack(t, 0.62 + j(), 2900, 0.8, seed + 4);
+  // The slide back, and forward.
+  clack(t, 0.95 + j(), 2200, 0.6, seed + 5);
+  t.noise(0.96, { length: 0.05, centre: 2600, q: 1.5, decay: 0.025, gain: 0.3, seed: seed + 6 });
+  clack(t, 1.07 + j(), 1700, 1, seed + 7, 0.02);
+  return t.level();
+}
+
+/** The pistol out of the waistband: a rustle and a small click. */
+export function pistolDraw(seed = 1): Float32Array {
+  const t = new Track(0.4);
+  t.noise(0, { length: 0.2, centre: 1400, to: 3200, q: 0.7, attack: 0.06, decay: 0.1, gain: 0.5, seed });
+  clack(t, 0.24, 2400, 0.5, seed + 1);
+  return t.level();
+}
+
+/** The pistol put away: a rustle downward and a soft knock. */
+export function pistolHolster(seed = 1): Float32Array {
+  const t = new Track(0.4);
+  t.noise(0, { length: 0.22, centre: 3000, to: 1200, q: 0.7, attack: 0.04, decay: 0.12, gain: 0.5, seed });
+  t.tone(0.22, 220, { length: 0.04, attack: 0.001, decay: 0.025, release: 0.02, gain: 0.35 });
+  return t.level();
 }

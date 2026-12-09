@@ -7,7 +7,7 @@
 // the first click or key, and here it also stops while the tab is hidden.
 import type * as THREE from 'three/webgpu';
 import { BUSES, SOUNDS, type Bus, type SoundDef, type SoundName } from './sounds.ts';
-import { RATE } from './synth.ts';
+import { RATE, streetEcho } from './synth.ts';
 
 export const MAX_VOICES = 24;
 const STORE = 'birzha.sound';
@@ -60,6 +60,8 @@ class Voice {
   readonly source: AudioBufferSourceNode;
   readonly gain: GainNode;
   readonly panner: PannerNode | null;
+  /** The extra nodes it went through (air, its share of the echo), let go when it ends. */
+  readonly extra: AudioNode[] = [];
   readonly priority: number;
   readonly level: number;
   constructor(name: string, source: AudioBufferSourceNode, gain: GainNode, panner: PannerNode | null, priority: number, level: number) {
@@ -95,6 +97,8 @@ export class Sound {
   private readonly master: GainNode | null = null;
   private readonly buses = new Map<Bus, GainNode>();
   private readonly analyser: AnalyserNode | null = null;
+  /** The street's echo (step S.3): a convolver that sounds such as shots feed a share of themselves into. */
+  private readonly echo: ConvolverNode | null = null;
   private readonly scratch = new Float32Array(2048);
   private readonly buffers = new Map<SoundName, AudioBuffer[]>();
   /** The recordings listed in sounds.json, by sound. */
@@ -128,6 +132,13 @@ export class Sound {
       g.connect(this.master);
       this.buses.set(b, g);
     }
+    // The echo comes back through the effects group, so its slider turns it down with the shots.
+    const [l, r] = streetEcho();
+    const ir = new AudioBuffer({ length: l.length, numberOfChannels: 2, sampleRate: RATE });
+    ir.copyToChannel(l as Float32Array<ArrayBuffer>, 0);
+    ir.copyToChannel(r as Float32Array<ArrayBuffer>, 1);
+    this.echo = new ConvolverNode(ctx, { buffer: ir });
+    this.echo.connect(this.buses.get('effects')!);
     this.apply();
     // Every sound made in code is built ahead, one at a time when the page is idle, so none costs a frame when first played.
     const names = Object.keys(SOUNDS) as SoundName[];
@@ -212,13 +223,33 @@ export class Sound {
     source.playbackRate.value = (o.rate ?? 1) * (1 + (def.pitch ?? 0) * (Math.random() * 2 - 1));
     const gain = new GainNode(ctx, { gain: volume });
     let panner: PannerNode | null = null;
-    source.connect(gain);
+    const extra: AudioNode[] = [];
+    let last: AudioNode = source;
+    // Far off, the air takes the top off a sound: from 25 m the highs fall away, down to 1.5 kHz at 400 m.
+    if (o.at && distance > 25) {
+      const air = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: Math.max(1500, 20000 * (25 / distance) ** 0.95), Q: 0.5 });
+      last.connect(air);
+      last = air;
+      extra.push(air);
+    }
+    last.connect(gain);
+    let out: AudioNode = gain;
     if (o.at) {
       panner = new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: near, rolloffFactor: 1, maxDistance: 10000, positionX: o.at.x, positionY: o.at.y, positionZ: o.at.z });
-      gain.connect(panner).connect(this.buses.get(def.bus)!);
-    } else gain.connect(this.buses.get(def.bus)!);
+      gain.connect(panner);
+      out = panner;
+    }
+    out.connect(this.buses.get(def.bus)!);
+    // Its share of the street's echo, which carries further than the sound itself fades (the inverse fall-off at half the rate).
+    if (def.echo && this.echo) {
+      // (Taken before the placing, so it is scaled here: by the square root of the sound's own fall-off.)
+      const send = new GainNode(ctx, { gain: def.echo * (o.at ? Math.sqrt(near / Math.max(near, distance)) : 1) });
+      gain.connect(send).connect(this.echo);
+      extra.push(send);
+    }
     const v = new Voice(name, source, gain, panner, priority, level);
-    source.onended = () => { v.ended = true; this.drop(v); source.disconnect(); gain.disconnect(); panner?.disconnect(); };
+    v.extra.push(...extra);
+    source.onended = () => { v.ended = true; this.drop(v); source.disconnect(); gain.disconnect(); panner?.disconnect(); for (const x of v.extra) x.disconnect(); };
     source.start();
     this.voices.push(v);
     note('played');
