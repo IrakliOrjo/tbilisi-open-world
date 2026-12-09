@@ -82,6 +82,74 @@ class Voice {
 /** A sound once started: it can be stopped early (a ring when the call is cut short). */
 export interface Playing { stop(seconds?: number): void }
 
+/** What a loop is told each frame: all optional, each change eased in over about 50 ms so nothing clicks. */
+export interface LoopChange {
+  /** Times the sound's own volume. */
+  volume?: number;
+  /** Times the speed (and so the pitch). */
+  rate?: number;
+  at?: Where;
+  /** The top of a low-pass filter, Hz (only for a loop started with one). */
+  cutoff?: number;
+}
+
+/**
+ * Step S.4: a sound that goes round until stopped (an engine, tyres, a horn held down), its volume, speed and place
+ * changed as it plays. Loops are kept apart from the one-off sounds: they are few, and never give way to them.
+ */
+export class Loop {
+  stopped = false;
+  readonly name: string;
+  private readonly source: AudioBufferSourceNode;
+  private readonly gain: GainNode;
+  private readonly filter: BiquadFilterNode | null;
+  private readonly panner: PannerNode | null;
+  private readonly base: number;
+  private readonly onEnd: () => void;
+  constructor(ctx: AudioContext, name: string, buffer: AudioBuffer, out: AudioNode, def: SoundDef, o: LoopChange, onEnd: () => void) {
+    this.name = name;
+    this.onEnd = onEnd;
+    this.base = def.volume ?? 1;
+    this.source = new AudioBufferSourceNode(ctx, { buffer, loop: true, playbackRate: o.rate ?? 1 });
+    this.gain = new GainNode(ctx, { gain: this.base * (o.volume ?? 1) });
+    this.filter = o.cutoff !== undefined ? new BiquadFilterNode(ctx, { type: 'lowpass', frequency: o.cutoff, Q: 0.7 }) : null;
+    this.panner = o.at ? new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: def.near ?? 2, rolloffFactor: 1, maxDistance: 10000, positionX: o.at.x, positionY: o.at.y, positionZ: o.at.z }) : null;
+    let last: AudioNode = this.source;
+    if (this.filter) last = last.connect(this.filter);
+    last = last.connect(this.gain);
+    if (this.panner) last = last.connect(this.panner);
+    last.connect(out);
+    // Starts at a random point, so two of the same loop together do not sound as one.
+    this.source.start(0, Math.random() * buffer.duration);
+  }
+
+  set(o: LoopChange): void {
+    if (this.stopped) return;
+    const t = this.source.context.currentTime, k = 0.015;
+    if (o.volume !== undefined) this.gain.gain.setTargetAtTime(this.base * o.volume, t, k);
+    if (o.rate !== undefined) this.source.playbackRate.setTargetAtTime(Math.max(0.05, o.rate), t, k);
+    if (o.cutoff !== undefined && this.filter) this.filter.frequency.setTargetAtTime(Math.max(40, Math.min(20000, o.cutoff)), t, k);
+    if (o.at && this.panner) {
+      this.panner.positionX.setTargetAtTime(o.at.x, t, k);
+      this.panner.positionY.setTargetAtTime(o.at.y, t, k);
+      this.panner.positionZ.setTargetAtTime(o.at.z, t, k);
+    }
+  }
+
+  /** Fades out over `seconds` and stops. */
+  stop(seconds = 0.08): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    const t = this.source.context.currentTime;
+    this.gain.gain.cancelScheduledValues(t);
+    this.gain.gain.setValueAtTime(this.gain.gain.value, t);
+    this.gain.gain.linearRampToValueAtTime(0, t + seconds);
+    this.source.onended = () => { this.source.disconnect(); this.filter?.disconnect(); this.gain.disconnect(); this.panner?.disconnect(); };
+    try { this.source.stop(t + seconds + 0.02); } catch { /* already stopped */ }
+    this.onEnd();
+  }
+}
+
 export class Sound {
   readonly ctx: AudioContext | null;
   readonly settings: SoundSettings;
@@ -108,6 +176,8 @@ export class Sound {
   /** Settles when the list of recordings has been read and every take decoded (or failed). */
   readonly ready: Promise<void>;
   private readonly voices: Voice[] = [];
+  /** The loops going round now (step S.4). */
+  readonly loops = new Set<Loop>();
   /** Where the listener is (the player), kept for distances. */
   private readonly ear = { x: 0, y: 0, z: 0 };
   /** Until this time (ms) a resume asked for by a click counts as running: sounds asked for meanwhile are kept. */
@@ -254,6 +324,20 @@ export class Sound {
     this.voices.push(v);
     note('played');
     return v;
+  }
+
+  /**
+   * Starts a loop (step S.4): its first take, going round until stopped. Null when there is no sound to play (no audio,
+   * or nothing made or recorded for it). It is made even before the first click, and is heard once sound starts.
+   */
+  loop(name: SoundName, o: LoopChange = {}): Loop | null {
+    const ctx = this.ctx, def: SoundDef = SOUNDS[name];
+    if (!ctx || !this.master) return null;
+    const takes = this.decoded.get(name) ?? this.takes(name, def);
+    if (!takes.length) return null;
+    const l: Loop = new Loop(ctx, name, takes[0], this.buses.get(def.bus)!, def, o, () => this.loops.delete(l));
+    this.loops.add(l);
+    return l;
   }
 
   private drop(v: Voice): void {

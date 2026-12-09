@@ -57,6 +57,39 @@ export const SOUNDS = {
   'punch-hit': { bus: 'effects', volume: 0.75, pitch: 0.08, near: 2, reach: 40, priority: 7 },
   /** Somebody hurt crying out: waits for recorded voices (yours, or friends'). */
   'cry': { bus: 'effects', volume: 0.7, pitch: 0.06, near: 3, reach: 60, priority: 6 },
+
+  // Step S.4: your car. Loops (engines, tyres, the horn) are played by carSound.ts, which sets their speed and volume every frame.
+  /** Each engine at low and at high revs, made in code (synth.engineLoop); carSound.ts plays them faster or slower and blends the two. */
+  'engine-petrol4-low': { bus: 'cars', make: () => [synth.engineLoop('petrol4', synth.ENGINE_REVS.petrol4[0])], near: 4, reach: 120 },
+  'engine-petrol4-high': { bus: 'cars', make: () => [synth.engineLoop('petrol4', synth.ENGINE_REVS.petrol4[1], 2)], near: 4, reach: 120 },
+  'engine-old4-low': { bus: 'cars', make: () => [synth.engineLoop('old4', synth.ENGINE_REVS.old4[0])], near: 4, reach: 120 },
+  'engine-old4-high': { bus: 'cars', make: () => [synth.engineLoop('old4', synth.ENGINE_REVS.old4[1], 2)], near: 4, reach: 120 },
+  'engine-six-low': { bus: 'cars', make: () => [synth.engineLoop('six', synth.ENGINE_REVS.six[0])], near: 4, reach: 120 },
+  'engine-six-high': { bus: 'cars', make: () => [synth.engineLoop('six', synth.ENGINE_REVS.six[1], 2)], near: 4, reach: 120 },
+  'engine-v8-low': { bus: 'cars', make: () => [synth.engineLoop('v8', synth.ENGINE_REVS.v8[0])], near: 4, reach: 120 },
+  'engine-v8-high': { bus: 'cars', make: () => [synth.engineLoop('v8', synth.ENGINE_REVS.v8[1], 2)], near: 4, reach: 120 },
+  'engine-diesel4-low': { bus: 'cars', make: () => [synth.engineLoop('diesel4', synth.ENGINE_REVS.diesel4[0])], near: 4, reach: 120 },
+  'engine-diesel4-high': { bus: 'cars', make: () => [synth.engineLoop('diesel4', synth.ENGINE_REVS.diesel4[1], 2)], near: 4, reach: 120 },
+  'engine-diesel6-low': { bus: 'cars', make: () => [synth.engineLoop('diesel6', synth.ENGINE_REVS.diesel6[0])], near: 4, reach: 120 },
+  'engine-diesel6-high': { bus: 'cars', make: () => [synth.engineLoop('diesel6', synth.ENGINE_REVS.diesel6[1], 2)], near: 4, reach: 120 },
+  /** The hybrid taxi's electric motor. */
+  'motor-whine': { bus: 'cars', make: one(synth.motorWhine), near: 4, reach: 60 },
+  'tyre-roll': { bus: 'cars', make: one(synth.tyreRoll), near: 4, reach: 80 },
+  'tyre-squeal': { bus: 'cars', make: one(synth.tyreSqueal), near: 6, reach: 200 },
+  'tyre-flap': { bus: 'cars', make: one(synth.tyreFlap), near: 3, reach: 60 },
+  'horn': { bus: 'cars', make: () => [synth.horn()], near: 8, reach: 300 },
+  /** A lorry's or a bus's horn, lower. */
+  'horn-low': { bus: 'cars', make: () => [synth.horn(true)], near: 8, reach: 300 },
+  'engine-start': { bus: 'cars', make: () => [synth.engineStart(false, 1), synth.engineStart(false, 2)], volume: 0.6, pitch: 0.04, near: 3, reach: 60, priority: 7 },
+  /** The starter turning a dead engine that does not catch. */
+  'engine-crank': { bus: 'cars', make: () => [synth.engineStart(true, 3)], volume: 0.55, pitch: 0.04, near: 3, reach: 60, priority: 6 },
+  'engine-cough': { bus: 'cars', make: () => [synth.engineCough(1), synth.engineCough(2), synth.engineCough(3)], volume: 0.7, pitch: 0.1, near: 3, reach: 80, priority: 6 },
+  'door-open': { bus: 'cars', make: () => [synth.doorOpen(1), synth.doorOpen(2)], volume: 0.5, pitch: 0.05, near: 2, reach: 30, priority: 6 },
+  'door-shut': { bus: 'cars', make: () => [synth.doorShut(1), synth.doorShut(2)], volume: 0.7, pitch: 0.05, near: 2, reach: 40, priority: 6 },
+  'tyre-burst': { bus: 'cars', make: () => [synth.tyreBurst(1), synth.tyreBurst(2)], volume: 0.9, pitch: 0.05, near: 4, reach: 150, priority: 7, echo: 0.3 },
+  /** A light knock (recordings: Kenney's Impact Sounds), and a crash. */
+  'car-knock': { bus: 'cars', volume: 0.6, pitch: 0.08, near: 3, reach: 80, priority: 6 },
+  'car-crash': { bus: 'cars', volume: 1, pitch: 0.06, near: 4, reach: 200, priority: 8, echo: 0.25 },
 } satisfies Record<string, SoundDef>;
 
 export type SoundName = keyof typeof SOUNDS;

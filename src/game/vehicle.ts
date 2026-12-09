@@ -59,27 +59,32 @@ export interface Handling {
   driven: 'front' | 'rear' | 'all';
   /** How much a knock hurts it: 1 for an ordinary car, less for something built like a lorry (step 11.4). */
   frailty: number;
+  /** Step S.4: what its engine sounds like (see carSound.ts). */
+  engine: EngineKind;
 }
+
+/** The engines there are to hear: a small petrol four, a tired old one, a smooth six, a V8, and diesels of four and six. The taxi is a hybrid. */
+export type EngineKind = 'petrol4' | 'old4' | 'six' | 'v8' | 'diesel4' | 'diesel6' | 'hybrid';
 
 /** The kinds a model car can say it drives like, in its vehicle.json ("handling": "taxi"), and what each means. */
 export const HANDLINGS: Record<string, Handling> = {
-  saloon: { mass: 1250, centre: 0.36, drive: 4.6, topSpeed: 36, brake: 11, grip: 1.85, cornering: 8.5, stiffness: 34, relaxation: 3.4, driven: 'front', frailty: 1 },
-  hatchback: { mass: 1100, centre: 0.36, drive: 4.5, topSpeed: 34, brake: 11, grip: 1.85, cornering: 8.8, stiffness: 34, relaxation: 3.4, driven: 'front', frailty: 1.05 },
-  suv: { mass: 1900, centre: 0.46, drive: 4.3, topSpeed: 36, brake: 10.5, grip: 1.8, cornering: 7.8, stiffness: 34, relaxation: 3.4, driven: 'all', frailty: 0.85 },
+  saloon: { mass: 1250, centre: 0.36, drive: 4.6, topSpeed: 36, brake: 11, grip: 1.85, cornering: 8.5, stiffness: 34, relaxation: 3.4, driven: 'front', frailty: 1, engine: 'petrol4' },
+  hatchback: { mass: 1100, centre: 0.36, drive: 4.5, topSpeed: 34, brake: 11, grip: 1.85, cornering: 8.8, stiffness: 34, relaxation: 3.4, driven: 'front', frailty: 1.05, engine: 'petrol4' },
+  suv: { mass: 1900, centre: 0.46, drive: 4.3, topSpeed: 36, brake: 10.5, grip: 1.8, cornering: 7.8, stiffness: 34, relaxation: 3.4, driven: 'all', frailty: 0.85, engine: 'six' },
   /** The old boxy saloon: slow to get going, little grip, its tail driven: it slides. */
-  'old-saloon': { mass: 1050, centre: 0.38, drive: 3.1, topSpeed: 33, brake: 8.5, grip: 1.45, cornering: 7.2, stiffness: 30, relaxation: 3.0, driven: 'rear', frailty: 1.15 },
+  'old-saloon': { mass: 1050, centre: 0.38, drive: 3.1, topSpeed: 33, brake: 8.5, grip: 1.45, cornering: 7.2, stiffness: 30, relaxation: 3.0, driven: 'rear', frailty: 1.15, engine: 'old4' },
   /** The hybrid taxi: quick away from a light, soft on its springs. */
-  taxi: { mass: 1400, centre: 0.38, drive: 5.2, topSpeed: 37, brake: 11, grip: 1.8, cornering: 8.0, stiffness: 27, relaxation: 2.6, driven: 'front', frailty: 1 },
+  taxi: { mass: 1400, centre: 0.38, drive: 5.2, topSpeed: 37, brake: 11, grip: 1.8, cornering: 8.0, stiffness: 27, relaxation: 2.6, driven: 'front', frailty: 1, engine: 'hybrid' },
   /** The old German saloon: heavy and steady, its tail driven, a long way to the top. */
-  german: { mass: 1450, centre: 0.38, drive: 4.2, topSpeed: 42, brake: 10.5, grip: 1.85, cornering: 8.2, stiffness: 33, relaxation: 3.4, driven: 'rear', frailty: 0.9 },
-  pickup: { mass: 2000, centre: 0.55, drive: 3.9, topSpeed: 35, brake: 9.5, grip: 1.65, cornering: 6.8, stiffness: 38, relaxation: 3.6, driven: 'all', frailty: 0.8 },
+  german: { mass: 1450, centre: 0.38, drive: 4.2, topSpeed: 42, brake: 10.5, grip: 1.85, cornering: 8.2, stiffness: 33, relaxation: 3.4, driven: 'rear', frailty: 0.9, engine: 'six' },
+  pickup: { mass: 2000, centre: 0.55, drive: 3.9, topSpeed: 35, brake: 9.5, grip: 1.65, cornering: 6.8, stiffness: 38, relaxation: 3.6, driven: 'all', frailty: 0.8, engine: 'v8' },
   /** The black luxury four-by-four: heavy, strong, and it leans. */
-  luxury: { mass: 2500, centre: 0.55, drive: 4.9, topSpeed: 42, brake: 10.5, grip: 1.8, cornering: 7.2, stiffness: 34, relaxation: 3.4, driven: 'all', frailty: 0.75 },
-  van: { mass: 2500, centre: 0.62, drive: 3.3, topSpeed: 33, brake: 9, grip: 1.6, cornering: 6.4, stiffness: 38, relaxation: 3.6, driven: 'rear', frailty: 0.85 },
-  minibus: { mass: 3500, centre: 0.7, drive: 2.8, topSpeed: 28, brake: 8, grip: 1.6, cornering: 5.8, stiffness: 40, relaxation: 3.8, driven: 'rear', frailty: 0.8 },
-  police: { mass: 1500, centre: 0.36, drive: 5.4, topSpeed: 46, brake: 12, grip: 1.95, cornering: 9, stiffness: 36, relaxation: 3.6, driven: 'front', frailty: 0.9 },
-  truck: { mass: 8000, centre: 0.9, drive: 1.9, topSpeed: 24, brake: 7, grip: 1.55, cornering: 4.6, stiffness: 42, relaxation: 4, driven: 'rear', frailty: 0.5 },
-  bus: { mass: 12000, centre: 0.9, drive: 1.6, topSpeed: 22, brake: 7, grip: 1.55, cornering: 4.4, stiffness: 42, relaxation: 4, driven: 'rear', frailty: 0.5 },
+  luxury: { mass: 2500, centre: 0.55, drive: 4.9, topSpeed: 42, brake: 10.5, grip: 1.8, cornering: 7.2, stiffness: 34, relaxation: 3.4, driven: 'all', frailty: 0.75, engine: 'v8' },
+  van: { mass: 2500, centre: 0.62, drive: 3.3, topSpeed: 33, brake: 9, grip: 1.6, cornering: 6.4, stiffness: 38, relaxation: 3.6, driven: 'rear', frailty: 0.85, engine: 'diesel4' },
+  minibus: { mass: 3500, centre: 0.7, drive: 2.8, topSpeed: 28, brake: 8, grip: 1.6, cornering: 5.8, stiffness: 40, relaxation: 3.8, driven: 'rear', frailty: 0.8, engine: 'diesel4' },
+  police: { mass: 1500, centre: 0.36, drive: 5.4, topSpeed: 46, brake: 12, grip: 1.95, cornering: 9, stiffness: 36, relaxation: 3.6, driven: 'front', frailty: 0.9, engine: 'petrol4' },
+  truck: { mass: 8000, centre: 0.9, drive: 1.9, topSpeed: 24, brake: 7, grip: 1.55, cornering: 4.6, stiffness: 42, relaxation: 4, driven: 'rear', frailty: 0.5, engine: 'diesel6' },
+  bus: { mass: 12000, centre: 0.9, drive: 1.6, topSpeed: 22, brake: 7, grip: 1.55, cornering: 4.4, stiffness: 42, relaxation: 4, driven: 'rear', frailty: 0.5, engine: 'diesel6' },
 };
 
 /**
@@ -164,6 +169,13 @@ export class Vehicle {
   story = false;
   /** Step 15.2: what a mission has made wrong with it. */
   readonly faults: Faults = { pull: 0, brakes: 1, wipers: false, miles: false };
+  /** Step S.4: what the driver's foot is doing (forward positive), and whether the handbrake is on, as of the last step. */
+  throttle = 0;
+  handbraking = false;
+  /** How fast the car slides sideways, m/s, with its wheels on the ground (0 in the air): the tyres squeal. */
+  slide = 0;
+  /** Step S.4: every car's knocks (how hard, m/s beyond what brakes can do) and burst tyres, for the sounds. */
+  static heard: { knock?: (car: Vehicle, strength: number) => void; burst?: (car: Vehicle, wheel: number) => void } = {};
   /** Told of each knock and bullet: how much it took (a share of the whole), and what did it. */
   onDamage: ((amount: number, cause: 'crash' | 'bullet' | 'tyre') => void) | null = null;
   /** The way a worn car's steering pulls when nothing else does: -1 left, 1 right. */
@@ -262,6 +274,8 @@ export class Vehicle {
     const speed = this.speed, fast = Math.abs(speed);
     let engine = 0, brake = 0, handbrake = false, wantSteer = 0;
     this.braking = false;
+    this.throttle = input ? Math.max(-1, Math.min(1, input.throttle)) : 0;
+    this.handbraking = !!input?.handbrake;
     if (input) {
       const t = Math.max(-1, Math.min(1, input.throttle));
       handbrake = input.handbrake;
@@ -341,7 +355,16 @@ export class Vehicle {
     if (dt > 0 && b) {
       const dv = Math.hypot(v.x - b.x, v.z - b.z) + 0.5 * Math.abs(v.y - b.y);
       const excess = dv - Math.max(KNOCK_FLOOR, KNOCK_ACCEL * dt);
-      if (excess > 0) this.damage(knockDamage(excess) * this.handling.frailty, 'crash');
+      if (excess > 0) {
+        Vehicle.heard.knock?.(this, excess);
+        this.damage(knockDamage(excess) * this.handling.frailty, 'crash');
+      }
+    }
+    // Sideways: the motion across the car (its right is +x in its own frame).
+    if (asleep || this.wheelsOnGround < 2) this.slide = 0;
+    else {
+      const r = this.v.set(1, 0, 0).applyQuaternion(this.object.quaternion);
+      this.slide = v.x * r.x + v.y * r.y + v.z * r.z;
     }
     this.before = dt > 0 ? { x: v.x, y: v.y, z: v.z } : null;
   }
@@ -372,6 +395,7 @@ export class Vehicle {
   /** Lets the air out of tyre `i`. */
   deflate(i: number): void {
     this.flat[i] = true;
+    Vehicle.heard.burst?.(this, i);
     this.controller.setWheelRadius(i, this.shape.wheel * FLAT_SIZE);
     const w = this.wheels[i];
     if (w) w.scale.set(1, FLAT_SIZE, FLAT_SIZE);

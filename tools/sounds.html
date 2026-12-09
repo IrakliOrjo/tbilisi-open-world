@@ -31,6 +31,15 @@
       <h1>Sound check</h1>
       <div class="dim">Every sound of the game. <b>Play</b> plays it as the game does (a take at random, its usual pitch spread). The numbers are its takes; blue letters are candidates to choose between: say which one you like, or run the command under it.</div>
       <div class="top">
+        <div class="panel" id="engines">
+          <div><b>Engines</b> (step S.4): pick one, then <b>Run</b> and drag the revs and the pedal, or <b>Pull away</b> to hear it go up through the gears to 100 km/h and coast back.</div>
+          <label>Engine <select id="engine-kind"></select></label>
+          <label>Revs <input id="engine-rpm" type="range" min="500" max="7000" step="10" value="900" /> <span id="engine-rpm-v"></span></label>
+          <label>Pedal <input id="engine-load" type="range" min="0" max="1" step="0.01" value="0" /> <span id="engine-load-v"></span></label>
+          <div><button class="s play" id="engine-run">Run</button><button class="s" id="engine-pull">Pull away</button><button class="s" id="engine-stop">Stop</button> <span id="engine-state" class="dim"></span></div>
+        </div>
+      </div>
+      <div class="top">
         <div id="controls" class="panel"></div>
         <div class="panel">
           <div><b>Where it is</b> (for sounds placed in the world)</div>

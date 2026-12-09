@@ -180,6 +180,136 @@
       ],
       "candidates": []
     },
+    "car-crash": {
+      "takes": [
+        {
+          "file": "car-crash/1.m4a",
+          "samples": 22218,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_heavy_000.ogg"
+        },
+        {
+          "file": "car-crash/2.m4a",
+          "samples": 16773,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_heavy_001.ogg"
+        },
+        {
+          "file": "car-crash/3.m4a",
+          "samples": 23722,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_heavy_002.ogg"
+        },
+        {
+          "file": "car-crash/4.m4a",
+          "samples": 16496,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_heavy_003.ogg"
+        },
+        {
+          "file": "car-crash/5.m4a",
+          "samples": 26836,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactPlate_heavy_004.ogg"
+        },
+        {
+          "file": "car-crash/6.m4a",
+          "samples": 7909,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_heavy_000.ogg"
+        },
+        {
+          "file": "car-crash/7.m4a",
+          "samples": 17106,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_heavy_001.ogg"
+        },
+        {
+          "file": "car-crash/8.m4a",
+          "samples": 5492,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_heavy_002.ogg"
+        },
+        {
+          "file": "car-crash/9.m4a",
+          "samples": 9793,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_heavy_003.ogg"
+        },
+        {
+          "file": "car-crash/10.m4a",
+          "samples": 6284,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_heavy_004.ogg"
+        }
+      ],
+      "candidates": []
+    },
+    "car-knock": {
+      "takes": [
+        {
+          "file": "car-knock/1.m4a",
+          "samples": 13343,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_light_000.ogg"
+        },
+        {
+          "file": "car-knock/2.m4a",
+          "samples": 11949,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_light_001.ogg"
+        },
+        {
+          "file": "car-knock/3.m4a",
+          "samples": 10435,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_light_002.ogg"
+        },
+        {
+          "file": "car-knock/4.m4a",
+          "samples": 18029,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_light_003.ogg"
+        },
+        {
+          "file": "car-knock/5.m4a",
+          "samples": 10104,
+          "lead": 2048,
+          "source": "Kenney Impact Sounds",
+          "licence": "CC0",
+          "from": "impactMetal_light_004.ogg"
+        }
+      ],
+      "candidates": []
+    },
     "pistol-shot": {
       "takes": [
         {

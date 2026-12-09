@@ -54,6 +54,7 @@ import { Missions } from './game/missions/runner.ts';
 import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
 import { Wipers } from './game/wipers.ts';
 import { Sound, soundControls, type Playing } from './game/sound.ts';
+import { CarSound } from './game/carSound.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -111,6 +112,19 @@ async function start(): Promise<void> {
   words.hours = () => atmosphere.hours;
   // Phase S: the sound engine, and the sounds of the phone, the mission card and the lists.
   const sound = new Sound();
+  // Step S.4: the player's car, and every car's knocks and burst tyres.
+  const carSound = new CarSound(sound);
+  const knockedAt = new WeakMap<Vehicle, number>();
+  Vehicle.heard.knock = (car, strength) => {
+    // One sound for one knock: the motion can change over a few steps of the physics.
+    const now = performance.now();
+    if (now - (knockedAt.get(car) ?? -1e9) < 150) return;
+    knockedAt.set(car, now);
+    const o = car.object.position, at = { x: o.x, y: o.y + 0.5, z: o.z };
+    if (strength < 3) sound.play('car-knock', { at, volume: 0.35 + 0.2 * strength });
+    else sound.play('car-crash', { at, volume: Math.min(1, 0.45 + strength / 12) });
+  };
+  Vehicle.heard.burst = (car) => sound.play('tyre-burst', { at: car.object.position });
   let ringing: Playing | null = null;
   words.onEvent = (e) => {
     if (e === 'message') sound.play('phone-message');
@@ -1196,7 +1210,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1287,6 +1301,7 @@ async function start(): Promise<void> {
     // (No columns of light in a scene's picture.)
     if (scenes.active) for (const m of markers.list) m.object.visible = false;
     if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
+    carSound.update(dt, driving.stage, driving.car, driving.stage === 'driving' && held.has('KeyC'));
     sound.update(camera, driving.focus);
     renderer.render(scene, camera);
 
