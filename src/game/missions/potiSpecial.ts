@@ -15,7 +15,7 @@ const HIS_MARK = { x: -2730.5, y: 1634.5 }, HER_MARK = { x: -2728.6, y: 1636.6 }
 export const potiSpecial: Mission = {
   id: 'poti-special',
   number: 4,
-  title: 'Poti Special',
+  title: 'ფოთის სპეციალი',
   giver: T,
   pays: 400,
   opens: ['tako'],
@@ -36,10 +36,10 @@ export const potiSpecial: Mission = {
   cars: [{ id: 'poti', model: 'taxi', at: DROP, heading: 250, condition: 0.82, faults: { pull: -0.018, brakes: 0.45, wipers: true, miles: true } }],
   people: [{ who: 'tako' }],
   steps: [
-    { kind: 'enter', car: 'poti', text: 'Get the auction car in front of the university' },
+    { kind: 'enter', car: 'poti', text: 'ჩაჯექი უნივერსიტეტის წინ მდგარ მანქანაში' },
     { kind: 'say', lines: [{ speaker: 'მანქანა', text: 'Welcome back, Brenda.' }] },
-    { kind: 'timer', seconds: 360, fail: 'Tako stopped waiting. The car is sold to someone with a tow truck.' },
-    { kind: 'keep', car: 'poti', above: 0.6, fail: 'Not in one piece. Tako will not take it like this.' },
+    { kind: 'timer', seconds: 360, fail: 'თაკომ ლოდინი შეწყვიტა. მანქანა ევაკუატორიან კაცს მიჰყიდა.' },
+    { kind: 'keep', car: 'poti', above: 0.6, fail: 'მთელი აღარ არის. ასეთს თაკო არ ჩაიბარებს.' },
     { kind: 'checkpoint', name: 'the wheel' },
     // On the way he rings her: the car has a name already, and it is his.
     { kind: 'call', from: T, out: true, over: true, lines: [
@@ -50,7 +50,7 @@ export const potiSpecial: Mission = {
       { speaker: S, text: 'პატრონმა ზღვაში ჩააგდო.' },
       { speaker: T, text: 'მარგოც ორჯერ ჩავარდა მტკვარში. სიყვარული ეგეთია.' },
     ] },
-    { kind: 'deliver', car: 'poti', at: 'tako', text: "Drive it to Tako's garage, above 60 %", reach: 6 },
+    { kind: 'deliver', car: 'poti', at: 'tako', text: 'მიიყვანე თაკოს გარაჟში, 60 %-ზე მეტით', reach: 6 },
     { kind: 'timerOff' },
     { kind: 'keepOff', car: 'poti' },
     { kind: 'checkpoint', name: 'the garage' },
