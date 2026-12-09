@@ -35,18 +35,19 @@ export const potiSpecial: Mission = {
     { kind: 'enter', car: 'poti', text: 'Get the auction car in front of the university' },
     { kind: 'say', over: true, lines: [
       { speaker: 'The car', text: 'Welcome back, Brenda. Fuel range: 14 miles.' },
-      { speaker: S, text: 'Brenda.' },
+      { speaker: S, text: 'Brenda? Miles? Somebody drove you in England before you went under water.' },
     ] },
     { kind: 'timer', seconds: 360, fail: 'Tako stopped waiting. The car is sold to someone with a tow truck.' },
     { kind: 'keep', car: 'poti', above: 0.6, fail: 'Not in one piece. Tako will not take it like this.' },
     { kind: 'checkpoint', name: 'the wheel' },
     // The wipers start by themselves somewhere along the avenue.
     { kind: 'say', after: 24, lines: [
-      { speaker: S, text: 'It is not raining.' },
-      { speaker: S, text: 'It was raining in Poti. It remembers.' },
+      { speaker: S, text: 'The wipers. I did not touch the wipers.' },
+      { speaker: S, text: '"Slight flood." It still thinks it is in the sea.' },
     ] },
     { kind: 'say', after: 70, lines: [
-      { speaker: S, text: 'There is seaweed in the glovebox.' },
+      { speaker: S, text: 'What is that smell?' },
+      { speaker: S, text: 'Seaweed. In the glovebox. A slight flood, Tako.' },
     ] },
     { kind: 'deliver', car: 'poti', at: 'tako', text: "Drive it to Tako's garage, above 60 %", reach: 6 },
     { kind: 'timerOff' },
