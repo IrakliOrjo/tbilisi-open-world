@@ -150,7 +150,7 @@ const gesture: Play<'gesture'> = (step, stage) => {
       if (left === null) {
         if (step.name === 'nod') { a.gestures.nod(); left = 1; }
         else if (step.name === 'shake') { a.gestures.shake(); left = 1.1; }
-        else left = a.gesture(step.name, { stay: step.stay });
+        else left = a.gesture(step.name, { stay: step.stay, seconds: step.seconds });
       }
       left -= dt;
       return !step.wait || left <= 0;

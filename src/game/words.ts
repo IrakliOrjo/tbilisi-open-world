@@ -79,6 +79,9 @@ export class Words {
     this.waiting.push({ left: seconds, lines, call: { who, out } });
   }
 
+  /** Who is saying the line on screen now (the name as written in it), or null. */
+  get speaking(): string | null { return this.current?.line.speaker || null; }
+
   /** Drops every line still to come. */
   hush(): void {
     this.waiting = [];

@@ -55,6 +55,8 @@ export interface PlayOptions {
   stay?: boolean;
   /** Seconds to blend in. */
   fade?: number;
+  /** Cut short after this many seconds (one wave out of a clip that waves several times). */
+  seconds?: number;
 }
 
 const NOD = { hz: 2.1, angle: 0.2 }, SHAKE = { hz: 1.9, angle: 0.34 };
@@ -68,6 +70,12 @@ export class Gesturer {
   private fit: Retargeter | null = null;
   private readonly fitted = new Map<string, THREE.AnimationClip>();
   private stay = false;
+  /** Seconds left of a gesture that is cut short; 0 when it plays to its end. */
+  private cut = 0;
+  /** They are speaking: the head moves a little, as a talking head does. */
+  talking = false;
+  private talk = 0;
+  private talkT = Math.random() * 20;
   private head: { kind: 'nod' | 'shake'; t: number; length: number } | null = null;
   private readonly lastIn = new THREE.Quaternion();
   private readonly lastOut = new THREE.Quaternion(0, 0, 0, 0);
@@ -126,7 +134,8 @@ export class Gesturer {
     this.figure.animator.play(clip, loop, options.fade ?? 0.3);
     this.playing = id;
     this.stay = loop || !!options.stay;
-    return clip.duration;
+    this.cut = options.seconds && options.seconds < clip.duration ? options.seconds : 0;
+    return this.cut || clip.duration;
   }
 
   /** Back to standing (or to whatever they were held in: sitting, driving). */
@@ -134,6 +143,7 @@ export class Gesturer {
     if (!this.playing) return;
     this.figure.animator.play(null, true, fade);
     this.playing = null;
+    this.cut = 0;
   }
 
   /** Nods: `times` dips of the head. */
@@ -152,26 +162,42 @@ export class Gesturer {
 
   update(dt: number): void {
     if (this.playing && !this.stay && this.figure.animator.playedOut) this.stop();
-    const m = this.head, bone = this.figure.rig.humanoid?.head;
-    if (!m || !bone) { this.head = null; return; }
-    m.t += dt;
-    if (m.t >= m.length) { this.head = null; return; }
+    if (this.playing && this.cut > 0 && (this.cut -= dt) <= 0) this.stop(0.5);
+    const bone = this.figure.rig.humanoid?.head;
+    if (!bone) { this.head = null; return; }
+    let m = this.head;
+    if (m && (m.t += dt) >= m.length) m = this.head = null;
+    // Talking comes and goes over a quarter of a second.
+    this.talk = Math.min(1, Math.max(0, this.talk + (this.talking ? dt : -dt) / 0.25));
+    if (!m && this.talk <= 0) return;
     // If nothing has moved the head since the last frame, what was added then is taken off first.
     if (Math.abs(bone.quaternion.dot(this.lastOut)) > 0.9999999) bone.quaternion.copy(this.lastIn);
     this.lastIn.copy(bone.quaternion);
-    const k = m.t / m.length, swell = Math.sin(Math.PI * k) ** 0.6;
-    // A nod dips forward from level and comes back; a shake goes to both sides.
-    const angle = m.kind === 'nod'
-      ? NOD.angle * swell * (0.5 - 0.5 * Math.cos(2 * Math.PI * NOD.hz * m.t))
-      : SHAKE.angle * swell * Math.sin(2 * Math.PI * SHAKE.hz * m.t);
+    // Down (a nod dips forward from level and comes back) and to the side (a shake goes both ways).
+    let down = 0, side = 0;
+    if (m) {
+      const swell = Math.sin(Math.PI * (m.t / m.length)) ** 0.6;
+      if (m.kind === 'nod') down = NOD.angle * swell * (0.5 - 0.5 * Math.cos(2 * Math.PI * NOD.hz * m.t));
+      else side = SHAKE.angle * swell * Math.sin(2 * Math.PI * SHAKE.hz * m.t);
+    }
+    if (this.talk > 0) {
+      // Small, uneven: two slow waves each way, never quite repeating.
+      const t = (this.talkT += dt), k = this.talk * this.talk * (3 - 2 * this.talk);
+      down += k * (0.045 * Math.sin(2 * Math.PI * 0.85 * t) + 0.03 * Math.sin(2 * Math.PI * 2.1 * t + 1.3) + 0.02);
+      side += k * (0.05 * Math.sin(2 * Math.PI * 0.47 * t + 2) + 0.02 * Math.sin(2 * Math.PI * 1.55 * t));
+    }
     // Turned in the world (about the figure's own side-to-side or upright line), whatever the bone's axes are.
     const o = this.figure.object;
-    this.axis.set(m.kind === 'nod' ? 1 : 0, m.kind === 'nod' ? 0 : 1, 0).applyQuaternion(o.getWorldQuaternion(this.w));
     bone.updateWorldMatrix(true, false);
-    bone.getWorldQuaternion(this.w);
-    // (The figure faces -z: turning about +x by a negative angle tips the face down.)
-    this.q.setFromAxisAngle(this.axis, m.kind === 'nod' ? -angle : angle);
-    bone.quaternion.multiply(this.w.clone().invert()).multiply(this.q).multiply(this.w).normalize();
+    for (const [x, y, angle] of [[1, 0, -down], [0, 1, side]] as const) {
+      if (!angle) continue;
+      this.axis.set(x, y, 0).applyQuaternion(o.getWorldQuaternion(this.w));
+      bone.getWorldQuaternion(this.w);
+      // (The figure faces -z: turning about +x by a negative angle tips the face down.)
+      this.q.setFromAxisAngle(this.axis, angle);
+      bone.quaternion.multiply(this.w.clone().invert()).multiply(this.q).multiply(this.w).normalize();
+      bone.updateWorldMatrix(false, false);
+    }
     this.lastOut.copy(bone.quaternion);
   }
 }

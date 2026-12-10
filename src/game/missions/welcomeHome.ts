@@ -50,7 +50,9 @@ export const welcomeHome: Mission = {
         // Sandro at the stop; then Gizha, across the avenue, waving.
         { kind: 'shot', look: 'player', front: 4.5, side: 1.6, up: 1.5, to: { front: 3.2, side: 1.2 }, seconds: 3, wait: true },
         { kind: 'shot', look: 'gizha', front: 4, side: -1.5, up: 1.5, height: 1.3 },
-        { kind: 'gesture', who: 'gizha', name: 'wave-one-hand', wait: true },
+        // (One wave: the clip waves four times and would go round again.)
+        { kind: 'gesture', who: 'gizha', name: 'wave-one-hand', seconds: 1.3, wait: true },
+        { kind: 'wait', seconds: 0.8 },
         // Over the zebra, watched from the kerb he is coming to.
         { kind: 'shot', look: 'player', about: ISLAND, front: 0, side: 0, up: 1.5, height: 1.2, fov: 32 },
         { kind: 'walk', who: 'player', to: ZEBRA[0] },
@@ -112,7 +114,6 @@ export const welcomeHome: Mission = {
         { kind: 'alight', who: 'gizha' },
         { kind: 'face', who: 'tsitso', to: 'player' },
         { kind: 'shot', look: 'tsitso', front: 3.2, side: 1.4, up: 1.5, height: 1.2 },
-        { kind: 'gesture', who: 'tsitso', name: 'wave-one-hand' },
         { kind: 'walk', who: 'player', to: BEHIND_THE_CAR },
         { kind: 'walk', who: 'player', to: TO_TSITSO },
         { kind: 'face', who: 'player', to: { who: 'tsitso' } },

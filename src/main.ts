@@ -29,6 +29,7 @@ import { CRIMES, Heat, LEVELS } from './game/heat.ts';
 import type { Crime, Onlooker } from './game/heat.ts';
 import { Police } from './game/police.ts';
 import { Minimap } from './game/minimap.ts';
+import { person } from './game/people.ts';
 import { Markers } from './game/markers.ts';
 import { Router } from './game/route.ts';
 import { Words } from './game/words.ts';
@@ -1327,6 +1328,10 @@ async function start(): Promise<void> {
     if (heatRule) heat.cap = missions.heatCap(5);
     if (!takoMarker && !missions.locked('tako')) takoMarker = markers.add({ x: tako.x, y: tako.y, colour: '#4fa3e0', letter: 'T', low: true });
     words.update(dt);
+    // Whoever is saying the line on screen moves their head a little.
+    const speaking = words.speaking;
+    if (hero.gesturer) hero.gesturer.talking = speaking !== null && speaking === person('georgian')?.ka;
+    for (const [id, a] of cast.actors) a.gestures.talking = speaking !== null && speaking === person(id)?.ka;
     smoke.update(dt, realCars(), camera);
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);
     // (No columns of light in a scene's picture.)

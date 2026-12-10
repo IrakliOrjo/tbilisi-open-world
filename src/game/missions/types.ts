@@ -85,7 +85,7 @@ export type Step =
    * They play one of the shared gestures (public/gestures/gestures.json), nod or shake the head; null stops a gesture.
    * `stay`: played once, they keep its last pose. The mission goes on at once, unless `wait` (then it waits it out).
    */
-  | { kind: 'gesture'; who: string; name: string | null; stay?: boolean; wait?: boolean }
+  | { kind: 'gesture'; who: string; name: string | null; stay?: boolean; wait?: boolean; /** Cut short after this many seconds. */ seconds?: number }
   /**
    * A scene: the picture is letterboxed, the player's keys do nothing, and the beats are played in turn. In its
    * beats `who` may be "player". Enter skips it: everybody is stood where their walks would have taken them. It
