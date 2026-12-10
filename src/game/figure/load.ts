@@ -213,8 +213,9 @@ const GAITS: StateName[] = ['walk', 'run', 'sprint'];
 /** Used only when a skeleton cannot be read, so the clip cannot be measured. */
 const USUAL_SPEED: Partial<Record<StateName, number>> = { walk: 1.4, run: 4.5, sprint: 7 };
 
-export async function loadFigure(id: string): Promise<Figure> {
-  const cfg = await readConfig(id);
+/** `change` is laid over what character.json says (the walk chooser of the check page tries walks this way). */
+export async function loadFigure(id: string, change?: Partial<CharacterConfig>): Promise<Figure> {
+  const cfg = { ...(await readConfig(id)), ...change };
   const dir = `${CHARACTERS}/${id}/`;
   const main = await loadFile(dir + cfg.model);
   const rig = buildRig(main.scene, { height: cfg.height, bones: cfg.bones });

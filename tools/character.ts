@@ -81,6 +81,26 @@ async function start(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const id = params.get('character') ?? (await defaultCharacter());
   $('id').textContent = id;
+  // The walk chooser: ?walk=<name> tries one of the walks on this character, whatever its character.json says.
+  const WALKS: Record<string, { label: string; change: Parameters<typeof loadFigure>[1] }> = {
+    own: { label: '1. Meshy default', change: { animationFiles: [], animations: { walk: id } } },
+    plain: { label: '2. Old one (game walk)', change: { animationFiles: ['../standin/model.glb'], animations: { walk: 'Walk_Loop' } } },
+    quick: { label: '3. Quick Walk', change: { animationFiles: ['../../walks/quick-walk.glb'], animations: { walk: 'quick-walk' } } },
+    'quick-steady': { label: '4. Quick Walk, hips steadied', change: { animationFiles: ['../../walks/quick-walk.glb'], animations: { walk: { clip: 'quick-walk', sway: 0.35 } } } },
+    'walking-2': { label: '5. Walking 2', change: { animationFiles: ['../../walks/walking-2.glb'], animations: { walk: 'walking-2' } } },
+    casual: { label: '6. Casual Walk', change: { animationFiles: ['../../walks/casual-walk.glb'], animations: { walk: 'casual-walk' } } },
+    stylish: { label: '7. Stylish Walk', change: { animationFiles: ['../../walks/stylish-walk.glb'], animations: { walk: 'stylish-walk' } } },
+  };
+  const walk = params.get('walk');
+  const bar = el('div');
+  bar.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;z-index:5';
+  for (const [key, w] of Object.entries(WALKS)) {
+    const a = el('a', w.label);
+    a.href = `?character=${id}&walk=${key}`;
+    a.style.cssText = `padding:6px 10px;border-radius:6px;font:600 13px system-ui;text-decoration:none;color:#fff;background:${key === walk ? '#d9622b' : 'rgba(20,28,36,0.8)'}`;
+    bar.append(a);
+  }
+  document.body.append(bar);
   const canvas = $<HTMLCanvasElement>('view');
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
   await renderer.init();
@@ -130,7 +150,7 @@ async function start(): Promise<void> {
 
   let figure: Figure;
   try {
-    figure = await loadFigure(id);
+    figure = await loadFigure(id, walk && WALKS[walk] ? WALKS[walk].change : undefined);
   } catch (e) {
     $('status').replaceWith(el('div', e instanceof Error ? e.message : String(e), 'note bad'));
     renderer.setAnimationLoop(() => renderer.render(scene, camera));
@@ -164,6 +184,8 @@ async function start(): Promise<void> {
   $<HTMLInputElement>('bones').onchange = (e) => (skeleton.visible = (e.target as HTMLInputElement).checked);
   const pose = $<HTMLInputElement>('pose'), slow = $<HTMLInputElement>('slow');
 
+  // (A walk being tried is shown walking at once.)
+  if (walk) setSpeed(1.6);
   Object.assign(window, { check: { figure, state, scene, camera, renderer, orbit, setSpeed, moves } });
   const timer = new THREE.Timer();
   renderer.setAnimationLoop(() => {
