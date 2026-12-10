@@ -1,5 +1,7 @@
 {
   "name": "georgian",
   "model": "georgian.glb",
-  "height": 1.78
+  "height": 1.78,
+  "animationFiles": ["../../walks/quick-walk.glb"],
+  "animations": { "walk": "quick-walk" }
 }

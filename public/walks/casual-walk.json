@@ -1,0 +1,11 @@
+{
+  "gestures": [
+    {
+      "id": "casual-walk",
+      "name": "Casual Walk",
+      "seconds": 4.17,
+      "loop": true,
+      "from": "tako_Casual_Walk_30.glb"
+    }
+  ]
+}

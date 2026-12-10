@@ -19,7 +19,9 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { ROOT } from './lib/config.ts';
 
 const FPS = 30;
-const OUT = join(ROOT, 'public', 'gestures');
+// (--out <folder under public> makes a set of its own: a walk for one character, say, in public/walks/<name>.)
+const outAt = process.argv.indexOf('--out');
+const OUT = join(ROOT, 'public', outAt > 0 ? process.argv[outAt + 1] : 'gestures');
 const SET = join(OUT, 'gestures.glb'), LIST = join(OUT, 'gestures.json');
 
 interface Entry { id: string; name: string; seconds: number; loop: boolean; from: string }
@@ -31,6 +33,7 @@ let replace = false, credit: string | undefined;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--replace') replace = true;
   else if (args[i] === '--credit') credit = args[++i];
+  else if (args[i] === '--out') i++;
   else given.push(args[i]);
 }
 const files: string[] = [];
