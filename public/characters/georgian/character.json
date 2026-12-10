@@ -2,5 +2,6 @@
   "name": "georgian",
   "model": "georgian.glb",
   "height": 1.78,
-  "animations": { "walk": "georgian" }
+  "animationFiles": ["../../walks/run-2.glb"],
+  "animations": { "walk": "georgian", "run": "run-2", "sprint": "run-2" }
 }
