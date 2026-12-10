@@ -15,6 +15,7 @@
     "check:traffic": "node pipeline/check-traffic.ts",
     "fetch:textures": "node pipeline/fetch-textures.ts",
     "fetch:character": "node pipeline/fetch-character.ts",
+    "shrink:character": "node pipeline/shrink-character.ts",
     "add:character": "node pipeline/add-character.ts",
     "add:animal": "node pipeline/add-animal.ts",
     "add:gestures": "node pipeline/add-gestures.ts",
