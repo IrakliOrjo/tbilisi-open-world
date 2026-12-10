@@ -1114,10 +1114,14 @@ async function start(): Promise<void> {
   };
   const auto: MoveInput = { forward: 0, right: 0, run: false, jump: false };
   let hudVisible = true;
+  const bigmap = $('bigmap'), bigCanvas = $<HTMLCanvasElement>('bigmap-canvas');
+  bigmap.addEventListener('wheel', (e) => { e.preventDefault(); minimap.bigZoom(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+  bigmap.addEventListener('pointerdown', (e) => { bigmap.setPointerCapture(e.pointerId); });
+  bigmap.addEventListener('pointermove', (e) => { if (e.buttons & 1) minimap.bigDrag(e.movementX, e.movementY, character.position.x, -character.position.z); });
   window.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey) return;
     held.add(e.code);
-    if (e.code === 'KeyM' && !e.repeat) sound.toggleMute();
+    if (e.code === 'KeyN' && !e.repeat) sound.toggleMute();
     if (health.out) return;
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
@@ -1143,6 +1147,11 @@ async function start(): Promise<void> {
     if (e.code === 'KeyK' && !e.repeat && !health.out) kakha.call();
     if (e.code === 'Enter' && !e.repeat) words.skip();
     if (e.code === 'KeyF') character.speedScale = SPEEDS[(SPEEDS.indexOf(character.speedScale) + 1) % SPEEDS.length];
+    // The big map: M opens and closes it, Esc closes it. The game goes on under it.
+    if ((e.code === 'KeyM' && !e.repeat) || (e.code === 'Escape' && !bigmap.hidden)) {
+      bigmap.hidden = e.code === 'Escape' ? true : !bigmap.hidden;
+      if (!bigmap.hidden) { minimap.bigOpen(); document.exitPointerLock?.(); }
+    }
     if (e.code === 'KeyH' && !e.repeat && hudVisible) $('help').hidden = !$('help').hidden;
     if (e.code === 'KeyU' && !e.repeat) {
       hudVisible = !hudVisible;
@@ -1322,6 +1331,7 @@ async function start(): Promise<void> {
     markers.update(dt, p.x, -p.z, driving.stage === 'driving', car ? car.heading : character.facing);
     // (No columns of light in a scene's picture.)
     if (scenes.active) for (const m of markers.list) m.object.visible = false;
+    if (!bigmap.hidden) { const c = driving.stage === 'driving' ? driving.car : null; minimap.drawBig(bigCanvas, p.x, -p.z, c ? c.heading : character.facing); }
     if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
     carSound.update(dt, driving.stage, driving.car, driving.stage === 'driving' && held.has('KeyC'));
     sound.update(camera, driving.focus);

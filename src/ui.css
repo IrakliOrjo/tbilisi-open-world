@@ -186,3 +186,11 @@ body.scene #choice { z-index: 6; }
 #sound-panel .sound-controls { margin-top: 0; }
 #help:not([hidden]) ~ #sound-panel { display: block; }
 body.scene #sound-panel { visibility: hidden; }
+
+/* The big map (the M key): over the game, which goes on under it. */
+#bigmap { position: fixed; inset: 5vh 5vw; z-index: 30; border-radius: 10px; overflow: hidden; box-shadow: 0 6px 40px rgba(0, 0, 0, 0.6); cursor: grab; }
+#bigmap[hidden] { display: none; }
+#bigmap-canvas { width: 100%; height: 100%; display: block; }
+#bigmap-hint { position: absolute; right: 14px; bottom: 12px; padding: 5px 9px; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12px; pointer-events: none; }
+body.scene #bigmap { visibility: hidden; }
+#bigmap-hint kbd { color: #1c2733; }

@@ -255,6 +255,14 @@ export class Minimap {
     ctx.fillStyle = COLOURS.ground;
     ctx.fillRect(0, 0, pic.width, pic.height);
     ctx.setTransform(RES, 0, 0, -RES, -(i * CELL - PAD) * RES, ((j + 1) * CELL + PAD) * RES);
+    this.paint(ctx, c, 5, 8);
+    this.pictures.set(key, pic);
+    while (this.pictures.size > KEEP) this.pictures.delete(this.pictures.keys().next().value!);
+    return pic;
+  }
+
+  /** Paints one square's land, buildings and streets in map metres; roads at least `road` metres wide, main ones `main`. */
+  private paint(ctx: CanvasRenderingContext2D, c: Cell, road: number, main: number): void {
     for (const [fill, p] of c.areas) { ctx.fillStyle = fill; ctx.fill(p, 'evenodd'); }
     ctx.fillStyle = COLOURS.building;
     ctx.fill(c.buildings);
@@ -262,18 +270,146 @@ export class Minimap {
     ctx.strokeStyle = COLOURS.foot;
     ctx.lineWidth = 1.2;
     ctx.stroke(c.foot);
-    // Roads are drawn at least five metres wide, so a lane stays readable when the map zooms out at speed.
+    // Roads have a least width, so a lane stays readable when the map is small.
     ctx.strokeStyle = COLOURS.road;
-    for (const [w, p] of c.roads) { ctx.lineWidth = Math.max(w, 5); ctx.stroke(p); }
+    for (const [w, p] of c.roads) { ctx.lineWidth = Math.max(w, road); ctx.stroke(p); }
     ctx.strokeStyle = COLOURS.main;
-    for (const [w, p] of c.mains) { ctx.lineWidth = Math.max(w, 8); ctx.stroke(p); }
-    this.pictures.set(key, pic);
-    while (this.pictures.size > KEEP) this.pictures.delete(this.pictures.keys().next().value!);
-    return pic;
+    for (const [w, p] of c.mains) { ctx.lineWidth = Math.max(w, main); ctx.stroke(p); }
   }
 
-  private disc(x: number, y: number, radius: number, colour: string, letter?: string): void {
-    const ctx = this.ctx;
+  // ---------------------------------------------------------------- the big map (the M key)
+
+  /** The whole city in one picture, painted the first time the big map opens: its west and north edges (map metres) and pixels a metre. */
+  private whole: { pic: HTMLCanvasElement; west: number; north: number; res: number } | null = null;
+  /** Pixels a metre on the big map; 0 until it is first drawn (then the whole city fits). */
+  private bigScale = 0;
+  /** What the big map is centred on, once it has been dragged or zoomed away from the player; null follows the player. */
+  private bigAt: { x: number; y: number } | null = null;
+
+  private wholePicture(): NonNullable<Minimap['whole']> {
+    if (this.whole) return this.whole;
+    let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+    for (const key of this.cells.keys()) {
+      const [i, j] = key.split('_').map(Number);
+      i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j);
+    }
+    const w = (i1 - i0 + 1) * CELL, h = (j1 - j0 + 1) * CELL, res = Math.min(0.5, 4096 / Math.max(w, h));
+    const pic = document.createElement('canvas');
+    pic.width = Math.ceil(w * res);
+    pic.height = Math.ceil(h * res);
+    const ctx = pic.getContext('2d')!, west = i0 * CELL, north = (j1 + 1) * CELL;
+    ctx.fillStyle = COLOURS.ground;
+    ctx.fillRect(0, 0, pic.width, pic.height);
+    for (const [key, c] of this.cells) {
+      const [i, j] = key.split('_').map(Number);
+      // Each square is clipped to itself: what spills over is painted by its neighbour.
+      ctx.setTransform(res, 0, 0, -res, -west * res, north * res);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(i * CELL, j * CELL, CELL, CELL);
+      ctx.clip();
+      this.paint(ctx, c, 6, 11);
+      ctx.restore();
+    }
+    return (this.whole = { pic, west, north, res });
+  }
+
+  /** The big map opens: on the player again, the whole city in view. */
+  bigOpen(): void { this.bigAt = null; this.bigScale = 0; }
+
+  /** Zooms the big map by `factor` (over 1 is closer). */
+  bigZoom(factor: number): void { if (this.bigScale) this.bigScale = Math.min(1.1, Math.max(0.05, this.bigScale * factor)); }
+
+  /** Moves the big map by so many screen pixels (a drag). */
+  bigDrag(dx: number, dy: number, x: number, y: number): void {
+    if (!this.bigScale) return;
+    const at = (this.bigAt ??= { x, y });
+    at.x -= dx / this.bigScale;
+    at.y += dy / this.bigScale;
+  }
+
+  /**
+   * Draws the big map on its own canvas: north up, the player at (x, y) map metres facing `facing`,
+   * with the markers, the route and the police's search circle.
+   */
+  drawBig(canvas: HTMLCanvasElement, x: number, y: number, facing: number): void {
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (!cw || !ch) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) { canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr); }
+    const whole = this.wholePicture(), ctx = canvas.getContext('2d')!;
+    const mw = whole.pic.width / whole.res, mh = whole.pic.height / whole.res;
+    const fit = Math.min(cw / mw, ch / mh);
+    if (!this.bigScale) this.bigScale = Math.max(fit, 0.22);
+    const s = Math.max(this.bigScale, fit * 0.9);
+    // Whole city in view: it sits in the middle. Closer: on the player, or where it was dragged to.
+    const c = this.bigAt ?? { x, y };
+    const cx = s * mw <= cw ? whole.west + mw / 2 : Math.min(whole.west + mw - cw / 2 / s, Math.max(whole.west + cw / 2 / s, c.x));
+    const cy = s * mh <= ch ? whole.north - mh / 2 : Math.min(whole.north - ch / 2 / s, Math.max(whole.north - mh + ch / 2 / s, c.y));
+    if (this.bigAt) { this.bigAt.x = cx; this.bigAt.y = cy; }
+    const px = (mx: number): number => cw / 2 + (mx - cx) * s, py = (my: number): number => ch / 2 - (my - cy) * s;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#20262d';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(whole.pic, px(whole.west), py(whole.north), mw * s, mh * s);
+
+    if (this.route && this.route.length >= 4) {
+      const pts = this.route;
+      ctx.beginPath();
+      ctx.moveTo(px(pts[0]), py(pts[1]));
+      for (let k = 2; k < pts.length; k += 2) ctx.lineTo(px(pts[k]), py(pts[k + 1]));
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.strokeStyle = this.routeColour;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+    if (this.search) {
+      ctx.beginPath();
+      ctx.arc(px(this.search.x), py(this.search.y), this.search.r * s, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(77, 141, 255, 0.2)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(120, 170, 255, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    for (const b of this.blips) this.disc(px(b.x), py(b.y), b.letter ? 10 : 6, b.colour, b.letter, ctx, 13);
+
+    // The player.
+    ctx.save();
+    ctx.translate(px(x), py(y));
+    ctx.rotate(facing);
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.lineTo(8.5, 8.5);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(-8.5, 8.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ff7a2f';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+    ctx.lineWidth = 2;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // North is up: a mark in the corner, and a bar for scale.
+    this.disc(cw - 26, 26, 11, '#1c2733', 'N', ctx, 13);
+    const metres = [50, 100, 200, 500, 1000, 2000].find((m) => m * s >= 70) ?? 2000;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(16, ch - 30, metres * s + 4, 8);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(18, ch - 28, metres * s, 4);
+    ctx.font = '600 12px "Helvetica Neue", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(metres >= 1000 ? `${metres / 1000} km` : `${metres} m`, 18, ch - 34);
+  }
+
+  private disc(x: number, y: number, radius: number, colour: string, letter?: string, ctx = this.ctx, font = 10): void {
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fillStyle = colour;
@@ -283,7 +419,7 @@ export class Minimap {
     ctx.stroke();
     if (letter) {
       ctx.fillStyle = '#fff';
-      ctx.font = '700 10px "Helvetica Neue", system-ui, sans-serif';
+      ctx.font = `700 ${font}px "Helvetica Neue", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(letter, x, y + 0.5);
