@@ -91,13 +91,30 @@ async function start(): Promise<void> {
     casual: { label: '6. Casual Walk', change: { animationFiles: ['../../walks/casual-walk.glb'], animations: { walk: 'casual-walk' } } },
     stylish: { label: '7. Stylish Walk', change: { animationFiles: ['../../walks/stylish-walk.glb'], animations: { walk: 'stylish-walk' } } },
   };
-  const walk = params.get('walk');
+  // The same for the run: ?run=<name>. The sprint takes the same clip, so that nothing else is mixed into it.
+  const both = (file: string, clip: string): Parameters<typeof loadFigure>[1] => ({ animationFiles: [file], animations: { walk: id, run: clip, sprint: clip } });
+  const RUNS: Record<string, { label: string; change: Parameters<typeof loadFigure>[1] }> = {
+    old: { label: 'A. Old one (game run)', change: { animations: { walk: id } } },
+    meshy: { label: 'B. Meshy default', change: both('../gizha/gizha.glb', 'Running') },
+    'run-2': { label: 'C. Run 2', change: both('../../walks/run-2.glb', 'run-2') },
+    'run-3': { label: 'D. Run 3', change: both('../../walks/run-3.glb', 'run-3') },
+    'run-fast': { label: 'E. Run Fast', change: both('../../walks/run-fast.glb', 'run-fast') },
+  };
+  const run = params.get('run');
+  const walk = run ? null : params.get('walk');
   const bar = el('div');
   bar.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;z-index:5';
   for (const [key, w] of Object.entries(WALKS)) {
     const a = el('a', w.label);
     a.href = `?character=${id}&walk=${key}`;
     a.style.cssText = `padding:6px 10px;border-radius:6px;font:600 13px system-ui;text-decoration:none;color:#fff;background:${key === walk ? '#d9622b' : 'rgba(20,28,36,0.8)'}`;
+    bar.append(a);
+  }
+  bar.append(Object.assign(el('div'), { style: 'flex-basis:100%;height:0' }));
+  for (const [key, r] of Object.entries(RUNS)) {
+    const a = el('a', r.label);
+    a.href = `?character=${id}&run=${key}`;
+    a.style.cssText = `padding:6px 10px;border-radius:6px;font:600 13px system-ui;text-decoration:none;color:#fff;background:${key === run ? '#d9622b' : 'rgba(20,28,36,0.8)'}`;
     bar.append(a);
   }
   document.body.append(bar);
@@ -150,7 +167,7 @@ async function start(): Promise<void> {
 
   let figure: Figure;
   try {
-    figure = await loadFigure(id, walk && WALKS[walk] ? WALKS[walk].change : undefined);
+    figure = await loadFigure(id, run && RUNS[run] ? RUNS[run].change : walk && WALKS[walk] ? WALKS[walk].change : undefined);
   } catch (e) {
     $('status').replaceWith(el('div', e instanceof Error ? e.message : String(e), 'note bad'));
     renderer.setAnimationLoop(() => renderer.render(scene, camera));
@@ -186,6 +203,7 @@ async function start(): Promise<void> {
 
   // (A walk being tried is shown walking at once.)
   if (walk) setSpeed(1.6);
+  if (run) setSpeed(5.6);
   Object.assign(window, { check: { figure, state, scene, camera, renderer, orbit, setSpeed, moves } });
   const timer = new THREE.Timer();
   renderer.setAnimationLoop(() => {

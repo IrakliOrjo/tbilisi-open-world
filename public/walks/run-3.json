@@ -1,0 +1,11 @@
+{
+  "gestures": [
+    {
+      "id": "run-3",
+      "name": "Run 3",
+      "seconds": 0.8,
+      "loop": true,
+      "from": "tako_Run_3_15.glb"
+    }
+  ]
+}
