@@ -20,6 +20,8 @@ const message: Play<'message'> = (step, stage) => {
 };
 
 const call: Play<'call'> = (step, stage) => {
+  // A call for later, on the way: the mission goes on at once.
+  if (step.after) { stage.words.callLater(step.after, step.from, step.lines, step.out); return undefined; }
   let done = false;
   void stage.words.call(step.from, step.lines, step.out).then(() => { done = true; });
   return step.over ? undefined : { update: () => done, end: () => { if (!done) stage.words.hangUp(); } };
@@ -113,6 +115,17 @@ const walk: Play<'walk'> = (step, stage) => {
   };
 };
 
+const place: Play<'place'> = (step, stage) => ({
+  update: () => {
+    const a = performer(stage, step.who), at = stage.spot(step.at);
+    if (!a) return false;
+    a.place(at.x, at.y, ((step.heading ?? 0) * Math.PI) / 180);
+    return true;
+  },
+});
+
+const owe: Play<'owe'> = (step, stage) => { stage.owe(step.debt, step.why); };
+
 const face: Play<'face'> = (step, stage) => {
   const to = step.to;
   return {
@@ -152,7 +165,7 @@ function settle(beat: Beat, stage: Stage): void {
   if (beat.kind === 'walk') {
     const a = performer(stage, beat.who), to = stage.spot(beat.to);
     if (a) a.place(to.x, to.y, Math.hypot(to.x - a.x, to.y - a.y) > 0.5 ? Math.atan2(to.x - a.x, to.y - a.y) : a.facing);
-  } else if (beat.kind === 'face') play(beat, stage).update?.(0);
+  } else if (beat.kind === 'face' || beat.kind === 'place') play(beat, stage).update?.(0);
   else if (beat.kind === 'gesture') {
     const held = beat.name !== null && beat.name !== 'nod' && beat.name !== 'shake' && beat.stay;
     performer(stage, beat.who)?.gesture(held ? beat.name : null, { stay: true });
@@ -410,7 +423,7 @@ const defend: Play<'defend'> = (step, stage) => {
 /** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
 export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff' | 'protect' | 'protectOff';
 
-const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, face, gesture, board, alight, drive, scene, shot, choice, when, tail, chase, catch: catchUp, heat, loseHeat, defend };
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, place, owe, face, gesture, board, alight, drive, scene, shot, choice, when, tail, chase, catch: catchUp, heat, loseHeat, defend };
 
 /** Starts a step (not one of the runner's own kinds). */
 export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {

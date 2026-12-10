@@ -27,6 +27,8 @@ export class Health {
   down = -1;
   /** What last took health and how much, and how many times the game has started again: for the checks. */
   last = { cause: '', amount: 0 };
+  /** While this says so, no car hurts or shoves the player (a staged scene walks them where it will). */
+  staged: (() => boolean) | null = null;
   restarts = 0;
   /** Set by the game: is a moving car upon this spot (game space)? */
   car: ((x: number, z: number) => Struck | null) | null = null;
@@ -126,7 +128,7 @@ export class Health {
       }
       this.wasGrounded = s.grounded;
       // ---- a car
-      const hit = this.spared > 0 ? null : this.car?.(p.x, p.z);
+      const hit = this.spared > 0 || this.staged?.() ? null : this.car?.(p.x, p.z);
       if (hit) {
         this.spared = 1;
         const shove = Math.min(8, hit.speed + 1.5);

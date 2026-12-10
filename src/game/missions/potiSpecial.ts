@@ -20,6 +20,7 @@ export const potiSpecial: Mission = {
   pays: 400,
   opens: ['tako'],
   offer: {
+    after: ['welcome-home'],
     // She rings about something else (whether a car should have a name) and gets to the job last.
     call: [
       { speaker: T, text: 'სანდრო. მანქანას სახელს არქმევ?' },

@@ -9,9 +9,9 @@
 import type * as THREE from 'three/webgpu';
 import { Actor } from './actor.ts';
 import type { Streets } from './actor.ts';
-import { SEAT, buildBench } from './bench.ts';
+import { SEAT, buildBench, buildChair } from './bench.ts';
 import type { Physics } from './physics.ts';
-import { storyPlace } from './spots.ts';
+import { CHAIR_SPACE, storyPlace } from './spots.ts';
 import type { World } from './world.ts';
 
 /** Where Tako stands, map metres from the garage's mark (x east, y north), clear of a car driven onto it; she looks at the player from this close. */
@@ -38,6 +38,7 @@ export class Cast {
   /** Those a mission has taken: their routine waits. */
   private readonly taken = new Set<string>();
   private bench: THREE.Group | null = null;
+  private chair: THREE.Group | null = null;
 
   private readonly scene: THREE.Scene;
   private readonly world: World;
@@ -125,6 +126,11 @@ export class Cast {
   }
 
   update(dt: number): void {
+    // The chair that keeps the parking space in the yard (mission 1), once its ground has loaded.
+    if (!this.chair) {
+      const c = CHAIR_SPACE, h = (c.heading * Math.PI) / 180;
+      this.chair = buildChair(this.scene, this.world, this.physics, c.x + Math.sin(h) * c.chairAhead, c.y + Math.cos(h) * c.chairAhead, h);
+    }
     for (const [id, a] of this.actors) {
       if (!this.taken.has(id)) this.routines.get(id)?.update?.(a, dt);
       a.update(dt);

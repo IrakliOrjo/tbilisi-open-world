@@ -67,3 +67,30 @@ function benchModel(): THREE.Group {
   }
   return g;
 }
+
+/**
+ * Mission 1: the chair that keeps a parking space in the yard. An old kitchen chair, not solid (a car may nudge
+ * through it). Stands at (x, map y) with its back to `heading`; null while that ground is not loaded yet.
+ */
+export function buildChair(scene: THREE.Scene, world: World, physics: Physics, x: number, y: number, heading: number): THREE.Group | null {
+  if (world.groundState(x, -y) !== 'ready') return null;
+  const top = world.heightAt(x, -y) + 3;
+  const hit = physics.raycast(x, top, -y, 0, -1, 0, 8, undefined, true);
+  const g = new THREE.Group();
+  const part = (m: THREE.Material, w: number, h: number, d: number, px: number, py: number, pz: number): void => {
+    const mesh = new THREE.Mesh(box, m);
+    mesh.scale.set(w, h, d);
+    mesh.position.set(px, py, pz);
+    mesh.castShadow = mesh.receiveShadow = true;
+    g.add(mesh);
+  };
+  const wood = paint('#8a6a45', 0.8), seat = paint('#7a2f2a', 0.7);
+  for (const sx of [-0.18, 0.18]) for (const sz of [-0.18, 0.18]) part(wood, 0.04, sz > 0 ? 0.92 : 0.44, 0.04, sx, sz > 0 ? 0.46 : 0.22, sz);
+  part(seat, 0.42, 0.04, 0.42, 0, 0.45, 0);
+  part(wood, 0.4, 0.09, 0.03, 0, 0.84, 0.18);
+  part(wood, 0.4, 0.07, 0.03, 0, 0.66, 0.18);
+  g.position.set(x, hit === null ? top - 3 : top - hit, -y);
+  g.rotation.y = -heading;
+  scene.add(g);
+  return g;
+}

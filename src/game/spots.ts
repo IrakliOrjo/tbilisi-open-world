@@ -23,6 +23,12 @@ export const STORY_PLACES: StoryPlace[] = [
  */
 export const BOMBORA = { x: -2981, y: 1636, heading: 80, yard: 28, looks: 7 + 8 * 1 + 64 };
 
+/**
+ * Mission 1: the parking space in the yard that somebody keeps with a chair, beside the car that always stands there
+ * (picked on 10 Dec 2026 from above). A car is to stand on the spot facing `heading`; the chair stands at its head.
+ */
+export const CHAIR_SPACE = { x: -2978.6, y: 1636, heading: 8, chairAhead: 3.1 };
+
 export function storyPlace(id: string): StoryPlace {
   const p = STORY_PLACES.find((s) => s.id === id);
   if (!p) throw new Error(`No story place "${id}"`);

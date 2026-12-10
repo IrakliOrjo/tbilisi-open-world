@@ -51,7 +51,7 @@ import { Gesturer, gestureSet } from './game/figure/gestures.ts';
 import { Hero, Scenes } from './game/scenes.ts';
 import { Phone } from './game/phone.ts';
 import { Cast } from './game/cast.ts';
-import { HEAT_RULE } from './game/missions/index.ts';
+import { FIRST_MISSION, HEAT_RULE, MISSIONS } from './game/missions/index.ts';
 import { Missions } from './game/missions/runner.ts';
 import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, Stage, Where } from './game/missions/types.ts';
 import { Wipers } from './game/wipers.ts';
@@ -860,6 +860,11 @@ async function start(): Promise<void> {
   const makeMissionCar = (m: { spec: CarSpec; as: CarSnap | null; car: Vehicle | null; wipers: Wipers | null }): void => {
     const s = m.spec, at = m.as ?? { ...spotOf(s.at), heading: (s.heading * Math.PI) / 180 };
     if (world.groundState(at.x, -at.y) !== 'ready') return;
+    // In a row of parked cars it stands exactly where one of them stood.
+    if (s.swap && !m.as) {
+      const parked = world.life.cars.nearest(at.x, -at.y, 4);
+      if (parked) { world.life.takeCar(parked); at.x = parked.x; at.y = parked.y; at.heading = parked.heading; }
+    }
     const cars = world.life.cars, body = typeof s.model === 'number' ? s.model : cars.bodyNamed(s.model) ?? 0;
     // (The ground there, not a roof or a tree over it.)
     const top = world.heightAt(at.x, -at.y) + 2, ground = physics.raycast(at.x, top, -at.y, 0, -1, 0, 5, character.collider, true);
@@ -923,6 +928,7 @@ async function start(): Promise<void> {
   const stage: Stage = {
     words, markers, money, actions, scenes, hero,
     fail: (why) => missions.fail(why),
+    owe: (debt, why) => { money.owe(debt, why); keep(); },
     heat: { level: () => heat.level, set: (level) => heat.set(level) },
     fights: {
       friend: (who) => { missionFriends.set(who, bringFriend(who)); },
@@ -1061,9 +1067,19 @@ async function start(): Promise<void> {
   }, params.get('test') === 'offers');
   // ?mission=poti starts a mission directly; otherwise a mission the save was in the middle of goes on from its checkpoint.
   {
-    const wanted = params.get('mission');
+    // A game in which nothing is passed yet opens with mission 1 (not with ?story=0, nor in a check: ?test=…, ?x=…).
+    let wanted = params.get('mission'), put = false;
     const go = (): void => {
-      if (!playing || world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(go, 500); return; }
+      if (!playing) { window.setTimeout(go, 500); return; }
+      if (!wanted && !resume && progress.missions.length === 0 && params.get('story') !== '0' && !params.has('test') && !params.has('x')) wanted = FIRST_MISSION;
+      // A mission that begins somewhere: the player is put there, and it starts once that ground has loaded.
+      const from = wanted ? MISSIONS[wanted]?.begin : undefined;
+      if (from && !put) {
+        put = true;
+        place(from.at.x, from.at.y, from.heading);
+        if (from.hours !== undefined && !params.has('t')) atmosphere.setTime(from.hours);
+      }
+      if (world.groundState(character.position.x, character.position.z) !== 'ready') { window.setTimeout(go, 500); return; }
       if (wanted) { if (!missions.start(wanted)) toast(`There is no mission "${wanted}".`, 5); }
       else if (resume) missions.resume(resume);
     };
@@ -1266,6 +1282,7 @@ async function start(): Promise<void> {
     pistol.update(dt, driving.stage === 'foot');
     streaks.update(dt);
     fists.update(dt, driving.stage === 'foot');
+    health.staged ??= () => scenes.active;
     health.update(dt);
     // The pistol in the open is looked at twice a second (step 13.1).
     if (pistol.drawn && driving.stage === 'foot') {

@@ -49,7 +49,7 @@ export interface Performer {
 }
 
 /** The steps a scene (or an answer) may hold. */
-export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' }>;
+export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'place' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' }>;
 
 export type Step =
   /** Lines as subtitles. The mission waits for them, unless they are spoken `over` what comes next. */
@@ -60,7 +60,7 @@ export type Step =
   | { kind: 'goto'; at: Where; text: string; reach?: number; by?: 'foot' | 'car'; letter?: string }
   | { kind: 'wait'; seconds: number }
   /** A phone call (`out`: the player rings them). The mission waits until it is over, unless `over`. */
-  | { kind: 'call'; from: string; lines: Line[]; out?: boolean; over?: boolean }
+  | { kind: 'call'; from: string; lines: Line[]; out?: boolean; over?: boolean; /** The phone rings this many seconds from now, over whatever is going on then. */ after?: number }
   /** Get into one of the mission's cars. */
   | { kind: 'enter'; car: string; text: string }
   /** Bring one of the mission's cars to a place and stop there, at its wheel. */
@@ -75,6 +75,10 @@ export type Step =
   | { kind: 'keepOff'; car: string }
   /** One of the mission's people walks to a spot (hurrying, if so). The mission waits for them, unless `over`. */
   | { kind: 'walk'; who: string; to: Where; hurry?: boolean; over?: boolean }
+  /** They are stood at a spot at once, facing `heading` degrees clockwise from north (somebody who walks into a scene from out of sight). */
+  | { kind: 'place'; who: string; at: Where; heading?: number }
+  /** The player owes this much from now (shown under the money), with a note of why. */
+  | { kind: 'owe'; debt: number; why: string }
   /** They turn to face the player, another of the mission's people, or a spot; null: back to the way they stood. */
   | { kind: 'face'; who: string; to: 'player' | { who: string } | { at: Where } | null }
   /**
@@ -142,6 +146,8 @@ export interface CarSpec {
   paint?: string;
   at: Where;
   heading: number;
+  /** It takes the place of the parked car standing at `at` (within 4 m), which is seen no more: for a place in a row of parked cars. */
+  swap?: boolean;
   /** 1 (sound, the default) to 0. */
   condition?: number;
   faults?: Partial<Faults>;
@@ -158,6 +164,8 @@ export interface Mission {
   title: string;
   giver: string;
   steps: Step[];
+  /** Where the player is put when it starts from its beginning (`heading` in degrees clockwise from north), and the hour it then is. Left out: where they are. */
+  begin?: { at: { x: number; y: number }; heading: number; hours?: number };
   /** The cars it brings, standing where they wait from the start. */
   cars?: CarSpec[];
   /** The people it uses. They go back to what they do when it is over. */
@@ -262,6 +270,8 @@ export interface Stage {
   toast(text: string): void;
   /** The scene in play: bars, camera, skipping. */
   scenes: Scenes;
+  /** Sets what the player owes. */
+  owe(debt: number, why: string): void;
   /** The player as one of a scene's people. */
   hero: Performer;
   /** The mission has failed, and why (a step that can be lost says so itself). */
