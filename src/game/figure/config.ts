@@ -18,8 +18,12 @@ export interface CharacterConfig {
   capsule?: { radius?: number; height?: number };
   /** More files to take animations from, beside this one. */
   animationFiles?: string[];
-  /** Which clip plays for which state: a clip's name, or the name with the ground speed (m/s) it is drawn for. */
-  animations?: Partial<Record<StateName, string | { clip: string; speed?: number }>>;
+  /**
+   * Which clip plays for which state: a clip's name, or the name with the ground speed (m/s) it is drawn for.
+   * `sway` under 1 takes that share of the swing of the hips and the back out of it (0.4 leaves 40 %): a walk
+   * from a library made plainer.
+   */
+  animations?: Partial<Record<StateName, string | { clip: string; speed?: number; sway?: number }>>;
   /** The character whose animations fill the states this one has no clip for. Left out: the stand-in. false: none. */
   borrow?: string | false;
   /** Bones the automatic matching got wrong: body part → the bone's name in the file. */

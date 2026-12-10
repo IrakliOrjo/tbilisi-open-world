@@ -3,5 +3,5 @@
   "model": "georgian.glb",
   "height": 1.78,
   "animationFiles": ["../../walks/quick-walk.glb"],
-  "animations": { "walk": "quick-walk" }
+  "animations": { "walk": { "clip": "quick-walk", "sway": 0.35 } }
 }

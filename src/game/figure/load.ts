@@ -158,7 +158,31 @@ function sameSkeleton(file: Loaded, rig: Rig): boolean {
   return true;
 }
 
-interface Library { rig: Rig; clips: Map<string, THREE.AnimationClip>; states: Partial<Record<StateName, { clip: string; speed?: number }>> }
+interface Library { rig: Rig; clips: Map<string, THREE.AnimationClip>; states: Partial<Record<StateName, { clip: string; speed?: number; sway?: number }>> }
+
+/**
+ * Makes a walk plainer: the turning of the named bones (the hips and the back) keeps only the share `keep` of how far
+ * it swings from its middle. The legs hang from the hips, so the feet follow by a little.
+ */
+function steady(clip: THREE.AnimationClip, bones: string[], keep: number): void {
+  const mid = new THREE.Quaternion(), q = new THREE.Quaternion();
+  for (const track of clip.tracks) {
+    const dot = track.name.lastIndexOf('.');
+    if (track.name.slice(dot + 1) !== 'quaternion' || !bones.includes(track.name.slice(0, dot))) continue;
+    const v = track.values, n = v.length / 4;
+    // The middle of the swing: the mean of the keys, all taken on one side of the sphere.
+    const m = [0, 0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const s = v[i * 4] * v[0] + v[i * 4 + 1] * v[1] + v[i * 4 + 2] * v[2] + v[i * 4 + 3] * v[3] < 0 ? -1 : 1;
+      for (let k = 0; k < 4; k++) m[k] += s * v[i * 4 + k];
+    }
+    mid.set(m[0], m[1], m[2], m[3]).normalize();
+    for (let i = 0; i < n; i++) {
+      q.fromArray(v, i * 4);
+      q.copy(mid.clone().slerp(q, keep)).toArray(v, i * 4);
+    }
+  }
+}
 const libraries = new Map<string, Promise<Library>>();
 
 function chosenStates(cfg: CharacterConfig, clipNames: string[]): Library['states'] {
@@ -231,7 +255,9 @@ export async function loadFigure(id: string): Promise<Figure> {
     const have = clips.get(want.clip);
     if (!have) { notes.push(`character.json gives "${want.clip}" for ${state}, but there is no clip of that name. The clips are: ${[...clips.keys()].join(', ')}.`); continue; }
     // Clips are adjusted below; work on a copy so one clip can serve two states.
-    picked.set(state, { clip: have.clip.clone(), from: have.from, speed: want.speed });
+    const clip = have.clip.clone();
+    if (want.sway !== undefined && want.sway < 1 && rig.humanoid) steady(clip, [rig.humanoid.hips.name, ...rig.humanoid.spine.map((b) => b.name)], Math.max(0, want.sway));
+    picked.set(state, { clip, from: want.sway !== undefined && want.sway < 1 ? `${have.from}, hips and back steadied to ${Math.round(want.sway * 100)} %` : have.from, speed: want.speed });
   }
 
   // States still empty are borrowed.
