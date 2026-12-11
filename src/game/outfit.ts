@@ -48,22 +48,35 @@ const VESTS = ['#e6d21f', '#f07a1a'], HELMETS = ['#f2f0e6', '#f0c419', '#e8651a'
 /** Otar's men: leather coats, and the hair of men past fifty. */
 const LEATHER = ['#1d1714', '#2b1e16', '#141416', '#33261c'], GREYS = [HAIRS[5], HAIRS[6], HAIRS[4]];
 
+/**
+ * The models of the groups (made in Meshy, public/characters/<id>), two to a group, worn by turns. Fighters loads them
+ * after it starts (Fighters.create); until then, or if one cannot be loaded, the colours below are worn on the stand-in.
+ */
+export const GROUP_MODELS = {
+  police: ['officer-man', 'officer-woman'],
+  rezo: ['rezo-bald', 'rezo-chain'],
+  security: ['guard-big', 'guard-bald'],
+  builders: ['builder-old', 'builder-young'],
+  otar: ['otar-coat', 'otar-jacket'],
+} as const;
+const worn = (group: keyof typeof GROUP_MODELS, n: number): string => GROUP_MODELS[group][n % 2];
+
 /** One of Rezo's men, picked by `n`. */
 export function tracksuit(n: number): Dress {
   const suit = TRACKSUITS[n % TRACKSUITS.length];
-  return { shirt: suit, trousers: suit, skin: SKINS[(n >> 2) % 3], hair: HAIRS[n % 2 ? 0 : 4], shortSleeves: false, size: 0.99 + ((n * 7) % 5) * 0.015 };
+  return { shirt: suit, trousers: suit, skin: SKINS[(n >> 2) % 3], hair: HAIRS[n % 2 ? 0 : 4], shortSleeves: false, size: 0.99 + ((n * 7) % 5) * 0.015, model: worn('rezo', n) };
 }
 
 export const GROUPS = {
   /** Patrol police: the dark uniform and the cap, as the officers of the street wear (step 13.2). */
-  police: { name: 'Patrol police', dress: (n: number): Dress => ({ shirt: UNIFORM.shirt, trousers: UNIFORM.trousers, skin: SKINS[n % 4], hair: UNIFORM.cap, shortSleeves: false, size: 0.97 + ((n * 3) % 3) * 0.022 }) },
+  police: { name: 'Patrol police', dress: (n: number): Dress => ({ shirt: UNIFORM.shirt, trousers: UNIFORM.trousers, skin: SKINS[n % 4], hair: UNIFORM.cap, shortSleeves: false, size: 0.97 + ((n * 3) % 3) * 0.022, model: worn('police', n) }) },
   rezo: { name: "Rezo's men", dress: tracksuit },
   /** Zaza's security: black polo shirts, big men. (The earpiece is too small to show on this body.) */
-  security: { name: "Zaza's security", dress: (n: number): Dress => ({ shirt: '#0e0f11', trousers: n % 2 ? '#1a1c20' : '#23262b', skin: SKINS[(n >> 1) % 3], hair: HAIRS[n % 3 === 2 ? 4 : 0], shortSleeves: true, size: 1.03 + ((n * 5) % 4) * 0.012, wide: 1.08 }) },
+  security: { name: "Zaza's security", dress: (n: number): Dress => ({ shirt: '#0e0f11', trousers: n % 2 ? '#1a1c20' : '#23262b', skin: SKINS[(n >> 1) % 3], hair: HAIRS[n % 3 === 2 ? 4 : 0], shortSleeves: true, size: 1.03 + ((n * 5) % 4) * 0.012, wide: 1.08, model: worn('security', n) }) },
   /** Builders: high-visibility vests over bare forearms, helmets, dusty boots. */
-  builders: { name: 'Builders', dress: (n: number): Dress => ({ shirt: VESTS[n % VESTS.length], trousers: n % 3 ? '#4b4a45' : '#2f3a4d', skin: SKINS[1 + (n % 3)], hair: HELMETS[n % HELMETS.length], shortSleeves: true, size: 0.96 + ((n * 7) % 5) * 0.015, shoes: '#6b5a44' }) },
+  builders: { name: 'Builders', dress: (n: number): Dress => ({ shirt: VESTS[n % VESTS.length], trousers: n % 3 ? '#4b4a45' : '#2f3a4d', skin: SKINS[1 + (n % 3)], hair: HELMETS[n % HELMETS.length], shortSleeves: true, size: 0.96 + ((n * 7) % 5) * 0.015, shoes: '#6b5a44', model: worn('builders', n) }) },
   /** Otar's men: older, in leather coats. */
-  otar: { name: "Otar's men", dress: (n: number): Dress => ({ shirt: LEATHER[n % LEATHER.length], trousers: n % 2 ? '#1b1c1f' : '#26221f', skin: SKINS[n % 3], hair: GREYS[n % GREYS.length], shortSleeves: false, size: 0.97 + ((n * 3) % 4) * 0.012, wide: 1.06 }) },
+  otar: { name: "Otar's men", dress: (n: number): Dress => ({ shirt: LEATHER[n % LEATHER.length], trousers: n % 2 ? '#1b1c1f' : '#26221f', skin: SKINS[n % 3], hair: GREYS[n % GREYS.length], shortSleeves: false, size: 0.97 + ((n * 3) % 4) * 0.012, wide: 1.06, model: worn('otar', n) }) },
 } as const;
 export type Group = keyof typeof GROUPS;
 

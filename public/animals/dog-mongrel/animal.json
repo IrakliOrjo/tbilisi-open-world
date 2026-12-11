@@ -1,0 +1,12 @@
+{
+  "name": "dog-mongrel",
+  "kind": "dog",
+  "model": "model.glb",
+  "length": 0.9,
+  "clips": [
+    "dog_walk",
+    "dog_run",
+    "dog_idle"
+  ],
+  "credit": "Street dogs, made with Meshy AI (meshy.ai), CC BY 4.0"
+}

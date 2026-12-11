@@ -32,6 +32,10 @@ const APART = 9, KERB = 6, STOP = [4, 7];
 const ROAD = 3;
 /** How far round a dog's head turns (radians) when it looks fully aside: as baked in pack.ts. */
 const TURN = 0.75;
+/** The place of the model (breed) in a stray's looks: looks = size + 8 × shade + 64 × tag + 128 × breed (see pack.ts). */
+export const BREED = 128;
+/** Which of the models (of its kind) a stray wears. */
+export const breedOf = (looks: number): number => Math.floor(looks / BREED);
 /** Paces, m/s: an amble, a trot, flat out. */
 export const AMBLE = 1.1, TROT = 2.6, RUN = 5.4;
 /** Seconds a dog waits at a kerb for someone to cross with before it goes another way. */
@@ -162,9 +166,15 @@ export class Strays {
   /** For each walkway: 1 where its start, and its end, meet a crossing over the road. */
   private readonly kerb: Uint8Array;
 
-  constructor(nav: Nav, random: () => number) {
+  /** Cats (step 14.3): the same life on the walkways, but alone, untagged, and no marshrutka is worth running after. */
+  readonly cats: boolean;
+  /** How many dog (or cat) models there are to wear: each new one is given one of them (`breedOf`). Set when they load. */
+  breeds = 1;
+
+  constructor(nav: Nav, random: () => number, cats = false) {
     this.nav = nav;
     this.random = random;
+    this.cats = cats;
     const n = nav.paths.count, crossing = (node: number): boolean => nav.nodePaths[node].some((o) => nav.pathKind[o] === PATH_CROSSING);
     this.kerb = new Uint8Array(n * 2);
     for (let i = 0; i < n; i++) {
@@ -193,8 +203,8 @@ export class Strays {
       const dog = this.random() < 0.45 ? this.placeResting(x, y, hidden) : this.placeRoaming(x, y, hidden);
       if (!dog) continue;
       staying++;
-      // A stray often has company: lying beside it, or two more trotting after it.
-      if (staying < target && this.random() < 0.3) {
+      // A stray dog often has company: lying beside it, or two more trotting after it. A cat keeps to itself.
+      if (!this.cats && staying < target && this.random() < 0.3) {
         if (dog.state === REST) {
           const friend = this.make(), a = dog.heading + Math.PI / 2 + (this.random() - 0.5);
           const r = 0.9 + this.random() * 0.5;
@@ -239,9 +249,12 @@ export class Strays {
     d.id = this.nextId++;
     d.phase = r() * 10;
     // Size, then fur shade (see pack.ts). Strays run bigger than the model: the larger sizes come up more often.
-    d.looks = Math.min(7, Math.floor(Math.sqrt(r()) * 8)) + 8 * Math.floor(r() * 8);
-    // Two in five have been caught, seen to and let go again: a tag in one ear (see pack.ts).
-    if (r() < 0.4) d.looks += 64;
+    // A cat keeps the colours of its model, or near them, and comes in the middle sizes.
+    d.looks = this.cats ? 2 + Math.floor(r() * 4) + 8 * 4 * Math.floor(r() * 2) : Math.min(7, Math.floor(Math.sqrt(r()) * 8)) + 8 * Math.floor(r() * 8);
+    // Two in five dogs have been caught, seen to and let go again: a tag in one ear (see pack.ts).
+    if (!this.cats && r() < 0.4) d.looks += 64;
+    // Which model it wears.
+    d.looks += BREED * Math.floor(r() * this.breeds);
     d.glance = r() * 4;
     return d;
   }
@@ -539,7 +552,7 @@ export class Strays {
     for (const c of this.dangers) if (c.speed > 3 && Math.hypot(c.x - d.x, c.y - d.y) < 7) this.frighten(d, c.x, c.y, 4 + r() * 3);
     if (d.fear > 0) d.fear -= dt;
     // A marshrutka going by: half the dogs awake run after it, barking.
-    if (!d.bus && !d.leaving && !d.home && (d.state === REST || d.state === ROAM)) {
+    if (!this.cats && !d.bus && !d.leaving && !d.home && (d.state === REST || d.state === ROAM)) {
       for (const c of this.cars) {
         if (c.body !== BODY_MINIBUS || c.v < 2.5 || c === d.seen || Math.abs(c.x - d.x) > BUS_NEAR || Math.abs(c.y - d.y) > BUS_NEAR) continue;
         if (Math.hypot(c.x - d.x, c.y - d.y) > BUS_NEAR) continue;

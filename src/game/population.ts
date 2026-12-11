@@ -33,7 +33,8 @@ import { Pack } from './pack.ts';
 import { ALIGHT, BOARD, DOWN, FLOORED, PeopleSim } from './peopleSim.ts';
 import type { Hazard, Walker } from './peopleSim.ts';
 import type { Physics } from './physics.ts';
-import { Strays } from './strays.ts';
+import { Strays, breedOf } from './strays.ts';
+import type { Stray } from './strays.ts';
 import { TrafficSim } from './trafficSim.ts';
 import type { Car, Obstacle } from './trafficSim.ts';
 import { Vehicle } from './vehicle.ts';
@@ -51,6 +52,8 @@ export interface PopulationOptions {
 const CARS = 40, WALKERS = 70;
 /** Stray dogs around the player, at any hour. */
 const DOGS = 12;
+/** Street cats kept about the player. */
+const CATS = 6;
 /** The nearest cars are solid; the rest are only drawn. */
 const SOLID = 10, SOLID_RANGE = 45;
 /** Cars and people this near have their height taken from the real ground under them. */
@@ -90,7 +93,14 @@ export class Population {
   onPasserby: ((id: string, figure: Figure) => void) | null = null;
   /** The stray dogs (pets), and their drawing once the dog model has been loaded. */
   readonly strays: Strays | null;
+  /** The dogs' models, one Pack each (public/animals, animals.json "dog"): the first set when it is ready. */
   pack: Pack | null = null;
+  private readonly dogPacks: (Pack | null)[] = [];
+  /** Step 14.3: the street cats, as the dogs but fewer, and their models. */
+  readonly cats: Strays | null;
+  private readonly catPacks: (Pack | null)[] = [];
+  /** The dogs and cats standing or lying still, for the people to step round. */
+  private readonly stillAnimals: { x: number; y: number; z: number }[] = [];
   /** Set by the game: the people in a fight (step 12.1), map metres; cars stop for them as for the player, and go round those down. */
   fighters: () => readonly { x: number; y: number; state: number; riding?: boolean }[] = () => [];
   /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
@@ -137,12 +147,17 @@ export class Population {
     this.traffic = options.traffic > 0 ? new TrafficSim(nav, random) : null;
     this.people = options.people > 0 ? new PeopleSim(nav, this.traffic, random) : null;
     this.strays = options.dogs > 0 ? new Strays(nav, random) : null;
-    // People step round the dogs sitting or lying on the walkways (the list is the dogs' own, kept up to date).
-    // The dogs cross the road behind people, chase the traffic's marshrutkas and lie by the shop doors.
+    this.cats = options.dogs > 0 ? new Strays(nav, random, true) : null;
+    // People step round the dogs and cats sitting or lying on the walkways (stillAnimals, refilled each frame).
+    // The dogs cross the road behind people, chase the traffic's marshrutkas and lie by the shop doors; the cats do
+    // all but the chasing.
     if (this.strays) {
-      if (this.people) { this.people.others = this.strays.still; this.strays.walkers = this.people.walkers; }
-      if (this.traffic) this.strays.cars = this.traffic.cars;
-      this.strays.doors = (x, y, reach) => world.life.doorsNear(x, y, reach);
+      for (const s of [this.strays, this.cats!]) {
+        if (this.people) s.walkers = this.people.walkers;
+        if (this.traffic) s.cars = this.traffic.cars;
+        s.doors = (x, y, reach) => world.life.doorsNear(x, y, reach);
+      }
+      if (this.people) this.people.others = this.stillAnimals;
     }
     this.buses = this.traffic && nav.routes.length ? new BusService(nav, this.traffic, random) : null;
     if (this.buses) world.life.cars.addBuses(scene, this.buses.signs);
@@ -156,9 +171,23 @@ export class Population {
     // People appear once their poses have been worked out.
     this.blood = new Blood(scene, physics);
     if (this.strays) {
-      listAnimals()
-        .then((list) => (list.dog?.length ? Pack.create(scene, list.dog[0]) : null))
-        .then((pack) => { this.pack = pack; }, (e) => console.warn('No dogs: the dog model could not be made ready.', e));
+      // Every model of each kind, the first two dogs first. A stray wears one of them (strays.ts `breedOf`); until its
+      // model is ready, or if it cannot be made, it wears the first.
+      listAnimals().then(async (list) => {
+        const make = async (kind: 'dog' | 'cat', packs: (Pack | null)[], strays: Strays): Promise<void> => {
+          const ids = list[kind] ?? [];
+          packs.length = ids.length;
+          packs.fill(null);
+          strays.breeds = Math.max(1, ids.length);
+          for (const [i, id] of ids.entries()) {
+            try {
+              packs[i] = await Pack.create(scene, id);
+              if (kind === 'dog' && !this.pack) this.pack = packs[i];
+            } catch (e) { console.warn(`The ${kind} ${id} could not be made ready.`, e); }
+          }
+        };
+        await Promise.all([make('dog', this.dogPacks, this.strays!), make('cat', this.catPacks, this.cats!)]);
+      }).catch((e) => console.warn('No dogs or cats: the list of animals could not be read.', e));
     }
     if (this.people) Crowd.create(scene).then((crowd) => {
       this.crowd = crowd;
@@ -221,6 +250,7 @@ export class Population {
       traffic.crossers = people ? people.inTheRoad() : [];
       // A dog crossing the road behind somebody is stopped for as they are (step 14.2).
       if (this.strays && this.pack) for (const o of this.strays.inTheRoad(traffic.crossers)) obstacles.push(o);
+      if (this.cats && this.catPacks[0]) for (const o of this.cats.inTheRoad(traffic.crossers)) obstacles.push(o);
       const hidden = unseen(150);
       this.buses?.update(dt, px, py, this.atmosphere.hours, (x, y) => hidden(x, y) && ready(x, y));
       traffic.populate(px, py, Math.round(CARS * carShare * this.options.traffic), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 10);
@@ -252,9 +282,22 @@ export class Population {
       const hidden = unseen(80);
       strays.populate(px, py, Math.round(DOGS * this.options.dogs), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 6);
       strays.update(dt);
-      this.sit(px, py);
-      this.pack.draw(strays.dogs, camera, this.time);
+      this.sit(strays, px, py);
+      this.drawPacks(this.dogPacks, strays.dogs, camera);
     }
+    const cats = this.cats;
+    if (cats && this.catPacks.some((p) => p)) {
+      cats.player = onFoot ? { x: px, y: py, z: p.y } : null;
+      cats.dangers = hazards;
+      cats.populate(px, py, Math.round(CATS * this.options.dogs), (x, y) => unseen(80)(x, y) && ready(x, y), first ? 3000 : 6);
+      cats.update(dt);
+      this.sit(cats, px, py);
+      this.drawPacks(this.catPacks, cats.dogs, camera);
+    }
+    // The people step round the dogs and cats that are still.
+    this.stillAnimals.length = 0;
+    if (strays) for (const d of strays.still) this.stillAnimals.push(d);
+    if (cats) for (const d of cats.still) this.stillAnimals.push(d);
     this.first = false;
   }
 
@@ -512,9 +555,17 @@ export class Population {
     }
   }
 
-  /** Sets the nearby dogs on the real ground: a walkway's height can be a kerb's height off it. */
-  private sit(px: number, py: number): void {
-    for (const d of this.strays!.dogs) {
+  /** Each model draws the animals that wear it; those whose model is not ready wear the first that is. */
+  private drawPacks(packs: readonly (Pack | null)[], animals: readonly Stray[], camera: THREE.PerspectiveCamera): void {
+    const fallback = packs.findIndex((p) => p);
+    packs.forEach((pack, i) => {
+      if (pack) pack.draw(animals, camera, this.time, (a) => { const b = breedOf(a.looks); return b === i || (i === fallback && !packs[b]); });
+    });
+  }
+
+  /** Sets the nearby dogs (or cats) on the real ground: a walkway's height can be a kerb's height off it. */
+  private sit(strays: Strays, px: number, py: number): void {
+    for (const d of strays.dogs) {
       if ((d.id + this.tick) % 4 || Math.abs(d.x - px) > GROUNDED || Math.abs(d.y - py) > GROUNDED) continue;
       const hit = this.physics.raycast(d.x, d.z + 1.2, -d.y, 0, -1, 0, 3, undefined, true);
       if (hit === null) continue;
@@ -581,8 +632,8 @@ export class Population {
   }
 
   /** For the line of figures on screen. */
-  get counts(): { cars: number; walkers: number; buses: number; dogs: number } {
+  get counts(): { cars: number; walkers: number; buses: number; dogs: number; cats: number } {
     const buses = this.traffic?.cars.reduce((n, c) => n + (c.line ? 1 : 0), 0) ?? 0;
-    return { cars: (this.traffic?.cars.length ?? 0) - buses, walkers: this.people?.walkers.length ?? 0, buses, dogs: this.pack ? (this.strays?.dogs.length ?? 0) : 0 };
+    return { cars: (this.traffic?.cars.length ?? 0) - buses, walkers: this.people?.walkers.length ?? 0, buses, dogs: this.pack ? (this.strays?.dogs.length ?? 0) : 0, cats: this.catPacks.some((p) => p) ? (this.cats?.dogs.length ?? 0) : 0 };
   }
 }

@@ -220,8 +220,8 @@ export class Pack {
     return 1 + loop * FRAMES + Math.min(FRAMES - 1, Math.floor((t - Math.floor(t)) * FRAMES));
   }
 
-  /** Draws the animals where they are this frame. `time` is seconds since the game began. */
-  draw(animals: readonly Posed[], camera: THREE.PerspectiveCamera, time: number): void {
+  /** Draws the animals where they are this frame (those `mine` says wear this model). `time` is seconds since the game began. */
+  draw(animals: readonly Posed[], camera: THREE.PerspectiveCamera, time: number, mine: (a: Posed) => boolean = () => true): void {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
     const eye = camera.position;
@@ -229,7 +229,7 @@ export class Pack {
     this.far.clear();
     for (const a of animals) {
       const dx = a.x - eye.x, dz = -a.y - eye.z, d = Math.hypot(dx, dz);
-      if (d > RANGE) continue;
+      if (d > RANGE || !mine(a)) continue;
       this.sphere.center.set(a.x, a.z + 0.4, -a.y);
       if (!this.frustum.intersectsSphere(this.sphere)) continue;
       // Two poses and how much of the second: the shader mixes them.
@@ -250,7 +250,8 @@ export class Pack {
 
 /**
  * Per animal: ia = x, y, z, turn; ib = pose A, pose B, how much of B, looks.
- * The looks are one whole number: size (8 steps, 0.85 to 1.27 times the usual) + 8 × fur shade (8) + 64 × ear tag (0 or 1).
+ * The looks are one whole number: size (8 steps, 0.85 to 1.27 times the usual) + 8 × fur shade (8) + 64 × ear tag (0 or 1)
+ * + 128 × which model (breed) it wears, which is not read here: each model is a Pack of its own (strays.ts `breedOf`).
  */
 function packMaterial(picture: THREE.DataTexture, map: THREE.Texture | null): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.9 });

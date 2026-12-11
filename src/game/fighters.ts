@@ -25,7 +25,7 @@ import type { Stage } from './driving.ts';
 import { AIM, CLOSE, FightSim, GUARD, OUT, REEL, WAIT } from './fightSim.ts';
 import type { BodyPart, Fighter, Side } from './fightSim.ts';
 import { RANGE, STAIN_AFTER, bloodMeshes, markSize, stainRadius } from './blood.ts';
-import { markParts, putOn } from './outfit.ts';
+import { GROUP_MODELS, markParts, putOn } from './outfit.ts';
 import type { Dress } from './outfit.ts';
 import type { Physics } from './physics.ts';
 import type { Vehicle } from './vehicle.ts';
@@ -132,7 +132,16 @@ export class Fighters {
       console.warn(`Fighters: ${id} could not be loaded, so he wears the stand-in's body:`, e);
       return null;
     }))]);
-    return new Fighters(scene, physics, world, source, new Map(OWN_MODELS.flatMap((id, i) => (own[i] ? [[id, own[i]!] as const] : []))));
+    const made = new Fighters(scene, physics, world, source, new Map(OWN_MODELS.flatMap((id, i) => (own[i] ? [[id, own[i]!] as const] : []))));
+    // The groups' models come after, one at a time, so they do not hold up the start; the officers are usually
+    // handed over by the crowd first (adopt), and are not loaded twice.
+    void (async () => {
+      for (const id of Object.values(GROUP_MODELS).flat()) {
+        if (made.own.has(id)) continue;
+        try { made.adopt(id, await loadFigure(id)); } catch (e) { console.warn(`Fighters: ${id} could not be loaded, so the stand-in is worn in their place:`, e); }
+      }
+    })();
+    return made;
   }
 
   /** A passer-by's model (passersby.ts), loaded by the crowd: someone off the street who fights keeps their body. */
