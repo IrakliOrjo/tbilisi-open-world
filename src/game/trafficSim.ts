@@ -39,14 +39,15 @@ const PULL = [1.9, 1.9, 1.9, 1.15, 1.5, 1.6, 1.9, 1.5, 1.2, 0.95];
 /** The part of all new cars in traffic, and of the parked cars, that each of Phase 11's kinds drawn in code is. */
 export const CODE_KINDS: { body: number; share: number; parked: number }[] = [
   { body: BODY_OLD, share: 0.04, parked: 0.05 },
-  { body: BODY_GERMAN, share: 0.05, parked: 0.06 },
+  // The Mercedes made from a model file (public/vehicles/mercedes) has taken the German saloon's place in the street.
+  { body: BODY_GERMAN, share: 0, parked: 0 },
   { body: BODY_VAN, share: 0.03, parked: 0.025 },
   { body: BODY_TOW, share: 0.006, parked: 0.004 },
   { body: BODY_TIPPER, share: 0.012, parked: 0 },
 ];
 /** The kinds that are not one of the three common cars, and the part of all new cars that is each of them: the kinds above, then the cars made from model files. */
 const MODELS: { body: number; share: number }[] = CODE_KINDS.map(({ body, share }) => ({ body, share }));
-/** The common cars' part of the draw: saloons below the first number, hatchbacks below the second, four-by-fours above. */
+/** The common cars' part of what the rarer kinds leave: saloons below the first number, hatchbacks below the second, four-by-fours above. */
 const SALOONS = 0.38, HATCHBACKS = 0.6;
 
 /** The paint a car of `body` gets from the car colour `paint` (0–8): vans are mostly white, tow trucks yellow, tippers orange. */
@@ -61,8 +62,9 @@ export function kindPaint(body: number, paint: number): number {
 export function addModelBody(body: number, halfLength: number, halfWidth: number, wheelbase: number, share: number): void {
   SIZE[body] = [halfLength, halfWidth];
   WHEELBASE[body] = wheelbase;
-  PULL[body] = PULL[0];
-  if (!MODELS.some((m) => m.body === body)) MODELS.push({ body, share });
+  // A model that takes the place of a kind drawn in code (the marshrutka for the minibus) pulls away as that kind did.
+  PULL[body] ??= PULL[0];
+  if (share > 0 && !MODELS.some((m) => m.body === body)) MODELS.push({ body, share });
 }
 /** Seconds a bus stands at a stop: at least, and at most. */
 const DWELL_MIN = 7, DWELL_MAX = 16;
@@ -273,7 +275,11 @@ export class TrafficSim {
     if (this.boxed(lane) || !this.free(lane, s, 16)) return null;
     const car = new Car();
     const r = this.random();
-    car.body = r < SALOONS ? 0 : r < HATCHBACKS ? 1 : 2;
+    // The common three share what the rarer kinds leave, in their own proportions.
+    let rest = 1;
+    for (const m of MODELS) rest -= m.share;
+    rest = Math.max(rest, 0.1);
+    car.body = r < SALOONS * rest ? 0 : r < HATCHBACKS * rest ? 1 : 2;
     // The rare cars take the top of the same draw, so the rest of the random sequence is as it was.
     let edge = 1;
     for (const m of MODELS) {
@@ -282,7 +288,7 @@ export class TrafficSim {
     }
     car.paint = kindPaint(car.body, Math.floor(this.random() * 9));
     // A patrol car now and then, out of the draw that made it a saloon (the random sequence is as it was).
-    if (car.body === 0 && r < SALOONS / POLICE_SHARE) car.paint = POLICE_PAINT;
+    if (car.body === 0 && r < (SALOONS * rest) / POLICE_SHARE) car.paint = POLICE_PAINT;
     car.plate = Math.floor(this.random() * 16);
     car.keen = 0.82 + this.random() * 0.26;
     return this.add(car, lane, s);

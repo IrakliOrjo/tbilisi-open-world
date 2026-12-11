@@ -913,6 +913,8 @@ export class Cars {
     const sheet = signPicture(signs), material = carMaterial(sheet, false, SIGN_COLUMNS, SIGN_ROWS, true);
     this.liveBusMaterial = carMaterial(sheet, true, SIGN_COLUMNS, SIGN_ROWS, true);
     COACHES.forEach((coach, k) => {
+      // The minibus made from a model file (the marshrutka) is drawn with the other model cars.
+      if (this.models.has(BODY_BUS + k)) return;
       const model = coachModel(coach), pool = new Pool(model, material, 24, true);
       this.addShape(model, BODY_BUS + k);
       this.moving[BODY_BUS + k] = pool;

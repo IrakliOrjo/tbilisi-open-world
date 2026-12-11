@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CAR_SHAPES, CAR_SIZE } from './cars.ts';
-import { BODY_MODEL, addModelBody } from './trafficSim.ts';
+import { BODY_MINIBUS, BODY_MODEL, addModelBody } from './trafficSim.ts';
 import { HANDLING, handlingFor } from './vehicle.ts';
 import type { Handling } from './vehicle.ts';
 import { sitHeight } from './glass.ts';
@@ -40,6 +40,8 @@ export interface VehicleConfig {
   rear?: number | false;
   /** How it drives (step 11.2): one of the kinds in HANDLINGS ("taxi", "pickup", …), or numbers of its own. Left out, it is guessed from the weight and height. */
   handling?: string | Partial<Handling>;
+  /** Takes the place of a kind drawn in code: "minibus" makes it the minibus of the bus lines (the marshrutka), with the minibus's body number. */
+  replaces?: 'minibus';
 }
 
 /**
@@ -47,14 +49,15 @@ export interface VehicleConfig {
  * within `depth` metres of the car's nose or tail (default 0.6). Inside it, the parts of the picture that `pick`
  * says are the lamp glow when the lights are on: "grey" what has little colour (the glass and chrome of a lamp
  * on coloured paint), "dim" what is neither white nor coloured (a lamp on white paint), "light" what is not dark
- * (a lamp on black paint), "bright" only what is bright (a lamp on grey or silver paint), "red" what is red, "all"
- * everything.
+ * (a lamp on black paint), "bright" only what is bright (a lamp on grey or silver paint), "dark" only what is darker than
+ * light paint (the glass of a lamp on silver paint; with a second area picking "bright", the whole lamp), "red" what
+ * is red, "all" everything.
  */
 export interface LampArea {
   x: [number, number];
   y: [number, number];
   depth?: number;
-  pick?: 'grey' | 'dim' | 'light' | 'bright' | 'red' | 'all';
+  pick?: 'grey' | 'dim' | 'light' | 'bright' | 'dark' | 'red' | 'all';
 }
 
 export interface VehicleModel {
@@ -95,7 +98,8 @@ async function loadVehicle(id: string, body: number): Promise<VehicleModel> {
 /** Loads every car in public/vehicles and makes each known by its body number. One that cannot be loaded is left out. */
 export async function loadVehicles(): Promise<VehicleModel[]> {
   const ids = await listVehicles().catch(() => []);
-  const loaded = await Promise.all(ids.map((id, k) => loadVehicle(id, BODY_MODEL + k).catch((e: unknown) => {
+  // A car's body number is its place in the list after BODY_MODEL; one that takes the place of the minibus first finds out from its file.
+  const loaded = await Promise.all(ids.map((id, k) => loadVehicle(id, BODY_MODEL + k).then((m) => (m.config.replaces === 'minibus' ? { ...m, body: BODY_MINIBUS } : m)).catch((e: unknown) => {
     console.warn(`The car "${id}" could not be loaded and is left out.`, e);
     return null;
   })));

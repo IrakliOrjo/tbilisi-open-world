@@ -25,7 +25,7 @@ import { Router } from '../src/game/route.ts';
 import type { NavFile } from '../src/game/nav.ts';
 import { ALIGHT, BOARD, DOWN, PeopleSim, WAIT } from '../src/game/peopleSim.ts';
 import { Strays } from '../src/game/strays.ts';
-import { BODY_MODEL, TrafficSim, addModelBody } from '../src/game/trafficSim.ts';
+import { BODY_MINIBUS, BODY_MODEL, TrafficSim, addModelBody } from '../src/game/trafficSim.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const district = process.env.DISTRICT ?? 'vake', W = resolve(ROOT, 'public/world', district);
@@ -51,8 +51,8 @@ const busiestNear = (cx: number, cy: number, long: number, beside: boolean): { l
 const vehicleList = resolve(ROOT, 'public/vehicles/vehicles.json');
 if (process.env.VEHICLES !== '0' && existsSync(vehicleList)) {
   (JSON.parse(readFileSync(vehicleList, 'utf8')) as string[]).forEach((id, k) => {
-    const c = JSON.parse(readFileSync(resolve(ROOT, 'public/vehicles', id, 'vehicle.json'), 'utf8')) as { length: number; halfWidth: number; axles: [number, number]; share: number };
-    addModelBody(BODY_MODEL + k, c.length / 2, c.halfWidth, c.axles[1] - c.axles[0], c.share);
+    const c = JSON.parse(readFileSync(resolve(ROOT, 'public/vehicles', id, 'vehicle.json'), 'utf8')) as { length: number; halfWidth: number; axles: [number, number]; share: number; replaces?: string };
+    addModelBody(c.replaces === 'minibus' ? BODY_MINIBUS : BODY_MODEL + k, c.length / 2, c.halfWidth, c.axles[1] - c.axles[0], c.share);
   });
 }
 const minutes = Number(process.argv[2] ?? 10), CARS = Number(process.argv[3] ?? 45), PEOPLE = Number(process.argv[4] ?? 80), DOGS = Number(process.env.DOGS ?? 12);
@@ -294,7 +294,7 @@ for (const [name, px, py] of places) {
       const a = traffic.cars[i], b = traffic.cars[j];
       if (Math.hypot(a.x - b.x, a.y - b.y) < 1.7 && Math.abs(a.z - b.z) < 2) {
         overlaps++;
-        if (process.env.SHOW) for (const q of [a, b]) console.log(`    overlap f ${f} #${q.id}${q.line ? ' bus' : ''} lane ${q.lane}${nav.laneJunction[q.lane] >= 0 ? 'j' : ''} s ${q.s.toFixed(1)}/${nav.lanes.length[q.lane].toFixed(0)} v ${q.v.toFixed(1)} why ${q.why} by ${q.by} going round ${q.passLane >= 0} hurrying ${q.flee > 0} route ${q.route.slice(0, 2).join('>')}`);
+        if (process.env.SHOW) for (const q of [a, b]) console.log(`    overlap f ${f} #${q.id} body ${q.body}${q.line ? ' bus' : ''} lane ${q.lane}${nav.laneJunction[q.lane] >= 0 ? 'j' : ''} s ${q.s.toFixed(1)}/${nav.lanes.length[q.lane].toFixed(0)} v ${q.v.toFixed(1)} why ${q.why} by ${q.by} going round ${q.passLane >= 0} hurrying ${q.flee > 0} route ${q.route.slice(0, 2).join('>')}`);
       }
     }
     // The count of people on each crossing, which the cars go by, must agree with where the walkers say they are.
