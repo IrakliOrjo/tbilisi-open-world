@@ -71,6 +71,8 @@ interface Body {
 export class Crowd {
   /** The mannequin first, then the passers-by (passersby.ts), each null until its model has loaded. */
   private readonly bodies: (Body | null)[];
+  /** Kinds whose model could not be loaded: those people wear the mannequin rather than not being seen. */
+  private readonly failed = new Set<number>();
   /** Passers-by whose models have loaded, by id, for fighters to wear (see `eachPasserby`). */
   private readonly figures = new Map<string, Figure>();
   private passerbyListener: ((id: string, figure: Figure) => void) | null = null;
@@ -99,7 +101,7 @@ export class Crowd {
     const figure = await loadFigure(STAND_IN);
     await MeshoptSimplifier.ready;
     const crowd = new Crowd(scene, bake(figure, false, MANNEQUIN_SIZES));
-    // The passers-by come after: until one has loaded, those who are to wear it wear the mannequin.
+    // The passers-by come after: until one has loaded, those who are to wear it are not drawn (a second or so at the start).
     PASSERSBY.forEach((p, i) => {
       loadFigure(p.id).then((f) => {
         const body = bake(f, true, OWN_SIZES);
@@ -107,7 +109,10 @@ export class Crowd {
         scene.add(body.near.mesh, body.far.mesh);
         crowd.figures.set(p.id, f);
         crowd.passerbyListener?.(p.id, f);
-      }, (e: unknown) => console.warn(`The passer-by ${p.id} could not be loaded; the mannequin walks in their place.`, e));
+      }, (e: unknown) => {
+        crowd.failed.add(i + 1);
+        console.warn(`The passer-by ${p.id} could not be loaded; the mannequin walks in their place.`, e);
+      });
     });
     return crowd;
   }
@@ -125,6 +130,12 @@ export class Crowd {
 
   private body(w: Walker): Body {
     return this.bodies[kindOf(w.look)] ?? this.bodies[0]!;
+  }
+
+  /** The body to draw a walker with; null while their own model is still loading. */
+  private drawn(w: Walker): Body | null {
+    const k = kindOf(w.look);
+    return this.bodies[k] ?? (k === 0 || this.failed.has(k) ? this.bodies[0] : null);
   }
 
   /** Works out the pose of a walker: two rows of the picture and how much of the second. Left in rowA, rowB and mix. */
@@ -255,7 +266,8 @@ export class Crowd {
       if (d > RANGE) continue;
       sphere.center.set(w.x, y + 1, -w.y);
       if (!this.frustum.intersectsSphere(sphere)) continue;
-      const b = this.body(w);
+      const b = this.drawn(w);
+      if (!b) continue;
       this.pose(b, w, time);
       const pool = d < NEAR ? b.near : b.far;
       if (!pool.add(w.x, y, -w.y, -w.heading, this.rowA, this.rowB, this.mix, w.look)) continue;

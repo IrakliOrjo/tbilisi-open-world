@@ -1,0 +1,15 @@
+{
+  "name": "Police officer (woman)",
+  "model": "officer-woman.glb",
+  "height": 1.68,
+  "animationFiles": [
+    "../../walks/walking-woman.glb",
+    "../../walks/meshy-running.glb"
+  ],
+  "animations": {
+    "walk": "walking-woman",
+    "run": "meshy-running",
+    "sprint": "meshy-running"
+  },
+  "credit": "Passers-by made with Meshy AI (meshy.ai), CC BY 4.0"
+}

@@ -177,6 +177,8 @@ export class Pool {
 
   commit(): void {
     this.geometry.instanceCount = this.n;
+    // With no copies it is not drawn at all (nor into the shadows): each passer-by's model has a pool of its own.
+    this.mesh.visible = this.n > 0;
     // Only the part in use is sent to the graphics card.
     for (const attr of [this.a, this.b]) {
       attr.clearUpdateRanges();

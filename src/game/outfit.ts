@@ -23,7 +23,7 @@ export interface Dress { shirt: string; trousers: string; skin: string; hair: st
 export function dressFromLook(look: number): Dress {
   const field = (from: number, size: number): number => Math.floor(look / from) % size;
   // An officer (step 13.2): the uniform, and the cap where the hair is.
-  if (field(OFFICER_LOOK, 2)) return { shirt: UNIFORM.shirt, trousers: UNIFORM.trousers, skin: SKINS[field(256, 4)], hair: UNIFORM.cap, shortSleeves: false, size: field(8192, 8) * 0.022 + 0.9 };
+  if (field(OFFICER_LOOK, 2)) return { shirt: UNIFORM.shirt, trousers: UNIFORM.trousers, skin: SKINS[field(256, 4)], hair: UNIFORM.cap, shortSleeves: false, size: field(8192, 8) * 0.022 + 0.9, model: passerbyOf(look)?.id };
   // A passer-by with a body of their own keeps it, if the fighters have it (Fighters.adopt); the colours are for when they do not.
   return { shirt: SHIRTS[field(1, 16)], trousers: TROUSER_COLOURS[field(16, 16)], skin: SKINS[field(256, 4)], hair: HAIRS[field(1024, 8)], shortSleeves: field(65536, 2) === 1, size: field(8192, 8) * 0.022 + 0.9, model: passerbyOf(look)?.id };
 }
