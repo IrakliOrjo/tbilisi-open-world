@@ -12,13 +12,14 @@ import type { Other, Streets } from './actor.ts';
 import { SEAT, buildBench, buildChair } from './bench.ts';
 import type { Physics } from './physics.ts';
 import { CHAIR_SPACE, storyPlace } from './spots.ts';
+import { buildVanoCar } from './vanoCar.ts';
 import type { World } from './world.ts';
 
 /** Where Tako stands, map metres from the garage's mark (x east, y north), clear of a car driven onto it; she looks at the player from this close. */
 export const TAKO_FROM_MARK = { x: 0, y: -3.6 };
 const TAKO_LOOKS = 14;
-/** Step 16.1: where Vano stands, map metres from his marker, clear of a car driven up to it. (His own car, with its boot open, is not there yet.) */
-export const VANO_FROM_MARK = { x: 2.4, y: 0 };
+/** Step 16.1: where Vano stands, map metres from his marker: at the corner of his car's open boot (vanoCar.ts), out of the way of whoever comes up to it. */
+export const VANO_FROM_MARK = { x: -1.1, y: 1.7 };
 /** The two ends of Nika's walk, map metres, and how long he stands at each, s. */
 export const NIKA_FROM = { x: -2784, y: 1827 };
 export const NIKA_TO = { x: -1986, y: 1799 };
@@ -39,6 +40,9 @@ export class Cast {
   private readonly taken = new Set<string>();
   private bench: THREE.Group | null = null;
   private chair: THREE.Group | null = null;
+  private vanoCar: THREE.Group | null = null;
+  /** What Vano's car reflects (streetEnvironment.ts), given by main.ts before the car is built. */
+  reflections: THREE.Texture | null = null;
   /** Everybody on foot just now, the player among them: whoever walks steps round the rest (Actor.others). */
   readonly afoot: Other[] = [];
   /** Those of the cast standing still, for the people of the street to step round. */
@@ -69,6 +73,8 @@ export class Cast {
         a.place(vx, vy, Math.atan2(boot.x - vx, boot.y - vy));
         a.face(() => { const p = streets.player(); return Math.hypot(p.x - a.x, p.y - a.y) < TAKO_LOOKS ? p : null; });
       },
+      // His car is built with him, once its model and its ground have loaded.
+      update: () => { this.vanoCar ??= buildVanoCar(scene, world, physics, this.reflections); },
     });
     let nikaTo = NIKA_TO;
     this.routines.set('nika', {

@@ -269,6 +269,7 @@ async function start(): Promise<void> {
     walkers: () => population?.people?.walkers ?? [],
     player: () => ({ x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' }),
   });
+  cast.reflections = streetEnvironment?.texture ?? null;
   cast.onCredit = (credit) => peopleCredits([credit]);
   void gestureSet().then((set) => { if (set.credit) peopleCredits([set.credit]); });
   driving.boarding = (car) => cast.makeRoom(car);

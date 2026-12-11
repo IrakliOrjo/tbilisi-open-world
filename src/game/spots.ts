@@ -9,11 +9,13 @@ export interface StoryPlace { id: string; name: string; x: number; y: number; he
  * the courtyard is the treed yard off Abashidze with a row of iron garages on its west side; Tako's garage is
  * the yard behind Abashidze reached by the lane from the east; Vano parks at the end of Dariali Lane, where it meets
  * the park. (The road along the top of the park was the first choice, but no lane a car can take leads to it.)
+ * On 12 Dec 2026 Vano's spot moved 6 m west, off the corner itself and into the dead end beside the park, to stand
+ * behind the open boot of his car (vanoCar.ts), where no traffic passes.
  */
 export const STORY_PLACES: StoryPlace[] = [
   { id: 'courtyard', name: 'Courtyard bench', x: -2960, y: 1646, heading: 270 },
   { id: 'tako', name: "Tako's garage", x: -2728, y: 1640, heading: 270 },
-  { id: 'vano', name: "Vano's car boot", x: -4012, y: 1657, heading: 180 },
+  { id: 'vano', name: "Vano's car boot", x: -4016.1, y: 1653.4, heading: 262 },
 ];
 
 /**
