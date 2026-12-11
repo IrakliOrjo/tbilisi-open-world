@@ -8,7 +8,7 @@ import { ROOT } from './lib/config.ts';
 const UA = 'open-world-map-pipeline/0.1';
 const API = 'https://api.polyhaven.com';
 /** Poly Haven asset ids. The game's material list (src/game/materials.ts) refers to these names. */
-const TEXTURES = ['asphalt_04', 'concrete_pavers', 'rectangular_paving', 'park_dirt', 'sparse_grass', 'forest_floor', 'rough_concrete'];
+const TEXTURES = ['clean_asphalt', 'concrete_pavers', 'rectangular_paving', 'park_dirt', 'sparse_grass', 'forest_floor', 'rough_concrete'];
 /** Wall textures need only their colour. */
 const COLOR_ONLY = ['painted_plaster_wall', 'grey_plaster', 'yellow_brick', 'white_sandstone_blocks_02'];
 // Roughness maps are left out to keep the download small; materials use one roughness value each.

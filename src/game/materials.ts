@@ -6,11 +6,11 @@
 import * as THREE from 'three/webgpu';
 import { makeBuildingMaterials } from './facade.ts';
 import { lit } from './light.ts';
-import { attribute, dot, mix, normalWorldGeometry, normalize, positionWorld, step, texture, transformNormalToView, vec2, vec3 } from 'three/tsl';
+import { attribute, dot, mix, mx_fractal_noise_float, mx_noise_float, normalWorldGeometry, normalize, positionWorld, smoothstep, step, texture, transformNormalToView, vec2, vec3 } from 'three/tsl';
 
 /** Texture sets in public/textures (downloaded by pipeline/fetch-textures.ts) and the ground size one repeat covers. */
 const SETS = {
-  asphalt_04: 4.04, concrete_pavers: 1.92, rectangular_paving: 2, park_dirt: 3, sparse_grass: 2, forest_floor: 2.14, rough_concrete: 1.23,
+  clean_asphalt: 2.1, concrete_pavers: 1.92, rectangular_paving: 2, park_dirt: 3, sparse_grass: 2, forest_floor: 2.14, rough_concrete: 1.23,
 } as const;
 type SetName = keyof typeof SETS;
 interface TextureSet { color: THREE.Texture; normal: THREE.Texture; size: number; average: [number, number, number] }
@@ -102,6 +102,32 @@ function ground(set: TextureSet, o: GroundOptions): THREE.MeshStandardNodeMateri
   return lit(m, m.colorNode);
 }
 
+/**
+ * The road. One scan of fine, even asphalt (like Chavchavadze's) repeats every
+ * 2 m, which the eye picks up along a straight street. So the scan is read twice,
+ * the second time larger and turned, and noise decides which one shows where;
+ * a broad, faint light-and-dark on top stands for wear, stains and resurfaced stretches.
+ */
+function road(set: TextureSet, o: GroundOptions): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial();
+  const p: Node = vec2(positionWorld.x, positionWorld.z);
+  const turn = 0.63, c = Math.cos(turn), s = Math.sin(turn);
+  const uvA: Node = p.div(set.size);
+  const uvB: Node = vec2(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c))).div(set.size * 1.37);
+  const pick: Node = smoothstep(-0.25, 0.25, mx_noise_float(p.mul(0.19)));
+  const rgb: Node = mix(texture(set.color, uvA).rgb, texture(set.color, uvB).rgb, pick);
+  // Broad patches about 20 m across, and smaller blotches a few metres across.
+  const broad: Node = mx_fractal_noise_float(p.mul(0.045).add(vec2(31.7, -12.3)), 3);
+  const blotch: Node = mx_noise_float(p.mul(0.33).add(vec2(-7.1, 5.9)));
+  const shade: Node = broad.mul(0.9).add(blotch.mul(0.25)).add(1);
+  const greyed: Node = o.mute ? muted(rgb, o.mute) : rgb;
+  m.colorNode = (o.tint ? greyed.mul(vec3(...o.tint)) : greyed).mul(shade);
+  m.normalNode = bumped(mix(texture(set.normal, uvA).rgb, texture(set.normal, uvB).rgb, pick), o.bump ?? 1);
+  m.roughness = o.roughness;
+  m.metalness = 0;
+  return lit(m, m.colorNode);
+}
+
 export async function loadMaterials(anisotropy: number): Promise<Materials> {
   const names = Object.keys(SETS) as SetName[];
   const wallNames = Object.keys(WALL_SETS) as (keyof typeof WALL_SETS)[];
@@ -130,7 +156,8 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
   });
 
   const LOOK = {
-    asphalt: {},
+    // The scan is darker than a city road in daylight (about 0.14 of the light back, a shade darker than the pavement).
+    asphalt: { tint: [2.3, 2.3, 2.3] },
     sidewalk: { tint: [1.25, 1.25, 1.25] },
     curb: { tint: [0.8, 0.8, 0.8] },
     footpath: {},
@@ -169,7 +196,7 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
   const concrete = ground(set.rough_concrete, { roughness: 0.9 });
   const byName: Record<string, THREE.Material> = {
     terrain,
-    asphalt: ground(set.asphalt_04, { roughness: 0.92, ...LOOK.asphalt }),
+    asphalt: road(set.clean_asphalt, { roughness: 0.92, ...LOOK.asphalt }),
     sidewalk: ground(set.concrete_pavers, { roughness: 0.85, ...LOOK.sidewalk }),
     curb: ground(set.rough_concrete, { roughness: 0.8, ...LOOK.curb }),
     footpath: ground(set.rectangular_paving, { roughness: 0.85, ...LOOK.footpath }),
@@ -184,7 +211,7 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
   return {
     byName,
     averages: {
-      asphalt: lookColor(set.asphalt_04, LOOK.asphalt), sidewalk: lookColor(set.concrete_pavers, LOOK.sidewalk),
+      asphalt: lookColor(set.clean_asphalt, LOOK.asphalt), sidewalk: lookColor(set.concrete_pavers, LOOK.sidewalk),
       footpath: lookColor(set.rectangular_paving, LOOK.footpath), dirt: lookColor(set.park_dirt, LOOK.bare),
       grass: lookColor(set.sparse_grass, LOOK.grass),
       // Seen from afar, woodland is tree canopy rather than forest floor.
