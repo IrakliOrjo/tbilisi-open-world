@@ -89,6 +89,7 @@ export class Actor {
   private bench: { object: THREE.Object3D; along: number; height: number; settle: number } | null = null;
   // ---- in a car
   private ride: { car: Vehicle; seat: Seat; stage: 'in' | 'seated' | 'out'; t: number; length: number; from: THREE.Vector3; to: THREE.Vector3 } | null = null;
+  private bound: { car: Vehicle; seat: Seat } | null = null;
   private trip: { x: number; y: number; top: number; via: { x: number; y: number }[]; way: number[] | null; next: number; replan: number; stuck: number; backing: number; square: number } | null = null;
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
@@ -130,6 +131,7 @@ export class Actor {
     this.gestures.stop(0);
     this.way = null;
     this.onArrive = null;
+    this.bound = null;
     this.x = x;
     this.y = y;
     this.facing = this.home = heading;
@@ -165,6 +167,7 @@ export class Actor {
     this.aside = this.sideways = 0;
     this.pace = pace;
     this.onArrive = then;
+    this.bound = null;
     return true;
   }
 
@@ -176,6 +179,7 @@ export class Actor {
   halt(): void {
     this.way = null;
     this.onArrive = null;
+    this.bound = null;
     if (this.trip) { this.trip = null; if (this.ride) this.ride.car.pilot = null; }
   }
 
@@ -282,6 +286,7 @@ export class Actor {
     const a = this.figure.animator;
     const sitDown = (): void => {
       this.way = null;
+      this.bound = null;
       this.ride = { car, seat, stage: now ? 'seated' : 'in', t: 0, length: a.length('enterCar') || 0.6, from: this.object.position.clone(), to: new THREE.Vector3() };
       a.hold(now ? 'drive' : 'enterCar', now ? 0 : 0.15);
       this.placed = true;
@@ -295,9 +300,16 @@ export class Actor {
       this.way = [this.x, this.y, NaN, d.x, -d.z, NaN];
       this.arc = [0, far];
       this.s = 0;
+      this.aside = this.sideways = 0;
       this.pace = far > 12 ? HURRY : WALK;
       this.onArrive = sitDown;
+      this.bound = { car, seat };
     }
+  }
+
+  /** The car and seat they are walking to, to get in: null once they are in, or have been sent somewhere else. */
+  get boarding(): { car: Vehicle; seat: Seat } | null {
+    return this.bound;
   }
 
   /** Gets out of the car they are sitting in (once it has all but stopped). */

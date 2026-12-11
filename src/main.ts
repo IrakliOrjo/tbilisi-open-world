@@ -867,15 +867,40 @@ async function start(): Promise<void> {
   const missionCars = new Map<string, { spec: CarSpec; as: CarSnap | null; car: Vehicle | null; wipers: Wipers | null }>();
   /** A mission's car the player is to be sat in as soon as it is made (see `restore`). */
   let seatWaits: string | null = null;
+  /**
+   * Makes room for a car that is put down at a spot (map metres, heading in radians): a parked car standing in that
+   * space is seen no more. A checkpoint remembers where a car stood, not which parked cars were gone by then, and after
+   * the page is loaded again they are all back: without this a car put back as a checkpoint has it could stand inside
+   * the one whose place it took, or one the player had shoved aside.
+   */
+  const SPACES: { x: number; y: number; heading: number; body: number }[] = [];
+  const clearSpace = (x: number, y: number, heading: number, body: number): void => {
+    // (The parked cars come with their ground: where that is still loading, it is looked at again when it is there.)
+    if (world.groundState(x, -y) !== 'ready') { SPACES.push({ x, y, heading, body }); return; }
+    const a = CAR_SHAPES[body], sin = Math.sin(heading), cos = Math.cos(heading);
+    for (let i = 0; i < 4; i++) {
+      const parked = world.life.cars.nearest(x, -y, 6);
+      if (!parked) return;
+      const b = CAR_SHAPES[parked.body], dx = parked.x - x, dy = parked.y - y, turn = parked.heading - heading;
+      const along = Math.abs(Math.cos(turn)) * b.halfLength + Math.abs(Math.sin(turn)) * b.halfWidth, across = Math.abs(Math.sin(turn)) * b.halfLength + Math.abs(Math.cos(turn)) * b.halfWidth;
+      if (Math.abs(dx * sin + dy * cos) >= a.halfLength + along - 0.05 || Math.abs(dx * cos - dy * sin) >= a.halfWidth + across - 0.05) return;
+      world.life.takeCar(parked);
+    }
+  };
   const makeMissionCar = (m: { spec: CarSpec; as: CarSnap | null; car: Vehicle | null; wipers: Wipers | null }): void => {
     const s = m.spec, at = m.as ?? { ...spotOf(s.at), heading: (s.heading * Math.PI) / 180 };
     if (world.groundState(at.x, -at.y) !== 'ready') return;
-    // In a row of parked cars it stands exactly where one of them stood.
-    if (s.swap && !m.as) {
-      const parked = world.life.cars.nearest(at.x, -at.y, 4);
-      if (parked) { world.life.takeCar(parked); at.x = parked.x; at.y = parked.y; at.heading = parked.heading; }
+    // In a row of parked cars it stands exactly where one of them stood (which is gone for the whole mission, also
+    // when the car itself is put somewhere else, as a later checkpoint has it).
+    if (s.swap) {
+      const first = spotOf(s.at), parked = world.groundState(first.x, -first.y) === 'ready' ? world.life.cars.nearest(first.x, -first.y, 4) : null;
+      if (parked) {
+        world.life.takeCar(parked);
+        if (!m.as) { at.x = parked.x; at.y = parked.y; at.heading = parked.heading; }
+      }
     }
     const cars = world.life.cars, body = typeof s.model === 'number' ? s.model : cars.bodyNamed(s.model) ?? 0;
+    clearSpace(at.x, at.y, at.heading, body);
     // (The ground there, not a roof or a tree over it.)
     const top = world.heightAt(at.x, -at.y) + 2, ground = physics.raycast(at.x, top, -at.y, 0, -1, 0, 5, character.collider, true);
     const car = new Vehicle(physics, cars.makeLive(body, Math.max(0, CAR_PAINTS.indexOf(s.paint ?? 'white')), 300 + missionCars.size * 37), CAR_SHAPES[body], body, at.x, (ground === null ? top - 2 : top - ground) + 0.03, -at.y, at.heading);
@@ -893,8 +918,10 @@ async function start(): Promise<void> {
   const personSnap = (who: string): PersonSnap | null => {
     const a = cast.actors.get(who), r = a?.riding;
     if (!a) return null;
-    const car = r && r.stage !== 'out' ? [...missionCars].find(([, m]) => m.car === r.car)?.[0] : undefined;
-    return { x: a.x, y: a.y, heading: a.facing, car, seat: car ? r!.seat : undefined };
+    // In one of the mission's cars, or on the way to its door (the player was quicker to the wheel): in it, for the checkpoint.
+    const seated = r && r.stage !== 'out' ? r : a.boarding;
+    const car = seated ? [...missionCars].find(([, m]) => m.car === seated.car)?.[0] : undefined;
+    return { x: a.x, y: a.y, heading: a.facing, car, seat: car ? seated!.seat : undefined };
   };
   /** Puts one of them where the mission's file or a checkpoint says; false while they or their car are not there yet. */
   const putPerson = (who: string, m: { spec: PersonSpec; as: PersonSnap | null }): boolean => {
@@ -989,6 +1016,7 @@ async function start(): Promise<void> {
         wearAs(car, as?.condition ?? spec.condition ?? 1, as?.flat ?? []);
         if (driving.car === car) driving.bail();
         car.setMoving(true);
+        clearSpace(at.x, at.y, at.heading, car.kind);
         car.place(at.x, at.z + 0.08, -at.y, at.heading);
       },
       get: (id) => missionCars.get(id)?.car ?? null,
@@ -1047,6 +1075,7 @@ async function start(): Promise<void> {
           checkpointCar = car;
         }
         wearAs(car, c.condition, c.flat);
+        clearSpace(c.x, c.y, c.heading, c.body);
         driving.board(car);
         driving.place(c.x, c.z + 0.05, -c.y, c.heading);
       } else {
@@ -1324,6 +1353,8 @@ async function start(): Promise<void> {
     streetEnvironment?.update();
     world.life.update(camera.position);
     // A mission's cars: made when their ground has loaded, and their wipers.
+    // Spaces to be cleared of parked cars that were waiting for their ground.
+    for (let i = SPACES.length - 1; i >= 0; i--) { const w = SPACES[i]; if (world.groundState(w.x, -w.y) === 'ready') { SPACES.splice(i, 1); clearSpace(w.x, w.y, w.heading, w.body); } }
     for (const [id, m] of missionCars) {
       if (!m.car) {
         makeMissionCar(m);
