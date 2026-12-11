@@ -129,6 +129,7 @@ async function start(): Promise<void> {
   };
   Vehicle.heard.burst = (car) => sound.play('tyre-burst', { at: car.object.position });
   let ringing: Playing | null = null;
+  words.speak = (voice, phone) => sound.speak(voice, phone);
   words.onEvent = (e) => {
     if (e === 'message') sound.play('phone-message');
     else if (e === 'ring') ringing = sound.play('phone-ring');

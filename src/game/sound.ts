@@ -25,7 +25,11 @@ export interface SoundSettings {
   muted: boolean;
 }
 
-const DEFAULTS: SoundSettings = { master: 0.8, volume: { effects: 1, background: 0.8, cars: 0.9, phone: 0.9 }, muted: false };
+const DEFAULTS: SoundSettings = { master: 0.8, volume: { effects: 1, background: 0.8, cars: 0.9, phone: 0.9, voices: 1 }, muted: false };
+/** Where the spoken lines are (cut by npm run add:voice). */
+export const VOICE_DIR = '/voices';
+/** One spoken line, as public/voices/voices.json lists it. */
+export interface VoiceClip { seconds: number; source: string; licence: string; from: string }
 
 /** A slider position to a gain: the square, so half way is a quarter (about −12 dB), which sounds like half. */
 const gainOf = (v: number): number => Math.max(0, Math.min(1, v)) ** 2;
@@ -176,6 +180,9 @@ export class Sound {
   /** Settles when the list of recordings has been read and every take decoded (or failed). */
   readonly ready: Promise<void>;
   private readonly voices: Voice[] = [];
+  /** The spoken lines listed in voices.json, by id ('<mission>/<scene>-<n>'), and those decoded so far. */
+  lines: Record<string, VoiceClip> = {};
+  private readonly lineBuffers = new Map<string, AudioBuffer>();
   /** The loops going round now (step S.4). */
   readonly loops = new Set<Loop>();
   /** Where the listener is (the player), kept for distances. */
@@ -185,7 +192,7 @@ export class Sound {
 
   constructor() {
     this.settings = load();
-    this.ready = this.loadRecorded();
+    this.ready = Promise.all([this.loadRecorded(), this.loadLines()]).then(() => undefined);
     const AC = (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) as typeof AudioContext | undefined;
     this.ctx = AC ? new AC({ latencyHint: 'interactive' }) : null;
     const ctx = this.ctx;
@@ -377,6 +384,60 @@ export class Sound {
     }
   }
 
+  /** Reads voices.json and decodes every spoken line (they are small: a mission's lines come to a few hundred KB). */
+  private async loadLines(): Promise<void> {
+    try {
+      const r = await fetch(`${VOICE_DIR}/voices.json`);
+      if (!r.ok) return;
+      this.lines = ((await r.json()) as { voices: Record<string, VoiceClip> }).voices ?? {};
+    } catch { return; }
+    const ctx = this.ctx;
+    if (!ctx) return;
+    for (const id of Object.keys(this.lines)) {
+      try {
+        this.lineBuffers.set(id, await ctx.decodeAudioData(await (await fetch(`${VOICE_DIR}/${id}.m4a`)).arrayBuffer()));
+      } catch (e) { console.warn(`Could not read the spoken line ${id}:`, e); }
+    }
+  }
+
+  /**
+   * Plays a spoken line (Words.speak). `phone`: heard through a phone, thin and narrow. Gives its length even when
+   * nothing can be heard (muted, or before the first click), so the subtitle keeps the same pace; null when the line
+   * has no recording yet (or it is still loading).
+   */
+  speak(id: string, phone = false): { seconds: number; stop(seconds?: number): void } | null {
+    const buffer = this.lineBuffers.get(id), ctx = this.ctx;
+    if (!buffer || !ctx) return null;
+    const silent = { seconds: buffer.duration, stop: () => {} };
+    if (this.settings.muted || (ctx.state !== 'running' && performance.now() > this.waking)) return silent;
+    const source = new AudioBufferSourceNode(ctx, { buffer });
+    const gain = new GainNode(ctx, { gain: phone ? 1.1 : 1 });
+    const chain: AudioNode[] = [source];
+    if (phone) {
+      // A phone line: nothing under 350 Hz or over 3.4 kHz, a little push in the middle, and lightly squeezed.
+      chain.push(
+        new BiquadFilterNode(ctx, { type: 'highpass', frequency: 350, Q: 0.7 }),
+        new BiquadFilterNode(ctx, { type: 'highpass', frequency: 350, Q: 0.7 }),
+        new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3400, Q: 0.7 }),
+        new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3400, Q: 0.7 }),
+        new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1600, Q: 1, gain: 4 }),
+        new DynamicsCompressorNode(ctx, { threshold: -24, ratio: 4, attack: 0.005, release: 0.1 }),
+      );
+    }
+    chain.push(gain);
+    for (let i = 0; i + 1 < chain.length; i++) chain[i].connect(chain[i + 1]);
+    gain.connect(this.buses.get('voices')!);
+    source.onended = () => { for (const n of chain) n.disconnect(); };
+    source.start();
+    return {
+      seconds: buffer.duration,
+      stop: (seconds = 0.08) => {
+        gain.gain.setTargetAtTime(0, ctx.currentTime, seconds / 3);
+        try { source.stop(ctx.currentTime + seconds); } catch { /* ended already */ }
+      },
+    };
+  }
+
   /** Fetches and decodes one recording, cut to its true length. Null when it cannot be read. */
   async buffer(t: Take): Promise<AudioBuffer | null> {
     const ctx = this.ctx;
@@ -407,6 +468,7 @@ export class Sound {
   credits(): string[] {
     const free = /^(cc0|own|public domain)/i, out = new Set<string>();
     for (const e of Object.values(this.recorded)) for (const t of e.takes) if (!free.test(t.licence.trim())) out.add(`${t.source} (${t.licence})`);
+    for (const v of Object.values(this.lines)) if (!free.test(v.licence.trim())) out.add(`voices: ${v.source}`);
     return [...out];
   }
 
@@ -469,6 +531,7 @@ export function soundControls(sound: Sound): HTMLElement {
     ['Street', () => sound.settings.volume.background, (v) => sound.set({ volume: { background: v } })],
     ['Cars', () => sound.settings.volume.cars, (v) => sound.set({ volume: { cars: v } })],
     ['Phone', () => sound.settings.volume.phone, (v) => sound.set({ volume: { phone: v } })],
+    ['Voices', () => sound.settings.volume.voices, (v) => sound.set({ volume: { voices: v } })],
   ];
   const inputs = rows.map(([label, get, set]) => {
     const row = Object.assign(document.createElement('label'), { className: 'sound-row' });

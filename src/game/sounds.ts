@@ -5,8 +5,8 @@
 import * as synth from './synth.ts';
 
 /** The volume groups: each has its own slider. */
-export type Bus = 'effects' | 'background' | 'cars' | 'phone';
-export const BUSES: readonly Bus[] = ['effects', 'background', 'cars', 'phone'];
+export type Bus = 'effects' | 'background' | 'cars' | 'phone' | 'voices';
+export const BUSES: readonly Bus[] = ['effects', 'background', 'cars', 'phone', 'voices'];
 
 export interface SoundDef {
   bus: Bus;

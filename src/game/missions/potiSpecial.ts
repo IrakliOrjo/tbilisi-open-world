@@ -22,13 +22,15 @@ export const potiSpecial: Mission = {
   offer: {
     after: ['welcome-home'],
     // She rings about something else (whether a car should have a name) and gets to the job last.
+    // (Voiced 11 Dec 2026 in ElevenLabs, Text to Dialogue: npm run add:voice cut the take into poti-special/call-1 … 6;
+    // the drive call and the garage scene likewise, drive-1 … 6 and garage-1 … 6.)
     call: [
-      { speaker: T, text: 'სანდრო. მანქანას სახელს არქმევ?' },
-      { speaker: S, text: 'რომელ მანქანას?' },
-      { speaker: T, text: 'ნებისმიერს. მამაჩემი თავის ვოლგას მარგოს ეძახდა. დედაჩემს მარგო ერქვა? არა.' },
-      { speaker: S, text: 'და ვინ იყო მარგო?' },
-      { speaker: T, text: 'ეგ კითხვა ოცი წელია არავის დაუსვამს და შენც ნუ დასვამ.' },
-      { speaker: T, text: 'უნივერსიტეტთან მანქანა დგას, ფოთიდან ჩამოიყვანეს. გარაჟში მომიყვანე. მთელი.' },
+      { speaker: T, text: 'სანდრო. მანქანას სახელს არქმევ?', voice: 'poti-special/call-1' },
+      { speaker: S, text: 'რომელ მანქანას?', voice: 'poti-special/call-2' },
+      { speaker: T, text: 'ნებისმიერს. მამაჩემი თავის ვოლგას მარგოს ეძახდა. დედაჩემს მარგო ერქვა? არა.', voice: 'poti-special/call-3' },
+      { speaker: S, text: 'და ვინ იყო მარგო?', voice: 'poti-special/call-4' },
+      { speaker: T, text: 'ეგ კითხვა ოცი წელია არავის დაუსვამს და შენც ნუ დასვამ.', voice: 'poti-special/call-5' },
+      { speaker: T, text: 'უნივერსიტეტთან მანქანა დგას, ფოთიდან ჩამოიყვანეს. გარაჟში მომიყვანე. მთელი.', voice: 'poti-special/call-6' },
     ],
     callAgain: [
       { speaker: T, text: 'მანქანა ისევ უნივერსიტეტთან დგას. წადი.' },
@@ -44,12 +46,12 @@ export const potiSpecial: Mission = {
     { kind: 'checkpoint', name: 'the wheel' },
     // On the way he rings her: the car has a name already, and it is his.
     { kind: 'call', from: T, out: true, over: true, lines: [
-      { speaker: S, text: 'თაკო. ამას სახელი უკვე ჰქვია. ბრენდა.' },
-      { speaker: T, text: 'მანქანას?' },
-      { speaker: S, text: 'არა. მე. მანქანა მე მეძახის ბრენდას.' },
-      { speaker: T, text: 'ესე იგი პატრონი უყვარდა. კარგი ნიშანია.' },
-      { speaker: S, text: 'პატრონმა ზღვაში ჩააგდო.' },
-      { speaker: T, text: 'მარგოც ორჯერ ჩავარდა მტკვარში. სიყვარული ეგეთია.' },
+      { speaker: S, text: 'თაკო. ამას სახელი უკვე ჰქვია. ბრენდა.', voice: 'poti-special/drive-1' },
+      { speaker: T, text: 'მანქანას?', voice: 'poti-special/drive-2' },
+      { speaker: S, text: 'არა. მე. მანქანა მე მეძახის ბრენდას.', voice: 'poti-special/drive-3' },
+      { speaker: T, text: 'ესე იგი პატრონი უყვარდა. კარგი ნიშანია.', voice: 'poti-special/drive-4' },
+      { speaker: S, text: 'პატრონმა ზღვაში ჩააგდო.', voice: 'poti-special/drive-5' },
+      { speaker: T, text: 'მარგოც ორჯერ ჩავარდა მტკვარში. სიყვარული ეგეთია.', voice: 'poti-special/drive-6' },
     ] },
     { kind: 'deliver', car: 'poti', at: 'tako', text: 'მიიყვანე თაკოს გარაჟში, ზიანის გარეშე', reach: 6 },
     { kind: 'timerOff' },
@@ -66,27 +68,27 @@ export const potiSpecial: Mission = {
         { kind: 'face', who: 'tako', to: { at: 'tako' } },
         { kind: 'face', who: 'player', to: { who: 'tako' } },
         { kind: 'gesture', who: 'tako', name: 'hand-on-hip-gesture' },
-        { kind: 'say', lines: [{ speaker: T, text: 'აბა, როგორია ჩვენი გოგო?' }] },
+        { kind: 'say', lines: [{ speaker: T, text: 'აბა, როგორია ჩვენი გოგო?', voice: 'poti-special/garage-1' }] },
         // On him, past her.
         { kind: 'face', who: 'tako', to: 'player' },
         { kind: 'shot', look: 'player', about: 'tako', front: -1.5, side: -0.95, up: 1.65, height: 1.45 },
         { kind: 'gesture', who: 'player', name: 'talk-with-hands-open' },
         { kind: 'say', lines: [
-          { speaker: S, text: 'საწმენდები თავისით ირთვება, მუხრუჭი ლოცვით მუშაობს და ბარდაჩოკში წყალმცენარეებია.' },
+          { speaker: S, text: 'საწმენდები თავისით ირთვება, მუხრუჭი ლოცვით მუშაობს და ბარდაჩოკში წყალმცენარეებია.', voice: 'poti-special/garage-2' },
         ] },
         { kind: 'gesture', who: 'player', name: null },
         // On her, past him.
         { kind: 'shot', look: 'tako', about: 'player', front: -1.5, side: 0.95, up: 1.7, height: 1.4 },
         { kind: 'gesture', who: 'tako', name: 'shrug' },
-        { kind: 'say', lines: [{ speaker: T, text: 'ხასიათი აქვს. ხასიათიანი მანქანა ძვირად იყიდება.' }] },
+        { kind: 'say', lines: [{ speaker: T, text: 'ხასიათი აქვს. ხასიათიანი მანქანა ძვირად იყიდება.', voice: 'poti-special/garage-3' }] },
         { kind: 'gesture', who: 'tako', name: 'hand-over-object' },
-        { kind: 'say', lines: [{ speaker: T, text: 'ოთხასი. და ამიერიდან, მანქანას რომ გააფუჭებ, ჩემთან მოგყავს.' }] },
+        { kind: 'say', lines: [{ speaker: T, text: 'ოთხასი. და ამიერიდან, მანქანას რომ გააფუჭებ, ჩემთან მოგყავს.', voice: 'poti-special/garage-4' }] },
         { kind: 'gesture', who: 'tako', name: null },
         // And back to what her call began with.
         { kind: 'shot', look: 'player', about: 'tako', front: -1.5, side: -0.95, up: 1.65, height: 1.45 },
-        { kind: 'say', lines: [{ speaker: S, text: 'რას დაარქმევ?' }] },
+        { kind: 'say', lines: [{ speaker: S, text: 'რას დაარქმევ?', voice: 'poti-special/garage-5' }] },
         { kind: 'shot', look: 'tako', about: 'player', front: -1.5, side: 0.95, up: 1.7, height: 1.4 },
-        { kind: 'say', lines: [{ speaker: T, text: 'არაფერს. გასაყიდ მანქანას სახელს არ არქმევენ. მიეჩვევი.' }] },
+        { kind: 'say', lines: [{ speaker: T, text: 'არაფერს. გასაყიდ მანქანას სახელს არ არქმევენ. მიეჩვევი.', voice: 'poti-special/garage-6' }] },
         { kind: 'gesture', who: 'player', name: 'nod', wait: true },
         { kind: 'face', who: 'tako', to: null },
       ],

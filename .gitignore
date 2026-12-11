@@ -16,3 +16,8 @@ data/raw/characters/
 data/raw/sounds/
 # Free sound libraries as downloaded (Phase S); the sounds taken from them are in public/sounds.
 data/raw/library/
+# Dialogue takes as given to npm run add:voice: the game uses the clips cut from them in public/voices.
+data/raw/voices/
+# Local secrets (the ElevenLabs API key for npm run voice): never committed.
+.env
+.env*.local

@@ -3,7 +3,16 @@
 // that rings up messages. The mission engine (Phase 15) drives all of these;
 // for now the checks and ?test=money do.
 
-export interface Line { speaker: string; text: string; /** Seconds; by default long enough to read. */ seconds?: number }
+export interface Line {
+  speaker: string;
+  text: string;
+  /** Seconds; by default long enough to read, or as long as its recording. */
+  seconds?: number;
+  /** Its recording, as npm run add:voice names it ('<mission>/<scene>-<n>'): played while the line is up. */
+  voice?: string;
+}
+/** A recording being played under a line. */
+export interface Spoken { seconds: number; stop(): void }
 export interface Message { from: string; text: string; at: string }
 export type WordsEvent = 'message' | 'ring' | 'calling' | 'hang-up' | 'passed' | 'failed' | 'pick' | 'objective';
 
@@ -33,6 +42,10 @@ export class Words {
   private readonly unseen: Message[] = [];
   /** Set by the game: the time of day in hours, stamped on each message. */
   hours: () => number = () => 12;
+  /** Plays a line's recording, heard through a phone when `phone`; null when there is none to play. Set by the game. */
+  speak: ((voice: string, phone: boolean) => Spoken | null) | null = null;
+  /** The recordings under the subtitle on now and under the call line on now (a call can go on over a scene's lines). */
+  private readonly spoken: { sub: Spoken | null; call: Spoken | null } = { sub: null, call: null };
   /** Told of what the player would hear (Phase S): a message shown, a call ringing or ending, a card, a pick, a new objective. */
   onEvent: ((e: WordsEvent) => void) | null = null;
 
@@ -55,13 +68,13 @@ export class Words {
   }
 
   /** Queues a spoken line; the promise settles when it has been shown. */
-  say(speaker: string, text: string, seconds?: number): Promise<void> {
-    return new Promise((done) => this.queue.push({ line: { speaker, text, seconds }, done }));
+  say(speaker: string, text: string, seconds?: number, voice?: string): Promise<void> {
+    return new Promise((done) => this.queue.push({ line: { speaker, text, seconds, voice }, done }));
   }
 
   /** Several lines in turn. */
   async talk(lines: Line[]): Promise<void> {
-    for (const l of lines) await this.say(l.speaker, l.text, l.seconds);
+    for (const l of lines) await this.say(l.speaker, l.text, l.seconds, l.voice);
   }
 
   /** Skips the line being shown (a key press during a scene). */
@@ -228,6 +241,7 @@ export class Words {
     const c = this.callNow;
     if (!c) return;
     this.callNow = null;
+    this.hushVoice('call');
     this.phoneEl.hidden = true;
     this.phoneLeft = 0;
     this.onEvent?.('hang-up');
@@ -253,6 +267,18 @@ export class Words {
     this.phoneEl.hidden = false;
     if (was) this.phoneEl.animate([{ transform: 'translateY(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'ease-out' });
     this.phoneLeft = 0;
+  }
+
+  /** Starts a line's recording (stopping the one before); gives how long the line stays up. */
+  private voiceFor(line: Line, where: 'sub' | 'call', phone = false): number {
+    this.hushVoice(where);
+    const v = (this.spoken[where] = line.voice ? this.speak?.(line.voice, phone) ?? null : null);
+    return line.seconds ?? (v ? v.seconds + 0.35 : readTime(line.text));
+  }
+
+  private hushVoice(where: 'sub' | 'call'): void {
+    this.spoken[where]?.stop();
+    this.spoken[where] = null;
   }
 
   /** Brings the phone up with the last few messages (a key), or puts it away. */
@@ -286,11 +312,11 @@ export class Words {
     if (this.waiting.length) this.waiting = this.waiting.filter((w) => w.left > 0);
     if (this.current) {
       this.current.left -= dt;
-      if (this.current.left <= 0) { this.current.done(); this.current = null; this.subEl.hidden = true; }
+      if (this.current.left <= 0) { this.current.done(); this.current = null; this.subEl.hidden = true; this.hushVoice('sub'); }
     }
     if (!this.current && this.queue.length) {
       const { line, done } = this.queue.shift()!;
-      this.current = { line, left: line.seconds ?? readTime(line.text), done };
+      this.current = { line, left: this.voiceFor(line, 'sub'), done };
       const who = Object.assign(document.createElement('span'), { className: 'who', textContent: line.speaker });
       this.subEl.replaceChildren(...(line.speaker ? [who, document.createTextNode(' ')] : []), document.createTextNode(line.text));
       this.subEl.hidden = false;
@@ -302,7 +328,8 @@ export class Words {
       if (c.ring > 0) { if ((c.ring -= dt) > 0) return; }
       else if ((c.left -= dt) > 0) return;
       if (++c.i >= c.lines.length) { this.hangUp(); return; }
-      c.left = c.lines[c.i].seconds ?? readTime(c.lines[c.i].text);
+      // (The other end of the line is heard through the phone; the player's own words are not.)
+      c.left = this.voiceFor(c.lines[c.i], 'call', c.lines[c.i].speaker === c.who);
       this.drawCall();
     }
   }
