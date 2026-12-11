@@ -343,10 +343,10 @@ const even = (n: number, lumps: readonly number[] = []): EngineVoice['slots'] =>
 const V8 = 'LRRLRLLR'.split('').map((b, i) => [i / 8, b === 'L' ? 1 : 0.72, b === 'L' ? 1 : 1.13] as const);
 
 const ENGINES: Record<Exclude<EngineKind, 'hybrid'>, EngineVoice> = {
-  petrol4: { slots: even(4, [0, 0.05, -0.04, 0.02]), body: 140, decay: 0.006, pipe: 520, pipeGain: 0.3, bang: 1800, bangGain: 0.25, rough: 0.12, jitter: 0.01 },
-  old4: { slots: even(4, [0.12, -0.16, 0.06, -0.05]), body: 110, decay: 0.008, pipe: 420, pipeGain: 0.4, bang: 1400, bangGain: 0.35, rough: 0.3, jitter: 0.035 },
-  six: { slots: even(6, [0, 0.03, -0.02, 0.02, -0.03, 0.01]), body: 165, decay: 0.005, pipe: 680, pipeGain: 0.25, bang: 2200, bangGain: 0.2, rough: 0.08, jitter: 0.008 },
-  v8: { slots: V8, body: 88, decay: 0.009, pipe: 380, pipeGain: 0.35, bang: 1200, bangGain: 0.28, rough: 0.1, jitter: 0.015 },
+  petrol4: { slots: even(4, [0, 0.05, -0.04, 0.02]), body: 140, decay: 0.006, pipe: 520, pipeGain: 0.15, bang: 1800, bangGain: 0.1, rough: 0.12, jitter: 0.01 },
+  old4: { slots: even(4, [0.12, -0.16, 0.06, -0.05]), body: 110, decay: 0.008, pipe: 420, pipeGain: 0.25, bang: 1400, bangGain: 0.18, rough: 0.3, jitter: 0.035 },
+  six: { slots: even(6, [0, 0.03, -0.02, 0.02, -0.03, 0.01]), body: 165, decay: 0.005, pipe: 680, pipeGain: 0.12, bang: 2200, bangGain: 0.08, rough: 0.08, jitter: 0.008 },
+  v8: { slots: V8, body: 88, decay: 0.009, pipe: 380, pipeGain: 0.2, bang: 1200, bangGain: 0.15, rough: 0.1, jitter: 0.015 },
   diesel4: { slots: even(4, [0, 0.06, -0.05, 0.03]), body: 118, decay: 0.007, pipe: 600, pipeGain: 0.22, bang: 1500, bangGain: 0.22, clatter: 3200, clatterGain: 0.9, rough: 0.12, jitter: 0.012 },
   diesel6: { slots: even(6, [0, 0.04, -0.03, 0.03, -0.04, 0.02]), body: 74, decay: 0.011, pipe: 300, pipeGain: 0.3, bang: 1000, bangGain: 0.2, clatter: 2600, clatterGain: 0.7, rough: 0.1, jitter: 0.01 },
 };

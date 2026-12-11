@@ -17,7 +17,7 @@ const RANGE: Record<EngineKind, readonly [idle: number, top: number]> = {
   diesel4: [750, 3600], diesel6: [600, 2600],
 };
 /** How loud each engine is at the wheel (the V8 loudest, the hybrid's petrol engine quiet). */
-const LOUD: Record<EngineKind, number> = { petrol4: 0.55, old4: 0.65, six: 0.55, v8: 0.8, hybrid: 0.35, diesel4: 0.65, diesel6: 0.8 };
+const LOUD: Record<EngineKind, number> = { petrol4: 0.32, old4: 0.4, six: 0.32, v8: 0.45, hybrid: 0.22, diesel4: 0.4, diesel6: 0.5 };
 /** Seconds a change of gear takes, the pedal off meanwhile. */
 const SHIFT = 0.22;
 /** The hybrid runs on its motor alone below this speed (m/s, about 25 km/h) with a light foot. */
@@ -35,8 +35,8 @@ export function engineMix(kind: EngineKind, rpm: number, load: number): { low: n
   // Blend the two loops: the low one up to its own revs and a little over, the high one beyond.
   const x = clamp01((rpm - lowRpm * 1.1) / (highRpm * 0.85 - lowRpm * 1.1));
   const share = clamp01((rpm - idle) / (top - idle));
-  const volume = LOUD[kind] * (0.4 + 0.4 * load + 0.3 * share);
-  return { low: volume * Math.cos((x * Math.PI) / 2), high: volume * Math.sin((x * Math.PI) / 2), lowRate: rpm / lowRpm, highRate: rpm / highRpm, cutoff: 700 + 4500 * load + 1500 * share };
+  const volume = LOUD[kind] * (0.6 + 0.2 * load + 0.25 * share);
+  return { low: volume * Math.cos((x * Math.PI) / 2), high: volume * Math.sin((x * Math.PI) / 2), lowRate: rpm / lowRpm, highRate: rpm / highRpm, cutoff: 550 + 1400 * load + 900 * share };
 }
 
 /** Starts the two loops of an engine (silent until set). */
@@ -67,9 +67,9 @@ export class Engine {
     this.kind = kind;
     this.rpm = RANGE[kind][0];
     [this.low, this.high] = engineLoops(sound, kind);
-    // The speed at the top of each gear: five gears, six in a fast car or a lorry; the first short, the top long.
+    // The speed at the top of each gear: five gears, six in a fast car or a lorry; the first short, the top long, an easy cruise.
     const n = topSpeed > 40 || kind === 'diesel6' ? 6 : 5;
-    this.speeds = Array.from({ length: n }, (_, i) => topSpeed * 1.08 * ((i + 1) / n) ** 0.8);
+    this.speeds = Array.from({ length: n }, (_, i) => topSpeed * 1.6 * ((i + 1) / n) ** 1.1);
   }
 
   /** Revs per m/s in gear `g` (1-based): the top of the range at the top of the gear. */
@@ -92,28 +92,28 @@ export class Engine {
     let target: number;
     if (this.kind === 'hybrid') {
       // A hybrid's engine is not tied to the wheels: its revs follow the pedal, and the speed a little.
-      target = idle + pulling * 2800 + fast * 25;
+      target = idle + pulling * 1600 + fast * 20;
     } else if (free) {
-      target = idle + pulling * (top - idle) * 0.85;
+      target = idle + pulling * (top - idle) * 0.5;
     } else if (reverse) {
       target = Math.max(idle + pulling * 700, fast * this.ratio(1) * 1.2);
     } else {
-      // Up a gear when the revs pass a point that is higher the harder the foot is down; down when they fall low.
-      const up = idle + (top - idle) * (0.35 + 0.55 * pulling), down = idle * 1.25 + pulling * (top - idle) * 0.15;
+      // Up a gear early, as an ordinary driver does (a key is always the pedal to the floor, so the pedal only moves it a little); down when the revs fall low.
+      const up = idle + (top - idle) * (0.3 + 0.15 * pulling), down = idle * 1.4;
       const now = fast * this.ratio(this.gear);
       if (this.shifting <= 0) {
         if (now > up && this.gear < this.speeds.length) { this.gear++; this.shifting = SHIFT; }
         else if (now < down && this.gear > 1) { this.gear--; this.shifting = SHIFT * 0.6; }
       }
       // Pulling away the clutch slips: the revs rise ahead of the wheels.
-      target = Math.max(idle, fast * this.ratio(this.gear), this.gear === 1 ? idle + pulling * (top - idle) * 0.3 : 0);
+      target = Math.max(idle, fast * this.ratio(this.gear), this.gear === 1 ? idle + pulling * (top - idle) * 0.12 : 0);
     }
     if (reverse || this.kind === 'hybrid' || free) this.gear = 1;
     this.shifting = Math.max(0, this.shifting - dt);
     const heard = this.shifting > 0 ? 0 : pulling;
     this.load = lerp(this.load, heard, clamp01(dt * (heard > this.load ? 10 : 6)));
     // Revs climb at most so fast, and fall faster (a change of gear drops them at once).
-    const rise = (top - idle) * (free ? 2.5 : 1.6) * dt;
+    const rise = (top - idle) * (free ? 1.5 : 0.9) * dt;
     this.rpm = Math.min(top, target > this.rpm ? Math.min(target, this.rpm + rise) : lerp(this.rpm, target, clamp01(dt * 9)));
     this.dip = Math.min(1, this.dip + dt * 6);
     this.presence = lerp(this.presence, wanted, clamp01(dt * (wanted > this.presence ? 3 : 2)));
