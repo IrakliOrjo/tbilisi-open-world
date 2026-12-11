@@ -1,0 +1,15 @@
+{
+  "name": "Batoni Otar",
+  "model": "otar.glb",
+  "height": 1.85,
+  "animationFiles": [
+    "../../walks/meshy-walking.glb",
+    "../../walks/meshy-running.glb"
+  ],
+  "animations": {
+    "walk": "meshy-walking",
+    "run": "meshy-running",
+    "sprint": "meshy-running"
+  },
+  "credit": "Batoni Otar, made with Meshy AI (meshy.ai), CC BY 4.0"
+}

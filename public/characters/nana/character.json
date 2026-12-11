@@ -1,0 +1,15 @@
+{
+  "name": "Nana",
+  "model": "nana.glb",
+  "height": 1.64,
+  "animationFiles": [
+    "../../walks/walking-woman.glb",
+    "../../walks/meshy-running.glb"
+  ],
+  "animations": {
+    "walk": "walking-woman",
+    "run": "meshy-running",
+    "sprint": "meshy-running"
+  },
+  "credit": "Nana, made with Meshy AI (meshy.ai), CC BY 4.0"
+}
