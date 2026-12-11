@@ -1,0 +1,11 @@
+{
+  "gestures": [
+    {
+      "id": "meshy-running",
+      "name": "Meshy Running",
+      "seconds": 0.63,
+      "loop": true,
+      "from": "gizha_Meshy_Running.glb"
+    }
+  ]
+}

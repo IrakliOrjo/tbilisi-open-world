@@ -22,6 +22,7 @@ import type { CarParts } from './cars.ts';
 import type { Character } from './character.ts';
 import { listAnimals } from './animal.ts';
 import { Crowd } from './crowd.ts';
+import type { Figure } from './figure/load.ts';
 import { FIGHTER_ROOM, OUT as FIGHTER_OUT } from './fightSim.ts';
 import { gap } from './driving.ts';
 import type { Driving } from './driving.ts';
@@ -85,6 +86,8 @@ export class Population {
   /** The traffic lights that are drawn (step 7.5). */
   readonly lights: SignalHeads | null;
   crowd: Crowd | null = null;
+  /** Set by the game: a passer-by's model has loaded (passersby.ts), for the fighters and the credits line. */
+  onPasserby: ((id: string, figure: Figure) => void) | null = null;
   /** The stray dogs (pets), and their drawing once the dog model has been loaded. */
   readonly strays: Strays | null;
   pack: Pack | null = null;
@@ -157,7 +160,11 @@ export class Population {
         .then((list) => (list.dog?.length ? Pack.create(scene, list.dog[0]) : null))
         .then((pack) => { this.pack = pack; }, (e) => console.warn('No dogs: the dog model could not be made ready.', e));
     }
-    if (this.people) Crowd.create(scene).then((crowd) => { this.crowd = crowd; if (this.people) { this.people.stagger = crowd.stagger; this.people.fallTime = crowd.fallTime; } }, (e) => console.warn('No pedestrians: the crowd could not be made.', e));
+    if (this.people) Crowd.create(scene).then((crowd) => {
+      this.crowd = crowd;
+      if (this.people) { this.people.stagger = crowd.stagger; this.people.fallTime = crowd.fallTime; }
+      crowd.eachPasserby((id, figure) => this.onPasserby?.(id, figure));
+    }, (e) => console.warn('No pedestrians: the crowd could not be made.', e));
   }
 
   /** Call every frame before the physics step. */

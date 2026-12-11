@@ -6,6 +6,7 @@ import { attribute, mix, step, uniform } from 'three/tsl';
 import { FOREARM, HAIR, HAIRS, OFFICER_LOOK, SHIRT, SHIRTS, SHOES, SKIN, SKINS, TROUSERS, TROUSER_COLOURS, UNIFORM, bodyParts } from './crowd.ts';
 import type { Figure } from './figure/load.ts';
 import { lit } from './light.ts';
+import { passerbyOf } from './passersby.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -23,7 +24,8 @@ export function dressFromLook(look: number): Dress {
   const field = (from: number, size: number): number => Math.floor(look / from) % size;
   // An officer (step 13.2): the uniform, and the cap where the hair is.
   if (field(OFFICER_LOOK, 2)) return { shirt: UNIFORM.shirt, trousers: UNIFORM.trousers, skin: SKINS[field(256, 4)], hair: UNIFORM.cap, shortSleeves: false, size: field(8192, 8) * 0.022 + 0.9 };
-  return { shirt: SHIRTS[field(1, 16)], trousers: TROUSER_COLOURS[field(16, 16)], skin: SKINS[field(256, 4)], hair: HAIRS[field(1024, 8)], shortSleeves: field(65536, 2) === 1, size: field(8192, 8) * 0.022 + 0.9 };
+  // A passer-by with a body of their own keeps it, if the fighters have it (Fighters.adopt); the colours are for when they do not.
+  return { shirt: SHIRTS[field(1, 16)], trousers: TROUSER_COLOURS[field(16, 16)], skin: SKINS[field(256, 4)], hair: HAIRS[field(1024, 8)], shortSleeves: field(65536, 2) === 1, size: field(8192, 8) * 0.022 + 0.9, model: passerbyOf(look)?.id };
 }
 
 /**

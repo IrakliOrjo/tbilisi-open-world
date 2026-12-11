@@ -135,6 +135,11 @@ export class Fighters {
     return new Fighters(scene, physics, world, source, new Map(OWN_MODELS.flatMap((id, i) => (own[i] ? [[id, own[i]!] as const] : []))));
   }
 
+  /** A passer-by's model (passersby.ts), loaded by the crowd: someone off the street who fights keeps their body. */
+  adopt(id: string, figure: Figure): void {
+    if (!this.own.has(id)) this.own.set(id, figure);
+  }
+
   /** Who made the models of their own that loaded, for the credits line. */
   get credits(): string[] {
     return [...this.own.values()].map((f) => f.report.credit).filter((c): c is string => !!c);

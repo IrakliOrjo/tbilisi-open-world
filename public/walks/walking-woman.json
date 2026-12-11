@@ -1,0 +1,11 @@
+{
+  "gestures": [
+    {
+      "id": "walking-woman",
+      "name": "Walking Woman",
+      "seconds": 0.97,
+      "loop": true,
+      "from": "tako_Walking_Woman_1.glb"
+    }
+  ]
+}

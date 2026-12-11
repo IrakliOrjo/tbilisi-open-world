@@ -410,8 +410,16 @@ async function start(): Promise<void> {
     namedPeople.push(...more.filter((c) => !namedPeople.includes(c)));
     el.textContent = (el.textContent ?? '').replace(before, '') + ` People: ${namedPeople.join('; ')}.`;
   };
+  // The passers-by of the street (passersby.ts): one who fights keeps their own body.
+  const passersby = new Map<string, Figure>();
+  if (population) population.onPasserby = (id, figure) => {
+    passersby.set(id, figure);
+    fighters?.adopt(id, figure);
+    if (figure.report.credit) peopleCredits([figure.report.credit]);
+  };
   Fighters.create(scene, physics, world).then((made) => {
     fighters = made;
+    for (const [id, figure] of passersby) made.adopt(id, figure);
     peopleCredits(made.credits);
     // Phase S: their punches land, and they reload.
     made.sim.onStruck = (_by, x, y, z) => sound.play('punch-hit', { at: scenePoint(x, y, z) });

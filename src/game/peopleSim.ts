@@ -25,6 +25,7 @@
 import type { Nav, Spot } from './nav.ts';
 import { PATH_CROSSING, PATH_LINK, PATH_STEPS } from './nav.ts';
 import type { Car, TrafficSim } from './trafficSim.ts';
+import { passerbyOf, pickKind } from './passersby.ts';
 
 export const WALK = 0, WAIT = 1, STAND = 2, BOARD = 3, ALIGHT = 4, HURT = 5, DOWN = 6, FLOORED = 7;
 export type BodyPart = 'head' | 'torso' | 'arm' | 'leg';
@@ -184,6 +185,9 @@ export class PeopleSim {
     // Step 8.10, the shape of the body: three in five as before, one in five heavy, one in five slight.
     const shape = r();
     w.look += 131072 * (shape < 0.6 ? 0 : shape < 0.8 ? 1 : 2);
+    // Most wear a body of their own (passersby.ts); an older one walks more slowly.
+    w.look += pickKind(r());
+    if (passerbyOf(w.look)?.old) w.pace = 0.75 + r() * 0.25;
     w.walked = r() * 10;
     return w;
   }
