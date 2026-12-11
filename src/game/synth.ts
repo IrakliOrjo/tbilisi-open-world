@@ -337,18 +337,20 @@ interface EngineVoice {
   bang: number; bangGain: number;
   clatter?: number; clatterGain?: number;
   rough: number; jitter: number;
+  /** The muffler: everything above this many Hz is taken down (two gentle low-pass passes). */
+  muffler: number;
 }
 const even = (n: number, lumps: readonly number[] = []): EngineVoice['slots'] => Array.from({ length: n }, (_, i) => [i / n, 1 + (lumps[i] ?? 0), 1] as const);
 // A cross-plane V8, firing order 1-8-4-3-6-5-7-2 with cylinders 1, 3, 5, 7 on the left bank: L R R L R L L R. The two banks' pipes differ a little.
 const V8 = 'LRRLRLLR'.split('').map((b, i) => [i / 8, b === 'L' ? 1 : 0.72, b === 'L' ? 1 : 1.13] as const);
 
 const ENGINES: Record<Exclude<EngineKind, 'hybrid'>, EngineVoice> = {
-  petrol4: { slots: even(4, [0, 0.05, -0.04, 0.02]), body: 140, decay: 0.006, pipe: 520, pipeGain: 0.15, bang: 1800, bangGain: 0.1, rough: 0.12, jitter: 0.01 },
-  old4: { slots: even(4, [0.12, -0.16, 0.06, -0.05]), body: 110, decay: 0.008, pipe: 420, pipeGain: 0.25, bang: 1400, bangGain: 0.18, rough: 0.3, jitter: 0.035 },
-  six: { slots: even(6, [0, 0.03, -0.02, 0.02, -0.03, 0.01]), body: 165, decay: 0.005, pipe: 680, pipeGain: 0.12, bang: 2200, bangGain: 0.08, rough: 0.08, jitter: 0.008 },
-  v8: { slots: V8, body: 88, decay: 0.009, pipe: 380, pipeGain: 0.2, bang: 1200, bangGain: 0.15, rough: 0.1, jitter: 0.015 },
-  diesel4: { slots: even(4, [0, 0.06, -0.05, 0.03]), body: 118, decay: 0.007, pipe: 600, pipeGain: 0.22, bang: 1500, bangGain: 0.22, clatter: 3200, clatterGain: 0.9, rough: 0.12, jitter: 0.012 },
-  diesel6: { slots: even(6, [0, 0.04, -0.03, 0.03, -0.04, 0.02]), body: 74, decay: 0.011, pipe: 300, pipeGain: 0.3, bang: 1000, bangGain: 0.2, clatter: 2600, clatterGain: 0.7, rough: 0.1, jitter: 0.01 },
+  petrol4: { slots: even(4, [0, 0.02, -0.02, 0.01]), body: 120, decay: 0.024, pipe: 480, pipeGain: 0.1, bang: 1200, bangGain: 0.02, rough: 0.04, jitter: 0.004, muffler: 900 },
+  old4: { slots: even(4, [0.06, -0.08, 0.03, -0.03]), body: 105, decay: 0.022, pipe: 400, pipeGain: 0.15, bang: 1100, bangGain: 0.05, rough: 0.12, jitter: 0.012, muffler: 850 },
+  six: { slots: even(6, [0, 0.02, -0.01, 0.01, -0.02, 0.01]), body: 140, decay: 0.02, pipe: 560, pipeGain: 0.08, bang: 1400, bangGain: 0.02, rough: 0.03, jitter: 0.003, muffler: 1000 },
+  v8: { slots: V8, body: 85, decay: 0.022, pipe: 340, pipeGain: 0.12, bang: 1000, bangGain: 0.04, rough: 0.05, jitter: 0.006, muffler: 800 },
+  diesel4: { slots: even(4, [0, 0.03, -0.03, 0.02]), body: 110, decay: 0.024, pipe: 520, pipeGain: 0.1, bang: 1200, bangGain: 0.05, clatter: 2600, clatterGain: 0.18, rough: 0.05, jitter: 0.005, muffler: 1400 },
+  diesel6: { slots: even(6, [0, 0.02, -0.02, 0.02, -0.02, 0.01]), body: 72, decay: 0.026, pipe: 280, pipeGain: 0.15, bang: 900, bangGain: 0.05, clatter: 2300, clatterGain: 0.2, rough: 0.05, jitter: 0.005, muffler: 1200 },
 };
 /** The revs each kind's two loops are made at (their cycle a whole number of samples): one for low revs, one for high. */
 export const ENGINE_REVS: Record<EngineKind, readonly [low: number, high: number]> = {
@@ -372,7 +374,7 @@ export function engineLoop(kind: EngineKind, rpm: number, seed = 1): Float32Arra
       const bang = noiseAt(e.bang * (0.9 + r() * 0.2), 1.2), click = e.clatter ? noiseAt(e.clatter, 2) : null;
       const wb = (2 * Math.PI * e.body * tune) / RATE, wp = (2 * Math.PI * e.pipe * tune) / RATE;
       for (let j = 0; j < pulse; j++) {
-        const t = j / RATE, rise = Math.min(1, t / 0.0008);
+        const t = j / RATE, rise = Math.sin(Math.min(1, t / 0.003) * Math.PI / 2);
         let v = Math.sin(wb * j) * Math.exp(-t / decay) * rise;
         v += e.pipeGain * Math.sin(wp * j) * Math.exp(-t / (decay * 0.6)) * rise;
         v += e.bangGain * 3 * bang((r() * 2 - 1) * Math.exp(-t / 0.0025));
@@ -381,8 +383,18 @@ export function engineLoop(kind: EngineKind, rpm: number, seed = 1): Float32Arra
       }
     }
   }
+  muffle(d, e.muffler);
   settle(d);
   return peakTo(d);
+}
+
+/** Two passes of a one-pole low-pass at `hz`, going round the loop so its start is filtered as its end is. */
+function muffle(d: Float32Array, hz: number): void {
+  const k = 1 - Math.exp((-2 * Math.PI * hz) / RATE);
+  for (let pass = 0; pass < 2; pass++) {
+    let y = 0;
+    for (let round = 0; round < 2; round++) for (let i = 0; i < d.length; i++) { y += k * (d[i] - y); if (round === 1) d[i] = y; }
+  }
 }
 
 /** The hybrid taxi's electric motor: a thin whine, made at 1 kHz (played faster or slower with the speed). */
@@ -426,8 +438,8 @@ function retune(f: Tunable, centre: number): Tunable {
 /** The tyres on the road: a low rumble with a little hiss, 2 s, looped. Louder with speed. */
 export function tyreRoll(seed = 1): Float32Array {
   const n = 2 * RATE, fade = Math.round(0.3 * RATE), d = new Float32Array(n + fade), r = random(seed);
-  const low = bandpass(180, 0.6), mid = bandpass(700, 0.8), hiss = bandpass(2500, 0.7);
-  for (let i = 0; i < d.length; i++) { const x = r() * 2 - 1; d[i] = low(x) * 1 + mid(x) * 0.35 + hiss(x) * 0.12; }
+  const low = bandpass(150, 0.6), mid = bandpass(500, 0.8), hiss = (x: number) => x * 0;
+  for (let i = 0; i < d.length; i++) { const x = r() * 2 - 1; d[i] = low(x) * 1 + mid(x) * 0.12 + hiss(x) * 0; }
   settle(d);
   return peakTo(loopify(d, n));
 }

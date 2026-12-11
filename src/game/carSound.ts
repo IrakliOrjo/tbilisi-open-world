@@ -17,7 +17,7 @@ const RANGE: Record<EngineKind, readonly [idle: number, top: number]> = {
   diesel4: [750, 3600], diesel6: [600, 2600],
 };
 /** How loud each engine is at the wheel (the V8 loudest, the hybrid's petrol engine quiet). */
-const LOUD: Record<EngineKind, number> = { petrol4: 0.32, old4: 0.4, six: 0.32, v8: 0.45, hybrid: 0.22, diesel4: 0.4, diesel6: 0.5 };
+const LOUD: Record<EngineKind, number> = { petrol4: 0.18, old4: 0.21, six: 0.18, v8: 0.3, hybrid: 0.13, diesel4: 0.16, diesel6: 0.2 };
 /** Seconds a change of gear takes, the pedal off meanwhile. */
 const SHIFT = 0.22;
 /** The hybrid runs on its motor alone below this speed (m/s, about 25 km/h) with a light foot. */
@@ -36,7 +36,7 @@ export function engineMix(kind: EngineKind, rpm: number, load: number): { low: n
   const x = clamp01((rpm - lowRpm * 1.1) / (highRpm * 0.85 - lowRpm * 1.1));
   const share = clamp01((rpm - idle) / (top - idle));
   const volume = LOUD[kind] * (0.6 + 0.2 * load + 0.25 * share);
-  return { low: volume * Math.cos((x * Math.PI) / 2), high: volume * Math.sin((x * Math.PI) / 2), lowRate: rpm / lowRpm, highRate: rpm / highRpm, cutoff: 550 + 1400 * load + 900 * share };
+  return { low: volume * Math.cos((x * Math.PI) / 2), high: volume * Math.sin((x * Math.PI) / 2), lowRate: rpm / lowRpm, highRate: rpm / highRpm, cutoff: 900 + 400 * load + 700 * share };
 }
 
 /** Starts the two loops of an engine (silent until set). */
@@ -202,7 +202,7 @@ export class CarSound {
     this.state.running = !!this.engine && !car.dead;
     // The tyres on the road: louder and higher with speed.
     this.roll ??= s.loop('tyre-roll', { volume: 0, at });
-    this.roll?.set({ volume: onGround ? 0.45 * Math.min(1, fast / 25) ** 1.3 : 0, rate: 0.7 + Math.min(fast, 40) / 45, at });
+    this.roll?.set({ volume: onGround ? 0.3 * Math.min(1, fast / 25) ** 1.3 : 0, rate: 0.8 + Math.min(fast, 40) / 90, at });
     // Squeal: sliding sideways, the handbrake at speed, or the wheels spun pulling away hard in a quick car.
     let squeal = Math.max(0, Math.abs(car.slide) - 1.3) / 3.5;
     if (car.handbraking && fast > 4) squeal = Math.max(squeal, 0.45);
