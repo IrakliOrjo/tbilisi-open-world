@@ -38,6 +38,11 @@ export const WALK = 1.35, HURRY = 3.2;
 const TURN_STANDING = 2.5, TURN_WALKING = 5;
 /** Walking, they face the point this far ahead along the way, m. */
 const AHEAD = 1.5;
+/** Stepping round people: how far ahead they are looked for, the room left between two, and how fast one steps aside (m, m, m/s). */
+const LOOK = 2.6, ROOM = 0.75, SIDESTEP = 0.9;
+
+/** Somebody to step round: an actor, or the player. */
+export interface Other { readonly id: string; readonly x: number; readonly y: number; readonly walking: boolean }
 /** A scripted driver: cruising speed m/s, and how hard they are willing to brake, m/s². */
 export const CRUISE = 10;
 const BRAKING = 2.2;
@@ -73,6 +78,13 @@ export class Actor {
   private s = 0;
   private pace = WALK;
   private onArrive: (() => void) | null = null;
+  /** The others about on foot, to step round while walking: set by the cast. */
+  others: (() => Iterable<Other>) | null = null;
+  /** Which way the way runs here (map metres, a unit), and how far to its right they are walking, to pass somebody. */
+  private wayX = 0;
+  private wayY = 1;
+  private aside = 0;
+  private sideways = 0;
   // ---- sitting on a bench
   private bench: { object: THREE.Object3D; along: number; height: number; settle: number } | null = null;
   // ---- in a car
@@ -150,6 +162,7 @@ export class Actor {
     this.arc = [0];
     for (let k = 3; k < way.length; k += 3) this.arc.push(this.arc[this.arc.length - 1] + Math.hypot(way[k] - way[k - 3], way[k + 1] - way[k - 2]));
     this.s = 0;
+    this.aside = this.sideways = 0;
     this.pace = pace;
     this.onArrive = then;
     return true;
@@ -225,14 +238,20 @@ export class Actor {
     this.figure.animator.hold(null, 0.2);
   }
 
-  /** Moves them so their hips are on the seat, for the pose they are in now. */
+  /**
+   * Moves them so they sit on the seat, for the pose they are in now: the tops of the thighs (where the legs join the
+   * body, which on a long-legged figure is well below the hips bone) rest a thigh's half-thickness above the slats,
+   * and the back is against the bench's back. So the thighs lie on the seat, not in it, and the feet reach the ground.
+   */
   private settle(): void {
-    const o = this.object, b = this.bench!;
+    const o = this.object, b = this.bench!, h = this.figure.rig.humanoid;
     o.updateMatrixWorld(true);
-    const hips = this.figure.rig.humanoid?.hips;
-    // (Without a skeleton to read, the stand-in's seated hips: 0.6 m up and 0.26 m back from the feet.)
-    const now = hips ? this.a.setFromMatrixPosition(hips.matrixWorld) : this.a.set(0, 0.6, 0.26).applyEuler(o.rotation).add(o.position);
-    const want = this.b.set(-b.along, b.height + 0.05, 0.02).applyEuler(b.object.rotation).add(b.object.position);
+    // (Without a skeleton to read, the stand-in's seated thighs: 0.5 m up and 0.26 m back from the feet.)
+    const now = h
+      ? this.a.setFromMatrixPosition(h.left.upperLeg.matrixWorld).add(this.b.setFromMatrixPosition(h.right.upperLeg.matrixWorld)).multiplyScalar(0.5)
+      : this.a.set(0, 0.5, 0.26).applyEuler(o.rotation).add(o.position);
+    const thigh = 0.085 * (this.figure.rig.height / 1.75);
+    const want = this.b.set(-b.along, b.height + 0.02 + thigh, 0.08).applyEuler(b.object.rotation).add(b.object.position);
     o.position.add(want.sub(now));
   }
 
@@ -483,14 +502,23 @@ export class Actor {
 
   private step(dt: number): void {
     const length = this.arc[this.arc.length - 1];
-    this.s = Math.min(length, this.s + this.pace * dt);
-    const here = this.along(this.s, this.here), ahead = this.along(this.s + AHEAD, this.there);
-    this.x = here[0];
-    this.y = here[1];
+    let here = this.along(this.s, this.here), ahead = this.along(this.s + AHEAD, this.there);
+    const far = Math.hypot(ahead[0] - here[0], ahead[1] - here[1]);
+    if (far > 0.05) { this.wayX = (ahead[0] - here[0]) / far; this.wayY = (ahead[1] - here[1]) / far; }
+    const waits = this.mind(here[0], here[1], length - this.s, dt);
+    if (!waits) this.s = Math.min(length, this.s + this.pace * dt);
+    here = this.along(this.s, this.here);
+    ahead = this.along(this.s + AHEAD, this.there);
+    // (To the right of a way running (x, y) is (y, -x).)
+    this.x = here[0] + this.wayY * this.aside;
+    this.y = here[1] - this.wayX * this.aside;
     // The walkways carry their height; a straight walk across a yard takes the ground's.
     if (Number.isNaN(here[2])) { this.footing(dt, 0.2); this.z = this.ground ?? this.world.heightAt(this.x, -this.y); } else this.z = here[2];
-    if (Math.hypot(ahead[0] - here[0], ahead[1] - here[1]) > 0.05) this.turn(Math.atan2(ahead[0] - here[0], ahead[1] - here[1]), TURN_WALKING * dt);
-    this.state.speed = this.pace;
+    // They face the way they are going: along the way, and a little across it while stepping aside.
+    const go = !waits && Math.hypot(ahead[0] - here[0], ahead[1] - here[1]) > 0.05 ? this.pace : 0;
+    const vx = this.wayX * go + this.wayY * this.sideways, vy = this.wayY * go - this.wayX * this.sideways;
+    if (Math.hypot(vx, vy) > 0.2) this.turn(Math.atan2(vx, vy), TURN_WALKING * dt);
+    this.state.speed = waits ? Math.abs(this.sideways) : this.pace;
     this.state.running = this.pace > 2.4;
     if (this.s >= length) {
       const then = this.onArrive;
@@ -502,6 +530,36 @@ export class Actor {
       this.state.running = false;
       then?.();
     }
+  }
+
+  /**
+   * Minds the others while walking, from where they are on the way with `left` metres still to go: steps aside for
+   * whoever is in the way ahead (and back onto the way after), so nobody is walked through. True when they should
+   * wait this frame: somebody is walking across right in front. Of two who meet so, the one whose name comes first
+   * waits; everybody waits for the player.
+   */
+  private mind(x: number, y: number, left: number, dt: number): boolean {
+    let want = 0, waits = false;
+    if (this.others) {
+      const rx = this.wayY, ry = -this.wayX;
+      let nearest = LOOK;
+      for (const o of this.others()) {
+        if (o === this) continue;
+        const ox = o.x - x, oy = o.y - y, f = ox * this.wayX + oy * this.wayY, r = ox * rx + oy * ry;
+        if (f < -0.4 || f > LOOK || Math.abs(r) > ROOM + 0.3) continue;
+        if (o.walking && f > 0.1 && f < 1.1 && Math.abs(r - this.aside) < 0.6 && o.id > this.id) waits = true;
+        // Past them on the side that is nearer (to the left of somebody dead ahead: two who meet both do, and pass).
+        if (f < nearest) { nearest = f; want = r >= 0 ? Math.min(0, r - ROOM) : Math.max(0, r + ROOM); }
+      }
+    }
+    // Back on the way by its end: the mark is where they are to stand.
+    const most = Math.max(0, left - 0.1);
+    want = Math.max(-most, Math.min(most, want));
+    const was = this.aside;
+    this.aside += Math.max(-SIDESTEP * dt, Math.min(SIDESTEP * dt, want - this.aside));
+    this.aside = Math.max(-most, Math.min(most, this.aside));
+    this.sideways = dt > 0 ? (this.aside - was) / dt : 0;
+    return waits;
   }
 
   /** Getting into a car, sitting in it, or getting out: carried along with it, seen through its glass. */

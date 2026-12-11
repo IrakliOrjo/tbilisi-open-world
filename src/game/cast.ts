@@ -8,7 +8,7 @@
 // and gives them back when it is over.
 import type * as THREE from 'three/webgpu';
 import { Actor } from './actor.ts';
-import type { Streets } from './actor.ts';
+import type { Other, Streets } from './actor.ts';
 import { SEAT, buildBench, buildChair } from './bench.ts';
 import type { Physics } from './physics.ts';
 import { CHAIR_SPACE, storyPlace } from './spots.ts';
@@ -39,6 +39,11 @@ export class Cast {
   private readonly taken = new Set<string>();
   private bench: THREE.Group | null = null;
   private chair: THREE.Group | null = null;
+  /** Everybody on foot just now, the player among them: whoever walks steps round the rest (Actor.others). */
+  readonly afoot: Other[] = [];
+  /** Those of the cast standing still, for the people of the street to step round. */
+  readonly standing: { x: number; y: number; z: number }[] = [];
+  private readonly player = { id: '~player', x: 0, y: 0, walking: true };
 
   private readonly scene: THREE.Scene;
   private readonly world: World;
@@ -92,6 +97,7 @@ export class Cast {
     if (!p) {
       p = Actor.load(id, this.scene, this.world, this.physics, this.streets).then((a) => {
         this.actors.set(id, a);
+        a.others = () => this.afoot;
         if (a.credit) this.onCredit?.(a.credit);
         this.routines.get(id)?.begin(a);
         // Taken by a mission before they had loaded: they stand where their day begins, until the mission moves them.
@@ -130,6 +136,14 @@ export class Cast {
     if (!this.chair) {
       const c = CHAIR_SPACE, h = (c.heading * Math.PI) / 180;
       this.chair = buildChair(this.scene, this.world, this.physics, c.x + Math.sin(h) * c.chairAhead, c.y + Math.cos(h) * c.chairAhead, h);
+    }
+    this.afoot.length = this.standing.length = 0;
+    const p = this.streets.player();
+    if (p.onFoot) { this.player.x = p.x; this.player.y = p.y; this.afoot.push(this.player); }
+    for (const a of this.actors.values()) {
+      if (!a.object.visible || a.riding || a.sitting) continue;
+      this.afoot.push(a);
+      if (!a.walking) this.standing.push(a);
     }
     for (const [id, a] of this.actors) {
       if (!this.taken.has(id)) this.routines.get(id)?.update?.(a, dt);

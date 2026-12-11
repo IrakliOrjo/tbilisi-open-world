@@ -914,6 +914,7 @@ async function start(): Promise<void> {
   const scenes = new Scenes(document.body);
   const hero = new Hero(character, (x, y, heading) => { character.teleport(x, world.heightAt(x, -y) + 0.05, -y, heading); });
   if (character.visual instanceof Figure) void Gesturer.for(character.visual).then((g) => { hero.gesturer = g; });
+  hero.others = () => cast.afoot;
   scenes.where = (who) => {
     if (who === 'player') return { x: character.position.x, y: -character.position.z, z: character.position.y, facing: character.facing };
     if (typeof who !== 'string') return { x: who.x, y: who.y, z: world.heightAt(who.x, -who.y), facing: 0 };
@@ -1279,6 +1280,7 @@ async function start(): Promise<void> {
       world.update(p.x + v.x * 1.5, p.z + v.z * 1.5);
     } else world.update(p.x, p.z);
     if (population) population.pistolRaised = pistol.aiming && driving.stage === 'foot' ? follow.heading : null;
+    if (population) { population.staged = scenes.active; population.bystanders = cast.standing; }
     population?.update(dt, camera);
     cast.update(dt);
     kiosks.update();

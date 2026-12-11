@@ -105,6 +105,10 @@ export class Population {
   fighters: () => readonly { x: number; y: number; state: number; riding?: boolean }[] = () => [];
   /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
   pistolRaised: number | null = null;
+  /** The story's people standing about (set by the game): the people of the street step round them as round a still dog. */
+  bystanders: readonly { x: number; y: number; z: number }[] = [];
+  /** A scene is playing (set by the game each frame). */
+  staged = false;
   /** Is this spot (map metres) where somebody could appear without the player seeing it happen? Kept up to date each frame (step 13.2: the patrols). */
   outOfSight: (x: number, y: number) => boolean = () => false;
   private readonly blood: Blood;
@@ -277,7 +281,8 @@ export class Population {
     }
     const strays = this.strays;
     if (strays && this.pack) {
-      strays.player = onFoot ? { x: px, y: py, z: p.y } : null;
+      // (While a scene plays the dogs take no notice of the player: one following goes home, out of the shots.)
+      strays.player = onFoot && !this.staged ? { x: px, y: py, z: p.y } : null;
       strays.dangers = hazards;
       const hidden = unseen(80);
       strays.populate(px, py, Math.round(DOGS * this.options.dogs), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 6);
@@ -298,6 +303,7 @@ export class Population {
     this.stillAnimals.length = 0;
     if (strays) for (const d of strays.still) this.stillAnimals.push(d);
     if (cats) for (const d of cats.still) this.stillAnimals.push(d);
+    for (const b of this.bystanders) this.stillAnimals.push(b);
     this.first = false;
   }
 

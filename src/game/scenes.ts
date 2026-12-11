@@ -116,6 +116,8 @@ export class Hero implements Performer {
   gesturer: Gesturer | null = null;
   private goal: { x: number; y: number; run: boolean; then: (() => void) | null; from: number; best: number; since: number } | null = null;
   private look: (() => { x: number; y: number } | null) | null = null;
+  /** The others on foot (the cast), to step round on the way to a mark: set by the game. */
+  others: (() => Iterable<{ id: string; x: number; y: number }>) | null = null;
   private readonly character: Character;
   private readonly put: (x: number, y: number, heading: number) => void;
 
@@ -170,7 +172,15 @@ export class Hero implements Performer {
     if (!g) return;
     const dx = g.x - this.x, dy = g.y - this.y, d = Math.hypot(dx, dy);
     if (d < WALK_REACH) return;
-    const turn = Math.atan2(dx, dy) - cameraHeading;
+    // Round whoever stands in the way (nearer than the mark): a turn to the side of them that is nearer.
+    let ux = dx / d, uy = dy / d, bend = 0, nearest = Math.min(d - 0.3, 1.8);
+    if (this.others) for (const o of this.others()) {
+      if (o.id === '~player') continue;
+      const ox = o.x - this.x, oy = o.y - this.y, f = ox * ux + oy * uy, r = ox * uy - oy * ux;
+      if (f > 0 && f < nearest && Math.abs(r) < 0.7) { nearest = f; bend = r >= 0 ? -1 : 1; }
+    }
+    if (bend) { const bx = ux + uy * bend, by = uy - ux * bend, b = Math.hypot(bx, by); ux = bx / b; uy = by / b; }
+    const turn = Math.atan2(ux, uy) - cameraHeading;
     input.forward = Math.cos(turn);
     input.right = Math.sin(turn);
     input.run = g.run && d > 2.5;

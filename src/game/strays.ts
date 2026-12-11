@@ -51,6 +51,8 @@ export const REST = 0, ROAM = 1, KERB_WAIT = 2, CROSS = 3, CHASE = 4, FLEE = 5, 
 /** Step 14.5: seconds a dog fed by the player follows them; how far behind it keeps, m; how far back the player's trail is kept. */
 export const FED = 180;
 const KEEP = 1.7, PLAYER_TRAIL = 80;
+/** A dog this far above or below where it is making for has lost the ground (Population.sit looks 1.2 m up and 1.8 m down): metres. */
+const LOST = 2.5;
 
 export class Stray implements Posed {
   id = 0;
@@ -575,6 +577,8 @@ export class Strays {
         if (d.home) {
           if (player && this.inYard(d, player, 0) && Math.hypot(player.x - d.x, player.y - d.y) < 9) { this.startFollowing(d); break; }
           d.timer = 60;
+          // (Lying in its place, it is on the ground as that really is there: its place's height is that from now on.)
+          if (Math.hypot(d.home.x - d.x, d.home.y - d.y) < 0.5) d.home.z = d.z;
         }
         d.gait += (0 - d.gait) * Math.min(1, 6 * dt);
         if (d.asleep) {
@@ -677,10 +681,12 @@ export class Strays {
         const h = d.home!;
         if (player && this.inYard(d, player, 0)) { this.startFollowing(d); break; }
         const x = d.x, y = d.y, far = Math.hypot(h.x - d.x, h.y - d.y);
-        d.speed += (AMBLE - d.speed) * Math.min(1, 3 * dt);
+        // (With nobody to follow, in a scene or the player driving off, it goes at a trot: out of the way.)
+        d.speed += ((player || far < 1.5 ? AMBLE : TROT) - d.speed) * Math.min(1, 3 * dt);
         const go = Math.min(far, d.speed * dt);
         if (far > 0.01) { d.x += ((h.x - d.x) / far) * go; d.y += ((h.y - d.y) / far) * go; }
-        d.z += (h.z - d.z) * Math.min(1, 2 * dt);
+        // (Its place's height is the terrain's, which a yard's own ground can be well off: see followPlayer.)
+        if (Math.abs(h.z - d.z) > LOST) d.z += (h.z - d.z) * Math.min(1, 2 * dt);
         this.face(d, x, y, dt);
         d.want = 0;
         if (far < 0.2) {
@@ -899,8 +905,12 @@ export class Strays {
       d.speed = 0;
       d.idle += dt;
     }
+    // The ground under it is found every few frames (Population.sit), and that is its height. The trail's height only
+    // carries it where it has lost the ground altogether (further off than that looks): pulling to the trail always set
+    // the two against each other, and the dog shook up and down wherever the player had been off the ground when the
+    // trail was laid (getting out of a car, put on a mark, in a jump).
     const tz = k < n ? P[k * 3 + 2] : (player.z ?? d.z);
-    d.z += (tz - d.z) * Math.min(1, 6 * dt);
+    if (Math.abs(tz - d.z) > LOST) d.z += (tz - d.z) * Math.min(1, 6 * dt);
     d.lift = 0;
     this.face(d, x, y, dt);
     if (d.speed === 0 && d.idle < 12) d.want = this.towards(d, player.x, player.y);
