@@ -24,7 +24,8 @@
     "pipeline": "node pipeline/fetch-osm.ts && node pipeline/fetch-dem.ts && node pipeline/fetch-textures.ts && node pipeline/fetch-character.ts && node pipeline/build-world.ts && node pipeline/build-greybox.ts",
     "deploy": "node pipeline/deploy.ts",
     "add:voice": "node pipeline/add-voice.ts",
-    "voice": "node pipeline/voice.ts"
+    "voice": "node pipeline/voice.ts",
+    "sfx": "node pipeline/sfx.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
