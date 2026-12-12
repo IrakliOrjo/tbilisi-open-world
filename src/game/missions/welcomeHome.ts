@@ -4,7 +4,8 @@
 // yard off Abashidze; his mother rings on the way: she is changing the furniture and selling the old chairs, and his
 // grandmother sits in the yard on the last of them. In the yard a mover's van stands with its back doors open, and
 // at the gate Bondo the mover comes out with a chair in his arms: Sandro holds the gate for him. Then Tsitso.
-// It pays nothing. Still to come (not built): the grandmother on the last chair, and the bench.
+// Inside sits his grandmother on the last chair, who tells him what is sewn into one of the twelve, within earshot of
+// Bondo, who then takes that chair too, with Sandro's help, and drives off. It pays nothing. Still to come: the bench.
 //
 // The words are drafts for the user to change. The opening is the user's own (10 Dec): the stop, the crossing, the
 // keys, and Gizha's line as he gives them. The debt, Bondo the collector and Lasha's message went with the old story.
@@ -13,7 +14,7 @@ import { YARD_GATE } from '../yardGate.ts';
 import { BODY_OLD } from '../trafficSim.ts';
 import type { Mission } from './types.ts';
 
-const S = 'სანდრო', G = 'გიჟა', N = 'ნანა', C = 'ციცო დეიდა', B = 'ბონდო';
+const S = 'სანდრო', G = 'გიჟა', N = 'ნანა', C = 'ციცო დეიდა', B = 'ბონდო', BE = 'ბებო', P = 'პოდკასტი';
 
 /** The stop on the university's side of Chavchavadze, and the zebra over the avenue: its north end, its island, its south end. */
 const STOP = { x: -1919, y: 1784.6 };
@@ -36,10 +37,29 @@ const gate = (east: number, north: number): { x: number; y: number } => {
 const HOLDS_THE_GATE = gate(-1.75, 1.15), CAMERA_BY_THE_GATE = gate(-4.5, -1.2);
 /** Bondo: from up the yard with a chair, to the gate, through it, and round to the back of his van. */
 const BONDO_FROM = { x: -2961, y: 1641 }, BONDO_AT_GATE = gate(1.3, 0), BONDO_THROUGH = gate(-1.6, -0.35);
-/** The van stands on the yard's road, nose to the east; `VAN_BACK` is where one stands to load it, and the chair goes on its floor. */
-const VAN = { x: -2967.8, y: 1625.8 }, VAN_HEADING = 90, VAN_ROUND = { x: -2972.6, y: 1628.3 }, VAN_BACK = { x: -2971.7, y: 1625.8 }, VAN_FLOOR = { x: -2969.6, y: 1625.9 };
+/**
+ * The van stands on the yard's road, nose to the west (the way out); Bondo goes round the end of the fence and the
+ * back of the van to load it (`VAN_BACK`), and the chairs go on its floor.
+ */
+const VAN = { x: -2966.5, y: 1625.7 }, VAN_HEADING = 270, FENCE_END = { x: -2967.7, y: 1629.3 }, VAN_ROUND = { x: -2963.3, y: 1628.3 }, VAN_BACK = { x: -2962.4, y: 1625.5 };
+const VAN_FLOOR = { x: -2964.9, y: 1626.05 }, VAN_FLOOR_2 = { x: -2965.5, y: 1625.4 }, SANDRO_AT_THE_VAN = { x: -2962.9, y: 1626.75 }, SANDRO_BY_THE_FENCE = { x: -2968.9, y: 1630.6 };
+/** Where the van drives to: out of the yard by its road, to the west. */
+const VAN_OUT = [{ x: -2978, y: 1626.6 }, { x: -2990, y: 1627.4 }], VAN_AWAY = { x: -3060, y: 1640 };
 /** Tsitso stands inside the gate (her balcony is not built); Sandro comes through to her, and Gizha after him. */
 const TSITSO = gate(4.2, -1.3), IN_THE_YARD = gate(1.0, -0.2), TO_TSITSO = gate(2.6, -0.75), GIZHA_BEHIND = gate(-3.3, 1.9), GIZHA_AT_THE_GATE = gate(-1.1, 0), GIZHA_IN_THE_YARD = gate(1.7, 0.9);
+
+/** A point `ahead` metres in front of somebody at `p` who faces `heading` degrees, and `right` metres to their right. */
+const from = (p: { x: number; y: number }, heading: number, ahead: number, right = 0): { x: number; y: number } => {
+  const h = (heading * Math.PI) / 180;
+  return { x: p.x + Math.sin(h) * ahead + Math.cos(h) * right, y: p.y + Math.cos(h) * ahead - Math.sin(h) * right };
+};
+/** The last chair, with the grandmother on it, in the shade inside the gate, looking at the gate; and the marks about it. */
+const LAST_CHAIR = { x: -2963.4, y: 1637.4 }, BEBO_FACES = 225;
+const SANDRO_NEAR = from(LAST_CHAIR, BEBO_FACES, 1.9, 0.2), SANDRO_CLOSE = from(LAST_CHAIR, BEBO_FACES, 1.05, 0.15);
+const BEHIND_BEBO = from(LAST_CHAIR, BEBO_FACES, -1.8, 0.6), BEBO_STANDS = from(LAST_CHAIR, BEBO_FACES, 0.2, -0.95), BY_THE_CHAIR = from(LAST_CHAIR, BEBO_FACES, 0.8, 0.1);
+const CAMERA_WIDE = from(LAST_CHAIR, BEBO_FACES, 6.5, 3.2), CAMERA_ON_BONDO = from(LAST_CHAIR, BEBO_FACES, 1.6, 2.4), CAMERA_FROM_HER = from(LAST_CHAIR, BEBO_FACES, -0.75, -0.95);
+const SANDRO_ASIDE = from(LAST_CHAIR, BEBO_FACES, 2.0, 1.1);
+const SANDRO_FOLLOWS = gate(1.5, 1.0), SANDRO_BACK = from(BEBO_STANDS, BEBO_FACES, 1.2, 0), CAMERA_AT_THE_VAN = { x: -2957.8, y: 1628.6 };
 
 export const welcomeHome: Mission = {
   id: 'welcome-home',
@@ -48,15 +68,21 @@ export const welcomeHome: Mission = {
   giver: 'nobody',
   begin: { at: STOP, heading: 190, hours: 15 },
   // (The boxy old saloon drawn in code, until he has a model of his own.)
-  cars: [{ id: 'gizha-car', model: BODY_OLD, paint: 'beige', at: CAR, heading: CAR_HEADING, swap: true, condition: 0.9 }],
+  cars: [
+    { id: 'gizha-car', model: BODY_OLD, paint: 'beige', at: CAR, heading: CAR_HEADING, swap: true, condition: 0.9 },
+    // The van as it drives: it takes the place of the one standing with its doors open when Bondo shuts up and goes.
+    { id: 'bondo-van', model: 'mover-van', at: VAN, heading: VAN_HEADING, later: true },
+  ],
   people: [
     { who: 'gizha', at: GIZHA_WAITS, heading: 345 },
     { who: 'tsitso', at: TSITSO, heading: 280 },
     { who: 'bondo', at: BONDO_FROM, heading: 230 },
+    { who: 'bebo', at: LAST_CHAIR, heading: BEBO_FACES },
   ],
   props: [
     { id: 'van', kind: 'mover-van', at: VAN, heading: VAN_HEADING },
     { id: 'chair', kind: 'dining-chair', by: 'bondo' },
+    { id: 'last', kind: 'dining-chair', at: LAST_CHAIR, heading: BEBO_FACES },
   ],
   steps: [
     {
@@ -131,10 +157,11 @@ export const welcomeHome: Mission = {
       id: 'welcome-home.yard',
       beats: [
         { kind: 'alight', who: 'gizha' },
+        { kind: 'sit', who: 'bebo', prop: 'last' },
         { kind: 'place', who: 'bondo', at: BONDO_FROM, heading: 230 },
         { kind: 'carry', who: 'bondo', prop: 'chair' },
         // The van on the yard's road, its back doors open, while Sandro comes round the car.
-        { kind: 'shot', look: 'van', front: -7.5, side: -3.2, up: 1.9, height: 1.2, to: { front: -6.5, side: -2.6 }, seconds: 3 },
+        { kind: 'shot', look: 'van', front: -7.5, side: 3.2, up: 1.9, height: 1.2, to: { front: -6.5, side: 2.6 }, seconds: 3 },
         { kind: 'walk', who: 'player', to: BEHIND_THE_CAR },
         { kind: 'walk', who: 'gizha', to: GIZHA_BEHIND, over: true },
         // Bondo comes down the yard with a chair in his arms; Sandro walks to the gate.
@@ -160,7 +187,7 @@ export const welcomeHome: Mission = {
         { kind: 'say', lines: [{ speaker: B, text: 'მადლობა. კარს იშვიათად მიჭერენ.', voice: 'welcome-home/yard-2' }] },
         // He goes on to his van; Sandro goes in, to Tsitso, and Gizha after him.
         { kind: 'face', who: 'bondo', to: null },
-        { kind: 'walk', who: 'bondo', to: VAN_ROUND, over: true },
+        { kind: 'walk', who: 'bondo', to: FENCE_END, over: true },
         { kind: 'face', who: 'tsitso', to: 'player' },
         { kind: 'shot', look: 'tsitso', front: 3.2, side: 1.4, up: 1.5, height: 1.2 },
         { kind: 'walk', who: 'player', to: IN_THE_YARD },
@@ -171,13 +198,14 @@ export const welcomeHome: Mission = {
         { kind: 'gesture', who: 'tsitso', name: 'talk-with-right-hand-open' },
         { kind: 'say', lines: [{ speaker: C, text: 'სანდრიკა! გამხდარხარ. იქ არ გაჭმევდნენ?', voice: 'welcome-home/yard-3' }] },
         { kind: 'gesture', who: 'tsitso', name: null },
+        { kind: 'walk', who: 'bondo', to: VAN_ROUND, over: true },
         { kind: 'shot', look: 'player', about: 'tsitso', front: -1.5, side: -0.95, up: 1.5, height: 1.45 },
         { kind: 'say', lines: [{ speaker: S, text: 'გამარჯობა, ციცო დეიდა.', voice: 'welcome-home/yard-4' }] },
-        { kind: 'walk', who: 'bondo', to: VAN_BACK, over: true },
         { kind: 'shot', look: 'tsitso', about: 'player', front: -1.6, side: 1, up: 1.7, height: 1.25 },
         { kind: 'gesture', who: 'tsitso', name: 'talk-with-right-hand-open' },
         { kind: 'say', lines: [{ speaker: C, text: 'ცოლი არ მოიყვანე? ერთი წელი იყავი.', voice: 'welcome-home/yard-5' }] },
         { kind: 'gesture', who: 'tsitso', name: null },
+        { kind: 'walk', who: 'bondo', to: VAN_BACK, over: true },
         // (Gizha comes in by the gate, which is let fall to behind him.)
         { kind: 'walk', who: 'gizha', to: GIZHA_AT_THE_GATE },
         { kind: 'shot', look: 'gizha', about: GIZHA_IN_THE_YARD, front: 2.4, side: 1.2, up: 1.6, height: 1.4 },
@@ -195,13 +223,140 @@ export const welcomeHome: Mission = {
         // And back to Sandro, with the news; over at the van the chair goes in.
         { kind: 'face', who: 'tsitso', to: 'player' },
         { kind: 'walk', who: 'bondo', to: VAN_BACK },
-        { kind: 'set', prop: 'chair', at: VAN_FLOOR, up: 0.6, heading: 270 },
+        { kind: 'face', who: 'bondo', to: { at: VAN } },
+        { kind: 'set', prop: 'chair', at: VAN_FLOOR, up: 0.6, heading: 90 },
         { kind: 'gesture', who: 'tsitso', name: 'talk-with-right-hand-open' },
         { kind: 'say', lines: [{ speaker: C, text: 'დედაშენი ავეჯს ყიდის. ახალი თეთრია. საავადმყოფოსავით.', voice: 'welcome-home/yard-8' }] },
         { kind: 'gesture', who: 'tsitso', name: null },
-        { kind: 'shot', look: 'van', front: -7, side: -2.8, up: 1.8, height: 1.2, wait: true, seconds: 2 },
+        { kind: 'shot', look: 'van', front: -7, side: 2.8, up: 1.8, height: 1.2, wait: true, seconds: 2 },
         { kind: 'face', who: 'gizha', to: null },
         { kind: 'face', who: 'tsitso', to: null },
+      ],
+    },
+    { kind: 'checkpoint', name: 'the gate' },
+    { kind: 'goto', at: SANDRO_NEAR, text: 'მიდი ბებოსთან', reach: 3, by: 'foot' },
+    {
+      kind: 'scene',
+      id: 'welcome-home.chair',
+      beats: [
+        { kind: 'sit', who: 'bebo', prop: 'last' },
+        // Bondo, back from his van for the last chair, with something playing in his ears.
+        { kind: 'place', who: 'bondo', at: BONDO_AT_GATE, heading: 45 },
+        { kind: 'leak', voice: 'welcome-home/podcast-1' },
+        // Wide on the yard: the grandmother on the last chair.
+        { kind: 'shot', look: 'bebo', about: CAMERA_WIDE, front: 0, side: 0, up: 1.7, height: 0.9, fov: 36 },
+        { kind: 'walk', who: 'bondo', to: BEHIND_BEBO, over: true },
+        { kind: 'walk', who: 'player', to: SANDRO_NEAR },
+        { kind: 'face', who: 'player', to: { who: 'bebo' } },
+        { kind: 'shot', look: 'bondo', about: CAMERA_ON_BONDO, front: 0, side: 0, up: 1.5, height: 1.6, fov: 30 },
+        { kind: 'say', lines: [{ speaker: P, text: '„წარმატებას მოთმინება უყვარს.“', seconds: 2.6 }] },
+        { kind: 'walk', who: 'bondo', to: BEHIND_BEBO },
+        { kind: 'face', who: 'bondo', to: { who: 'bebo' } },
+        { kind: 'gesture', who: 'bondo', name: 'arms-folded' },
+        { kind: 'say', lines: [{ speaker: P, text: '„მოუსმინე სხვას. სხვამ ყოველთვის იცის რაღაც, რაც შენ არ იცი.“', seconds: 4.2 }] },
+        // The whisper.
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.25, side: 0.75, up: 1.5, height: 1.0 },
+        { kind: 'walk', who: 'player', to: SANDRO_CLOSE, over: true },
+        { kind: 'say', lines: [{ speaker: BE, text: 'სანდრო. მოდი ახლოს. კიდევ ახლოს.' }] },
+        { kind: 'walk', who: 'player', to: SANDRO_CLOSE },
+        { kind: 'face', who: 'player', to: { who: 'bebo' } },
+        { kind: 'shot', look: 'player', about: CAMERA_FROM_HER, front: 0, side: 0, up: 1.3, height: 1.5, fov: 34 },
+        { kind: 'say', lines: [{ speaker: S, text: 'ბებო, როგორ ხარ?' }] },
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.25, side: 0.75, up: 1.5, height: 1.0 },
+        { kind: 'say', lines: [{ speaker: BE, text: 'ვკვდები.' }] },
+        { kind: 'shot', look: 'player', about: CAMERA_FROM_HER, front: 0, side: 0, up: 1.3, height: 1.5, fov: 34 },
+        { kind: 'say', lines: [{ speaker: S, text: 'თხუთმეტი წელია კვდები.' }] },
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.25, side: 0.75, up: 1.5, height: 1.0 },
+        { kind: 'say', lines: [{ speaker: BE, text: 'ახლა მართლა. მომისმინე. ბაბუაშენი ღარიბი კაცი არ იყო.' }] },
+        { kind: 'shot', look: 'player', about: CAMERA_FROM_HER, front: 0, side: 0, up: 1.3, height: 1.5, fov: 34 },
+        { kind: 'say', lines: [{ speaker: S, text: 'ბებო, ბაბუას „მოსკვიჩი“ ჰყავდა.' }] },
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.25, side: 0.75, up: 1.5, height: 1.0 },
+        { kind: 'say', lines: [{ speaker: BE, text: 'იმიტომ, რომ ჭკვიანი იყო. ყველაფერი ქვებად აქცია. ბრილიანტებად.' }] },
+        { kind: 'say', lines: [{ speaker: BE, text: 'ოთხმოცდაშვიდში რომ მოვიდნენ, ორი დღე ეძებეს. ვერ იპოვეს.' }] },
+        { kind: 'shot', look: 'player', about: CAMERA_FROM_HER, front: 0, side: 0, up: 1.3, height: 1.5, fov: 34 },
+        { kind: 'say', lines: [{ speaker: S, text: 'და სად არის?' }] },
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.25, side: 0.75, up: 1.5, height: 1.0 },
+        // (The earbuds fall silent on "in the chair": the player may notice; Sandro does not.)
+        { kind: 'leak', voice: null, after: 1.1 },
+        { kind: 'say', lines: [{ speaker: BE, text: 'სკამში. დასაჯდომში ჩაკერა. იმ სკამში, რომელზეც თვითონ იჯდა.' }] },
+        // The mover, as he stood.
+        { kind: 'shot', look: 'bondo', about: CAMERA_ON_BONDO, front: 0, side: 0, up: 1.5, height: 1.6, fov: 26, wait: true, seconds: 1.8 },
+        { kind: 'shot', look: 'player', about: CAMERA_FROM_HER, front: 0, side: 0, up: 1.3, height: 1.5, fov: 34 },
+        { kind: 'say', lines: [{ speaker: S, text: 'რას ამბობ ბებო, დედამ იცის?' }] },
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.25, side: 0.75, up: 1.5, height: 1.0 },
+        { kind: 'say', lines: [{ speaker: BE, text: 'დედაშენმა? სადილამდე მთელ ვაკეს ეცოდინება.' }] },
+        // She gets up (while we look at Sandro), and gives the chair away.
+        { kind: 'shot', look: 'player', about: CAMERA_FROM_HER, front: 0, side: 0, up: 1.4, height: 1.5, fov: 30 },
+        { kind: 'wait', seconds: 0.3 },
+        { kind: 'place', who: 'bebo', at: BEBO_STANDS, heading: BEBO_FACES },
+        { kind: 'gesture', who: 'bondo', name: null },
+        // (Sandro steps out of the mover's way.)
+        { kind: 'walk', who: 'player', to: SANDRO_ASIDE },
+        { kind: 'face', who: 'bebo', to: { who: 'bondo' } },
+        { kind: 'face', who: 'player', to: { who: 'bebo' } },
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.3, side: 0.8, up: 1.6, height: 1.3 },
+        { kind: 'say', lines: [{ speaker: BE, text: 'აი, ახლა მშვიდად ვარ. წაიღე, შვილო.' }] },
+        { kind: 'face', who: 'bondo', to: null },
+        { kind: 'shot', look: LAST_CHAIR, about: CAMERA_WIDE, front: 0, side: 0, up: 1.3, height: 0.8, fov: 26 },
+        { kind: 'walk', who: 'bondo', to: BY_THE_CHAIR },
+        { kind: 'face', who: 'bondo', to: { who: 'bebo' } },
+        { kind: 'shot', look: 'bondo', about: 'bebo', front: -1.3, side: -0.8, up: 1.5, height: 1.6 },
+        { kind: 'say', lines: [{ speaker: B, text: 'ბოდიში. დიდი მადლობა, ქალბატონო.' }] },
+        { kind: 'gesture', who: 'bondo', name: 'nod', wait: true },
+        { kind: 'carry', who: 'bondo', prop: 'last' },
+        { kind: 'face', who: 'bondo', to: null },
+        // To the van, the two of them (the way there is left out).
+        { kind: 'gate', id: 'yard', open: true },
+        { kind: 'shot', look: 'bondo', about: CAMERA_WIDE, front: 0, side: 0, up: 1.6, height: 1.1, fov: 34 },
+        { kind: 'walk', who: 'bondo', to: BONDO_AT_GATE, over: true },
+        { kind: 'walk', who: 'player', to: SANDRO_FOLLOWS },
+        { kind: 'face', who: 'bebo', to: 'player' },
+        { kind: 'shot', look: 'bebo', front: 2.4, side: 0.7, up: 1.4, height: 1.25, wait: true, seconds: 2 },
+        { kind: 'place', who: 'bondo', at: FENCE_END, heading: 110 },
+        { kind: 'place', who: 'player', at: SANDRO_BY_THE_FENCE, heading: 120 },
+        { kind: 'gate', id: 'yard', open: null },
+        { kind: 'shot', look: VAN_BACK, about: CAMERA_AT_THE_VAN, front: 0, side: 0, up: 1.7, height: 1.1, fov: 36 },
+        { kind: 'walk', who: 'bondo', to: VAN_ROUND, over: true },
+        { kind: 'walk', who: 'player', to: SANDRO_AT_THE_VAN },
+        { kind: 'walk', who: 'bondo', to: VAN_ROUND },
+        { kind: 'walk', who: 'bondo', to: VAN_BACK },
+        { kind: 'face', who: 'bondo', to: { at: VAN } },
+        { kind: 'face', who: 'player', to: { at: VAN } },
+        // Sandro lends a hand; in it goes.
+        { kind: 'gesture', who: 'player', name: 'hand-over-object', seconds: 1.6, wait: true },
+        { kind: 'set', prop: 'last', at: VAN_FLOOR_2, up: 0.6, heading: 90 },
+        { kind: 'face', who: 'bondo', to: 'player' },
+        { kind: 'face', who: 'player', to: { who: 'bondo' } },
+        { kind: 'shot', look: 'bondo', about: 'player', front: -1.4, side: -0.9, up: 1.7, height: 1.6 },
+        { kind: 'say', lines: [{ speaker: B, text: 'ძალიან თავაზიანი ხართ.' }] },
+        // He shuts the doors (while we look at Sandro: the van that drives takes the standing one's place) and goes.
+        { kind: 'shot', look: 'player', about: { x: -2964.2, y: 1626.3 }, front: 0, side: 0, up: 1.6, height: 1.5, fov: 34 },
+        { kind: 'wait', seconds: 0.4 },
+        { kind: 'set', prop: 'van' },
+        { kind: 'set', prop: 'chair' },
+        { kind: 'set', prop: 'last' },
+        { kind: 'bring', car: 'bondo-van' },
+        { kind: 'face', who: 'bondo', to: null },
+        { kind: 'board', who: 'bondo', car: 'bondo-van', seat: 0 },
+        { kind: 'shot', look: 'bondo-van', about: CAMERA_AT_THE_VAN, front: 0, side: 0, up: 1.7, height: 1.2, fov: 36 },
+        { kind: 'drive', who: 'bondo', to: VAN_AWAY, via: VAN_OUT, speed: 7, over: true },
+        { kind: 'wait', seconds: 4 },
+        // Only now.
+        { kind: 'place', who: 'player', at: SANDRO_FOLLOWS, heading: 45 },
+        { kind: 'face', who: 'bebo', to: 'player' },
+        { kind: 'shot', look: 'bebo', front: 2.6, side: -0.8, up: 1.4, height: 1.25 },
+        { kind: 'walk', who: 'player', to: SANDRO_BACK, hurry: true },
+        { kind: 'face', who: 'player', to: { who: 'bebo' } },
+        { kind: 'shot', look: 'player', about: 'bebo', front: -1.2, side: -0.8, up: 1.35, height: 1.5 },
+        { kind: 'say', lines: [{ speaker: S, text: 'ბებო... რომელი სკამი იყო?' }] },
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.3, side: 0.8, up: 1.6, height: 1.3 },
+        { kind: 'say', lines: [{ speaker: BE, text: 'რომელზეც ბაბუაშენი იჯდა.' }] },
+        { kind: 'shot', look: 'player', about: 'bebo', front: -1.2, side: -0.8, up: 1.35, height: 1.5 },
+        { kind: 'say', lines: [{ speaker: S, text: 'თორმეტივე ერთნაირია.' }] },
+        { kind: 'shot', look: 'bebo', about: 'player', front: -1.3, side: 0.8, up: 1.6, height: 1.3 },
+        { kind: 'say', lines: [{ speaker: BE, text: 'ბაბუაშენი არჩევდა.' }] },
+        { kind: 'wait', seconds: 1.2 },
+        { kind: 'face', who: 'bebo', to: null },
       ],
     },
     { kind: 'wait', seconds: 1 },

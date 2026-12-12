@@ -50,7 +50,7 @@ export interface Performer {
 }
 
 /** The steps a scene (or an answer) may hold. */
-export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'place' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' | 'carry' | 'set' | 'gate' }>;
+export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'place' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' | 'carry' | 'set' | 'gate' | 'sit' | 'leak' | 'bring' | 'drive' }>;
 
 export type Step =
   /** Lines as subtitles. The mission waits for them, unless they are spoken `over` what comes next. */
@@ -143,6 +143,15 @@ export type Step =
   | { kind: 'set'; prop: string; at?: Where; up?: number; heading?: number }
   /** A gate is held open (pulled towards the player) or shut; null gives it back to itself. Only "yard" so far (yardGate.ts). */
   | { kind: 'gate'; id: string; open: boolean | null; /** Waits until it has swung. */ wait?: boolean }
+  /** One of the mission's people is sat at once on one of its props (a chair). They stand again when they are put somewhere (`place`). */
+  | { kind: 'sit'; who: string; prop: string }
+  /**
+   * A spoken clip is heard thin and quiet, as from somebody's earbuds, round and round, until a `leak` with null
+   * stops it (`after` seconds from now, if given: in the middle of a line) or the mission's scene is over.
+   */
+  | { kind: 'leak'; voice: string | null; after?: number }
+  /** One of the mission's cars marked `later` is brought now, standing where its file says. */
+  | { kind: 'bring'; car: string }
   /** From here a retry starts again: what the player has now is remembered and saved. `name` ends "Retry from …". */
   | { kind: 'checkpoint'; name: string };
 
@@ -160,6 +169,8 @@ export interface CarSpec {
   swap?: boolean;
   /** 1 (sound, the default) to 0. */
   condition?: number;
+  /** Not there from the start: a `bring` step brings it. */
+  later?: boolean;
   faults?: Partial<Faults>;
 }
 
@@ -264,6 +275,10 @@ export interface Stage {
   cars: {
     /** Brings a mission's car, as its file says or as a checkpoint remembers it; one already there is put back so. It is made once its ground is loaded. */
     put(spec: CarSpec, as?: CarSnap): void;
+    /** Told of the mission's cars as it starts (those kept for later are brought by name). */
+    list(specs: CarSpec[]): void;
+    /** Brings a car of the mission's that was kept for later (`later`). */
+    bring(id: string): void;
     get(id: string): Vehicle | null;
     /** Where it stands, or will. */
     spot(id: string): { x: number; y: number };
@@ -286,9 +301,13 @@ export interface Stage {
     carry(who: string, prop: string): boolean;
     /** Out of anybody's hands and stood at a spot (`heading` in degrees), or with no spot seen no more. */
     set(prop: string, at?: { x: number; y: number }, up?: number, heading?: number): void;
+    /** Somebody is sat on it. False while they or it are not there yet. */
+    sit(who: string, prop: string): boolean;
     /** The mission is over: its props are gone. */
     clear(): void;
   };
+  /** A spoken clip as from somebody's earbuds, round and round; null stops it. */
+  leak(voice: string | null): void;
   /** Holds a gate open or shut (null: it minds itself again); the answer is whether it has swung there. */
   gate(id: string, open: boolean | null): boolean;
   /** Puts the player back as a snapshot has them, with no heat. */

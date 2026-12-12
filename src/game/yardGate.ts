@@ -95,13 +95,16 @@ export class YardGate {
     return true;
   }
 
-  /** Each frame. `player`: where he is, map metres, and whether on foot. */
-  update(dt: number, player: { x: number; y: number; onFoot: boolean }): void {
+  /** Each frame. `player`: where he is, map metres, and whether on foot; `others`: the story's people on foot. */
+  update(dt: number, player: { x: number; y: number; onFoot: boolean }, others: Iterable<{ x: number; y: number }> = []): void {
     if (!this.leaf && !this.build()) return;
     const m = YARD_GATE.middle, h = YARD_GATE.hinge, l = YARD_GATE.latch;
     // Shut, it takes the side to open to: away from the player (the side of the line he is not on).
     if (Math.abs(this.angle) < 0.02) this.side = (l.x - h.x) * (player.y - h.y) - (l.y - h.y) * (player.x - h.x) > 0 ? -1 : 1;
-    const open = this.held ?? (player.onFoot && Math.hypot(player.x - m.x, player.y - m.y) < NEAR);
+    // (It opens for the people of the story too, when they walk through it by themselves.)
+    let near = player.onFoot && Math.hypot(player.x - m.x, player.y - m.y) < NEAR;
+    if (!near) for (const o of others) if (Math.hypot(o.x - m.x, o.y - m.y) < NEAR * 0.7) { near = true; break; }
+    const open = this.held ?? near;
     // (A scene's gate is pulled open towards the player; left to itself it swings away from him.)
     const want = open ? (this.held ? -this.side : this.side) * SWING : 0;
     this.angle += Math.sign(want - this.angle) * Math.min(Math.abs(want - this.angle), SPEED * dt);

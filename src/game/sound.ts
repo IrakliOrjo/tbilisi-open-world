@@ -451,6 +451,30 @@ export class Sound {
     };
   }
 
+  /**
+   * A spoken clip as it leaks from somebody's earbuds (the podcast Bondo listens to): thin, quiet, and round and
+   * round until it is stopped. Null when the clip has no recording yet, or nothing can be heard just now.
+   */
+  leak(id: string, volume = 0.3): { stop(seconds?: number): void } | null {
+    const buffer = this.lineBuffers.get(id), ctx = this.ctx;
+    if (!buffer || !ctx || this.settings.muted || (ctx.state !== 'running' && performance.now() > this.waking)) return null;
+    const source = new AudioBufferSourceNode(ctx, { buffer, loop: true });
+    const gain = new GainNode(ctx, { gain: 0 });
+    // Only the hiss of it: nothing under 1.8 kHz.
+    const chain: AudioNode[] = [source, new BiquadFilterNode(ctx, { type: 'highpass', frequency: 1800, Q: 0.7 }), new BiquadFilterNode(ctx, { type: 'highpass', frequency: 1800, Q: 0.7 }), new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 6000, Q: 0.7 }), gain];
+    for (let i = 0; i + 1 < chain.length; i++) chain[i].connect(chain[i + 1]);
+    gain.connect(this.buses.get('voices')!);
+    gain.gain.setTargetAtTime(volume, ctx.currentTime, 0.15);
+    source.onended = () => { for (const n of chain) n.disconnect(); };
+    source.start();
+    return {
+      stop: (seconds = 0.05) => {
+        gain.gain.setTargetAtTime(0, ctx.currentTime, seconds / 3);
+        try { source.stop(ctx.currentTime + seconds); } catch { /* ended already */ }
+      },
+    };
+  }
+
   /** Fetches and decodes one recording, cut to its true length. Null when it cannot be read. */
   async buffer(t: Take): Promise<AudioBuffer | null> {
     const ctx = this.ctx;

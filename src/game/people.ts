@@ -44,6 +44,8 @@ export const PEOPLE: Person[] = [
   { id: 'nana', name: 'Nana', ka: 'ნანა', from: 1, dress: d('#8a5a6a', '#5c6e7a', 0, HAIRS[2], 0.93) },
   // Small; a house coat, and a headscarf where the hair is.
   { id: 'tsitso', name: 'Tsitso deida', ka: 'ციცო დეიდა', from: 1, dress: d('#6a5a8a', '#6a5a8a', 1, '#d9cfc0', 0.86) },
+  // Sandro's grandmother (the chairs story): tiny and upright; a dark blue dress, white hair.
+  { id: 'bebo', name: 'Bebo', ka: 'ბებო', from: 1, dress: d('#26304a', '#26304a', 0, '#e8e6e0', 0.84) },
   // Round; a fishing vest with many pockets.
   { id: 'vano', name: 'Vano "Bagazhniki"', ka: 'ვანო', from: 7, dress: d('#7a7355', '#3a3d33', 2, HAIRS[5], 0.97, { wide: 1.22, shortSleeves: true }) },
 ];

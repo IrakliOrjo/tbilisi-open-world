@@ -164,6 +164,20 @@ const set: Play<'set'> = (step, stage) => { stage.props.set(step.prop, step.at =
 
 const gate: Play<'gate'> = (step, stage) => ({ update: () => stage.gate(step.id, step.open) || !step.wait });
 
+const sit: Play<'sit'> = (step, stage) => ({ update: () => stage.props.sit(step.who, step.prop) });
+
+const leak: Play<'leak'> = (step, stage) => {
+  let left = step.after ?? 0, done = false;
+  const go = (): void => { if (!done) { done = true; stage.leak(step.voice); } };
+  if (left <= 0) { go(); return undefined; }
+  // (The scene goes on meanwhile: the earbuds fall silent in the middle of somebody's line.)
+  const tick = (): void => { if (done) return; if ((left -= 1 / 60) <= 0) go(); else requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  return undefined;
+};
+
+const bring: Play<'bring'> = (step, stage) => { stage.cars.bring(step.car); };
+
 // ---------------------------------------------------------------- scenes
 
 /** What a beat comes to when the scene is skipped: everybody where they would have ended up, nothing said. */
@@ -171,7 +185,7 @@ function settle(beat: Beat, stage: Stage): void {
   if (beat.kind === 'walk') {
     const a = performer(stage, beat.who), to = stage.spot(beat.to);
     if (a) a.place(to.x, to.y, Math.hypot(to.x - a.x, to.y - a.y) > 0.5 ? Math.atan2(to.x - a.x, to.y - a.y) : a.facing);
-  } else if (beat.kind === 'face' || beat.kind === 'place' || beat.kind === 'carry' || beat.kind === 'set' || beat.kind === 'gate') play(beat, stage).update?.(0);
+  } else if (beat.kind === 'face' || beat.kind === 'place' || beat.kind === 'carry' || beat.kind === 'set' || beat.kind === 'gate' || beat.kind === 'sit' || beat.kind === 'bring') play(beat, stage).update?.(0);
   else if (beat.kind === 'gesture') {
     const held = beat.name !== null && beat.name !== 'nod' && beat.name !== 'shake' && beat.stay;
     performer(stage, beat.who)?.gesture(held ? beat.name : null, { stay: true });
@@ -180,6 +194,7 @@ function settle(beat: Beat, stage: Stage): void {
     if (a && car) a.board(car, beat.seat ?? 0, true);
   } else if (beat.kind === 'alight') stage.people.get(beat.who)?.alight();
   else if (beat.kind === 'message') stage.words.message(beat.from, beat.text);
+  else if (beat.kind === 'leak') stage.leak(null);
 }
 
 /** Beats played one after another. Skipping runs through them, stopping only to ask a question. */
@@ -217,10 +232,11 @@ const scene: Play<'scene'> = (step, stage) => {
       }
       if (!inner.update!(dt)) return false;
       over = true;
+      stage.leak(null);
       stage.scenes.end();
       return true;
     },
-    end: () => { inner?.end?.(); if (inner && !over) stage.scenes.end(); },
+    end: () => { inner?.end?.(); stage.leak(null); if (inner && !over) stage.scenes.end(); },
   };
 };
 
@@ -429,7 +445,7 @@ const defend: Play<'defend'> = (step, stage) => {
 /** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
 export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff' | 'protect' | 'protectOff';
 
-const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, place, owe, face, gesture, carry, set, gate, board, alight, drive, scene, shot, choice, when, tail, chase, catch: catchUp, heat, loseHeat, defend };
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, place, owe, face, gesture, carry, set, gate, sit, leak, bring, board, alight, drive, scene, shot, choice, when, tail, chase, catch: catchUp, heat, loseHeat, defend };
 
 /** Starts a step (not one of the runner's own kinds). */
 export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {

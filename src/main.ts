@@ -988,6 +988,9 @@ async function start(): Promise<void> {
     if (there) fighters.remove(there);
     return (who === 'lasha' ? lasha() : gizha()) !== null;
   };
+  /** The mission's cars that come later, by id; and the earbuds' sound when one is heard. */
+  const laterCars = new Map<string, CarSpec>();
+  let leaking: { stop(seconds?: number): void } | null = null;
   const stage: Stage = {
     words, markers, money, actions, scenes, hero,
     fail: (why) => missions.fail(why),
@@ -1043,12 +1046,20 @@ async function start(): Promise<void> {
         for (const a of cast.actors.values()) if (a.carrying === object) a.carry(null);
         if (at) props.move(prop, at.x, at.y, (heading * Math.PI) / 180, up); else props.hide(prop);
       },
+      sit: (who, prop) => {
+        const a = cast.actors.get(who), object = props.get(prop);
+        if (!a || !object || !object.visible) return false;
+        a.sit(object, 0, 0.47);
+        a.face(null);
+        return true;
+      },
       clear: () => {
         carries.clear();
         for (const a of cast.actors.values()) a.carry(null);
         props.clear();
       },
     },
+    leak: (voice) => { leaking?.stop(); leaking = voice ? sound.leak(voice) : null; },
     gate: (_id, open) => { yardGate.held = open; return open === null || yardGate.open === open; },
     spot: spotOf,
     driven: () => (driving.stage === 'driving' ? driving.car : null),
@@ -1067,6 +1078,8 @@ async function start(): Promise<void> {
         clearSpace(at.x, at.y, at.heading, car.kind);
         car.place(at.x, at.z + 0.08, -at.y, at.heading);
       },
+      list: (specs) => { laterCars.clear(); for (const c of specs) if (c.later) laterCars.set(c.id, c); },
+      bring: (id) => { const spec = laterCars.get(id); if (spec && !missionCars.has(id)) stage.cars.put(spec); },
       get: (id) => missionCars.get(id)?.car ?? null,
       spot: (id) => {
         const m = missionCars.get(id);
@@ -1362,7 +1375,7 @@ async function start(): Promise<void> {
     cast.update(dt);
     props.update();
     for (const [prop, who] of carries) if (missionPeople.get(who)?.put && takeUp(who, prop)) carries.delete(prop);
-    yardGate.update(dt, { x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' });
+    yardGate.update(dt, { x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' }, cast.actors.values());
     kiosks.update();
     if (police) {
       const cv = car?.body.linvel(), was = police.suspect;
