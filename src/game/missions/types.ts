@@ -216,6 +216,8 @@ export interface Offer {
   call?: Line[];
   callAgain?: Line[];
   after?: string[];
+  /** Not offered for now (it still starts by ?mission=…). */
+  off?: boolean;
 }
 
 /** A car as a checkpoint remembers it: enough to stand it there again. Map metres; `z` is its height. */

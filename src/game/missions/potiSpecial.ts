@@ -20,6 +20,8 @@ export const potiSpecial: Mission = {
   pays: 400,
   opens: ['tako'],
   offer: {
+    // Switched off for now (the user, 12 Dec 2026): Tako does not ring after mission 1 while the chairs story's opening is built.
+    off: true,
     after: ['welcome-home'],
     // She rings about something else (whether a car should have a name) and gets to the job last.
     // (Voiced 11 Dec 2026 in ElevenLabs, Text to Dialogue: npm run add:voice cut the take into poti-special/call-1 … 6;

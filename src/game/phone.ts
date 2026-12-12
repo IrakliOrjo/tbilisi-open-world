@@ -61,7 +61,7 @@ export class Phone {
   }
 
   private available(m: Mission, passed: string[]): boolean {
-    return !!m.offer && (m.number > 0 || this.tests) && !passed.includes(m.id) && (m.offer.after ?? []).every((id) => passed.includes(id)) && !this.resting.has(m.id);
+    return !!m.offer && !m.offer.off && (m.number > 0 || this.tests) && !passed.includes(m.id) && (m.offer.after ?? []).every((id) => passed.includes(id)) && !this.resting.has(m.id);
   }
 
   update(dt: number): void {

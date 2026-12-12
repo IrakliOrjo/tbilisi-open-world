@@ -36,8 +36,8 @@ const KINDS: Record<PropKind, Kind> = {
   'mover-van': { draw: drawVan, solid: { halfWidth: 1.0, height: 2.4, halfLength: 2.7 } },
   'dining-chair': {
     draw: drawChair,
-    // Held by the sides of its seat, at the belly, tipped back a little against the chest.
-    hold: { ahead: 0.5, up: -0.42, tilt: 0.22, grips: [new THREE.Vector3(-0.24, SEAT - 0.03, 0.02), new THREE.Vector3(0.24, SEAT - 0.03, 0.02)], pace: 1.05 },
+    // Held by the sides of its seat near the back, at the belly, clear of the body (a big man's too), tipped back a little.
+    hold: { ahead: 0.72, up: -0.36, tilt: 0.1, grips: [new THREE.Vector3(-0.24, SEAT - 0.03, 0.2), new THREE.Vector3(0.24, SEAT - 0.03, 0.2)], pace: 1.05 },
   },
 };
 
