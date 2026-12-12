@@ -24,6 +24,8 @@ import { BOARD, DOWN, FLOORED, HURT } from './game/peopleSim.ts';
 import type { Walker } from './game/peopleSim.ts';
 import { FULL as FULL_HEALTH, Health } from './game/health.ts';
 import { DOG_FOOD_PRICE, FOOD, FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
+import { Props } from './game/props.ts';
+import { YardGate } from './game/yardGate.ts';
 import { Money } from './game/money.ts';
 import { CRIMES, Heat, LEVELS } from './game/heat.ts';
 import type { Crime, Onlooker } from './game/heat.ts';
@@ -275,6 +277,21 @@ async function start(): Promise<void> {
   });
   cast.reflections = streetEnvironment?.texture ?? null;
   cast.onCredit = (credit) => peopleCredits([credit]);
+  // The chairs story: what a mission brings (the mover's van, the chairs), and the yard's fence and gate.
+  const props = new Props(scene, world, physics, streetEnvironment?.texture ?? null);
+  props.onCredit = (credit) => { $('credits').textContent += ` ${credit}.`; };
+  const yardGate = new YardGate(scene, world, physics);
+  /** Props waiting for whoever is to carry them to load. */
+  const carries = new Map<string, string>();
+  const takeUp = (who: string, prop: string): boolean => {
+    const a = cast.actors.get(who), object = props.get(prop), hold = props.hold(prop);
+    if (!a || !object || !hold) return false;
+    for (const other of cast.actors.values()) if (other.carrying === object) other.carry(null);
+    props.free(prop);
+    object.visible = true;
+    a.carry(object, hold);
+    return true;
+  };
   void gestureSet().then((set) => { if (set.credit) peopleCredits([set.credit]); });
   driving.boarding = (car) => cast.makeRoom(car);
 
@@ -954,7 +971,10 @@ async function start(): Promise<void> {
     const car = missionCars.get(who)?.car;
     if (car) return { x: car.object.position.x, y: -car.object.position.z, z: car.object.position.y - 0.5, facing: car.heading };
     const a = cast.actors.get(who);
-    return a ? { x: a.x, y: a.y, z: a.z, facing: a.facing } : null;
+    if (a) return { x: a.x, y: a.y, z: a.z, facing: a.facing };
+    // (Or one of its props: the van.)
+    const o = props.get(who);
+    return o ? { x: o.position.x, y: -o.position.z, z: o.position.y, facing: -o.rotation.y } : null;
   };
   scenes.onSkip = () => words.hush();
   scenes.onEnd = () => { hero.release(); follow.heading = character.facing; };
@@ -1007,6 +1027,29 @@ async function start(): Promise<void> {
       get: (who) => (missionPeople.get(who)?.put ? cast.actors.get(who) ?? null : null),
       clear: () => { cast.release(); missionPeople.clear(); },
     },
+    props: {
+      put: (spec) => {
+        const at = spec.at === undefined ? { x: 0, y: 0 } : spotOf(spec.at);
+        const object = props.put(spec.id, spec.kind, at.x, at.y, ((spec.heading ?? 0) * Math.PI) / 180);
+        for (const a of cast.actors.values()) if (a.carrying === object) a.carry(null);
+        carries.delete(spec.id);
+        if (spec.by) { props.hide(spec.id); carries.set(spec.id, spec.by); }
+      },
+      carry: (who, prop) => { carries.delete(prop); return takeUp(who, prop); },
+      set: (prop, at, up = 0, heading = 0) => {
+        const object = props.get(prop);
+        if (!object) return;
+        carries.delete(prop);
+        for (const a of cast.actors.values()) if (a.carrying === object) a.carry(null);
+        if (at) props.move(prop, at.x, at.y, (heading * Math.PI) / 180, up); else props.hide(prop);
+      },
+      clear: () => {
+        carries.clear();
+        for (const a of cast.actors.values()) a.carry(null);
+        props.clear();
+      },
+    },
+    gate: (_id, open) => { yardGate.held = open; return open === null || yardGate.open === open; },
     spot: spotOf,
     driven: () => (driving.stage === 'driving' ? driving.car : null),
     cars: {
@@ -1285,7 +1328,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { props, yardGate, sound, carSound, streetSound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1317,6 +1360,9 @@ async function start(): Promise<void> {
     if (population) { population.staged = scenes.active; population.bystanders = cast.standing; }
     population?.update(dt, camera);
     cast.update(dt);
+    props.update();
+    for (const [prop, who] of carries) if (missionPeople.get(who)?.put && takeUp(who, prop)) carries.delete(prop);
+    yardGate.update(dt, { x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' });
     kiosks.update();
     if (police) {
       const cv = car?.body.linvel(), was = police.suspect;

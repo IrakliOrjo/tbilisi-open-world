@@ -51,6 +51,7 @@ export class Missions {
     this.rules = { timer: null, keeps: [], protects: [] };
     for (const car of m.cars ?? []) this.stage.cars.put(car);
     for (const person of m.people ?? []) this.stage.people.put(person);
+    for (const prop of m.props ?? []) this.stage.props.put(prop);
     for (const friend of m.friends ?? []) this.stage.fights.friend(friend);
     this.log.push(`start ${id}`);
     this.mark(0, 'the start');
@@ -99,6 +100,8 @@ export class Missions {
     const c = this.checkpoint!;
     for (const car of this.mission!.cars ?? []) this.stage.cars.put(car, c.snap.cars?.[car.id]);
     for (const person of this.mission!.people ?? []) this.stage.people.put(person, c.snap.people?.[person.who]);
+    // (Props are as the mission's file has them at its start: a checkpoint does not remember them.)
+    for (const prop of this.mission!.props ?? []) this.stage.props.put(prop);
     this.stage.fights.clear();
     this.stage.restore(c.snap);
     // (Friends beside the player where the checkpoint has him, whole again.)
@@ -132,6 +135,8 @@ export class Missions {
     this.stage.words.clock(null);
     this.stage.words.meter(null);
     this.stage.fights.over();
+    this.stage.props.clear();
+    this.stage.gate('yard', null);
     this.stage.people.clear();
     this.stage.cars.clear();
   }

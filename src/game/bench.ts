@@ -33,9 +33,11 @@ export function buildBench(scene: THREE.Scene, world: World, physics: Physics, x
   return bench;
 }
 
-const box = new THREE.BoxGeometry(1, 1, 1);
+/** A unit box, scaled into every part of the things drawn here and in props.ts and yardGate.ts. */
+export const box = new THREE.BoxGeometry(1, 1, 1);
 
-function paint(hex: string, roughness = 0.8, metalness = 0): THREE.MeshStandardNodeMaterial {
+/** A plain paint that answers to the lamps. */
+export function paint(hex: string, roughness = 0.8, metalness = 0): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ roughness, metalness });
   const c: Node = vec3(...new THREE.Color(hex).toArray());
   m.colorNode = c;

@@ -11,6 +11,7 @@ import type { Actor, Seat } from '../actor.ts';
 import type { Actions } from '../spots.ts';
 import type { Faults, Vehicle } from '../vehicle.ts';
 import type { Line, Words } from '../words.ts';
+import type { PropKind } from '../props.ts';
 
 /** A spot: a place of the story by its id (spots.ts), or map metres (x east, y north). */
 export type Where = string | { x: number; y: number };
@@ -49,7 +50,7 @@ export interface Performer {
 }
 
 /** The steps a scene (or an answer) may hold. */
-export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'place' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' }>;
+export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'place' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' | 'carry' | 'set' | 'gate' }>;
 
 export type Step =
   /** Lines as subtitles. The mission waits for them, unless they are spoken `over` what comes next. */
@@ -133,6 +134,15 @@ export type Step =
   /** From now one of the mission's friends must stay on his feet: when he is down the mission fails. Until `protectOff` or the end. */
   | { kind: 'protect'; who: string; fail: string }
   | { kind: 'protectOff'; who: string }
+  /** One of the mission's people takes one of its props up in both hands (a chair), and walks and stands with it from now. */
+  | { kind: 'carry'; who: string; prop: string }
+  /**
+   * One of the mission's props is put somewhere at once, out of whoever's hands it was in: at a spot, `up` metres
+   * above the ground there (a van's floor), its front to `heading` degrees; with no `at` it is seen no more.
+   */
+  | { kind: 'set'; prop: string; at?: Where; up?: number; heading?: number }
+  /** A gate is held open (pulled towards the player) or shut; null gives it back to itself. Only "yard" so far (yardGate.ts). */
+  | { kind: 'gate'; id: string; open: boolean | null; /** Waits until it has swung. */ wait?: boolean }
   /** From here a retry starts again: what the player has now is remembered and saved. `name` ends "Retry from …". */
   | { kind: 'checkpoint'; name: string };
 
@@ -153,6 +163,12 @@ export interface CarSpec {
   faults?: Partial<Faults>;
 }
 
+/**
+ * A thing the mission brings (props.ts): what kind, and where it stands from the start (`heading` in degrees clockwise
+ * from north, the way its front points) or who of the mission's people carries it. Gone when the mission is over.
+ */
+export interface PropSpec { id: string; kind: PropKind; at?: Where; heading?: number; by?: string }
+
 /** Somebody the mission uses, by the name of their folder in public/characters. Where they start: at a spot, or sitting in one of its cars; neither: where they are. */
 export interface PersonSpec { who: string; at?: Where; heading?: number; car?: string; seat?: Seat }
 
@@ -170,6 +186,8 @@ export interface Mission {
   cars?: CarSpec[];
   /** The people it uses. They go back to what they do when it is over. */
   people?: PersonSpec[];
+  /** The things it brings. */
+  props?: PropSpec[];
   /** The friends who come along and fight beside the player (step 15.8): "gizha", "lasha". On their feet again at every retry. */
   friends?: string[];
   /** Lari paid when it is passed. */
@@ -259,6 +277,18 @@ export interface Stage {
     /** The mission is over: they go back to what they do. */
     clear(): void;
   };
+  props: {
+    /** Brings one of the mission's props as its file says: standing at its spot, or in somebody's hands. */
+    put(spec: PropSpec): void;
+    /** Somebody takes it up. False while they or it are not there yet. */
+    carry(who: string, prop: string): boolean;
+    /** Out of anybody's hands and stood at a spot (`heading` in degrees), or with no spot seen no more. */
+    set(prop: string, at?: { x: number; y: number }, up?: number, heading?: number): void;
+    /** The mission is over: its props are gone. */
+    clear(): void;
+  };
+  /** Holds a gate open or shut (null: it minds itself again); the answer is whether it has swung there. */
+  gate(id: string, open: boolean | null): boolean;
   /** Puts the player back as a snapshot has them, with no heat. */
   restore(s: Snapshot): void;
   /** Ids of the missions passed. */

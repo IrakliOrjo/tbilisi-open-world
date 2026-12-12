@@ -11,6 +11,7 @@ import { tuckLegs } from './figure/humanoid.ts';
 import { Gesturer } from './figure/gestures.ts';
 import type { PlayOptions } from './figure/gestures.ts';
 import type { Figure } from './figure/load.ts';
+import { reach } from './figure/reach.ts';
 import { loadPerson, nameTag } from './people.ts';
 import type { Physics } from './physics.ts';
 import type { Vehicle } from './vehicle.ts';
@@ -45,6 +46,14 @@ const LOOK = 2.6, ROOM = 0.75, SIDESTEP = 0.9;
 export interface Other { readonly id: string; readonly x: number; readonly y: number; readonly walking: boolean }
 /** A scripted driver: cruising speed m/s, and how hard they are willing to brake, m/s². */
 export const CRUISE = 10;
+
+/**
+ * How a thing is carried in both hands, in front of the body (a chair). The thing's own origin is held `ahead`
+ * metres in front of the carrier and `up` metres above their hips, tipped back towards them by `tilt` radians and
+ * facing the way they face; the hands go to `grips` (left, right), points of the thing's own space. With it they
+ * walk no faster than `pace`, m/s.
+ */
+export interface Hold { ahead: number; up: number; tilt: number; grips: [THREE.Vector3, THREE.Vector3]; pace: number }
 const BRAKING = 2.2;
 const BRAKE = { throttle: 0, steer: 0, handbrake: true };
 const smooth = (v: number): number => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
@@ -87,6 +96,8 @@ export class Actor {
   private sideways = 0;
   // ---- sitting on a bench
   private bench: { object: THREE.Object3D; along: number; height: number; settle: number } | null = null;
+  // ---- carrying something
+  private load: { object: THREE.Object3D; hold: Hold } | null = null;
   // ---- in a car
   private ride: { car: Vehicle; seat: Seat; stage: 'in' | 'seated' | 'out'; t: number; length: number; from: THREE.Vector3; to: THREE.Vector3 } | null = null;
   private bound: { car: Vehicle; seat: Seat } | null = null;
@@ -165,7 +176,7 @@ export class Actor {
     for (let k = 3; k < way.length; k += 3) this.arc.push(this.arc[this.arc.length - 1] + Math.hypot(way[k] - way[k - 3], way[k + 1] - way[k - 2]));
     this.s = 0;
     this.aside = this.sideways = 0;
-    this.pace = pace;
+    this.pace = this.load ? Math.min(pace, this.load.hold.pace) : pace;
     this.onArrive = then;
     this.bound = null;
     return true;
@@ -462,8 +473,43 @@ export class Actor {
    */
   gesture(id: string | null, options: PlayOptions = {}): number {
     if (id === null) { this.gestures.stop(); return 0; }
-    if (this.way || (this.ride && this.ride.stage !== 'seated')) return 0;
+    if (this.way || this.load || (this.ride && this.ride.stage !== 'seated')) return 0;
     return this.gestures.play(id, options);
+  }
+
+  // ---------------------------------------------------------------- carrying
+
+  /**
+   * Takes a thing up in both hands and keeps it there, standing and walking (the legs walk as ever; the arms are
+   * laid on it each frame); null lets go of it, and it stays where it is until somebody puts it somewhere.
+   */
+  carry(object: THREE.Object3D | null, hold?: Hold): void {
+    this.load = object && hold ? { object, hold } : null;
+    if (this.load) this.gestures.stop(0.2);
+  }
+
+  /** What they carry, or null. */
+  get carrying(): THREE.Object3D | null {
+    return this.load?.object ?? null;
+  }
+
+  /** Holds the load before the body, as the body stands this frame, and lays the hands on it. */
+  private bear(): void {
+    const l = this.load!, o = this.object, h = this.figure.rig.humanoid, hold = l.hold;
+    o.updateMatrixWorld(true);
+    const sin = Math.sin(this.facing), cos = Math.cos(this.facing);
+    // (It rides on the hips, so it rises and falls with the step.)
+    const hips = h ? this.a.setFromMatrixPosition(h.hips.matrixWorld).y : o.position.y + 0.55 * this.figure.rig.height;
+    l.object.position.set(o.position.x + sin * hold.ahead, hips + hold.up, o.position.z - cos * hold.ahead);
+    l.object.rotation.set(hold.tilt, -this.facing, 0, 'YXZ');
+    l.object.visible = o.visible;
+    l.object.updateMatrixWorld(true);
+    if (!h) return;
+    // (A figure faces its own -z: its left hand is at -x.)
+    [h.left, h.right].forEach((limb, i) => {
+      const grip = this.a.copy(hold.grips[i]).applyMatrix4(l.object.matrixWorld);
+      reach(limb, grip, this.b.set(i ? 0.7 : -0.7, -1, 0.5).applyQuaternion(o.quaternion));
+    });
   }
 
   // ---------------------------------------------------------------- each frame
@@ -487,6 +533,7 @@ export class Actor {
       o.position.set(this.x, this.z, -this.y);
       o.rotation.set(0, -this.facing, 0);
     }
+    if (this.load) this.bear();
   }
 
   /** The ground under them: what the physics finds (a kerb, a yard's paving) once it is loaded, else the terrain. */
