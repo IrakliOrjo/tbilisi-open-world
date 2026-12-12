@@ -149,7 +149,7 @@ export type Step =
    * A spoken clip is heard thin and quiet, as from somebody's earbuds, round and round, until a `leak` with null
    * stops it (`after` seconds from now, if given: in the middle of a line) or the mission's scene is over.
    */
-  | { kind: 'leak'; voice: string | null; after?: number }
+  | { kind: 'leak'; voice: string | null; after?: number; /** How loud, 0 to 1 (0.3 left out). */ volume?: number; /** Heard once through, not round and round. */ once?: boolean }
   /** One of the mission's cars marked `later` is brought now, standing where its file says. */
   | { kind: 'bring'; car: string }
   /** From here a retry starts again: what the player has now is remembered and saved. `name` ends "Retry from …". */
@@ -307,7 +307,7 @@ export interface Stage {
     clear(): void;
   };
   /** A spoken clip as from somebody's earbuds, round and round; null stops it. */
-  leak(voice: string | null): void;
+  leak(voice: string | null, volume?: number, once?: boolean): void;
   /** Holds a gate open or shut (null: it minds itself again); the answer is whether it has swung there. */
   gate(id: string, open: boolean | null): boolean;
   /** Puts the player back as a snapshot has them, with no heat. */

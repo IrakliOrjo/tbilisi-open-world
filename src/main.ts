@@ -1059,7 +1059,7 @@ async function start(): Promise<void> {
         props.clear();
       },
     },
-    leak: (voice) => { leaking?.stop(); leaking = voice ? sound.leak(voice) : null; },
+    leak: (voice, volume, once) => { leaking?.stop(); leaking = voice ? sound.leak(voice, volume, once) : null; },
     gate: (_id, open) => { yardGate.held = open; return open === null || yardGate.open === open; },
     spot: spotOf,
     driven: () => (driving.stage === 'driving' ? driving.car : null),

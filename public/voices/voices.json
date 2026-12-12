@@ -186,6 +186,78 @@
       "licence": "ElevenLabs terms",
       "from": "call-2.mp3"
     },
+    "welcome-home/chair-1": {
+      "seconds": 3.54,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "chair-5.mp3"
+    },
+    "welcome-home/chair-2": {
+      "seconds": 1.87,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "chair-5.mp3"
+    },
+    "welcome-home/dying-1": {
+      "seconds": 0.87,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "dying-1.mp3"
+    },
+    "welcome-home/dying-2": {
+      "seconds": 1.73,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "dying-1.mp3"
+    },
+    "welcome-home/dying-3": {
+      "seconds": 4.68,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "dying-1.mp3"
+    },
+    "welcome-home/dying-4": {
+      "seconds": 2.71,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "dying-1.mp3"
+    },
+    "welcome-home/gift-1": {
+      "seconds": 3.76,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "gift-1.mp3"
+    },
+    "welcome-home/gift-2": {
+      "seconds": 2.69,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "gift-1.mp3"
+    },
+    "welcome-home/gift-3": {
+      "seconds": 1.76,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "gift-1.mp3"
+    },
+    "welcome-home/podcast-1": {
+      "seconds": 2.56,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "podcast-1.mp3"
+    },
+    "welcome-home/podcast-2": {
+      "seconds": 4.88,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "podcast-1.mp3"
+    },
+    "welcome-home/podcast-3": {
+      "seconds": 9.26,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "podcast-1.mp3"
+    },
     "welcome-home/road-1": {
       "seconds": 1.73,
       "source": "ElevenLabs (Eleven v4)",
@@ -216,6 +288,42 @@
       "licence": "ElevenLabs terms",
       "from": "road-1.mp3"
     },
+    "welcome-home/stones-1": {
+      "seconds": 5.93,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stones-1.mp3"
+    },
+    "welcome-home/stones-2": {
+      "seconds": 4.74,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stones-1.mp3"
+    },
+    "welcome-home/stones-3": {
+      "seconds": 1.42,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stones-1.mp3"
+    },
+    "welcome-home/stones-4": {
+      "seconds": 5.93,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stones-1.mp3"
+    },
+    "welcome-home/stones-5": {
+      "seconds": 2.36,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stones-1.mp3"
+    },
+    "welcome-home/stones-6": {
+      "seconds": 3.47,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stones-1.mp3"
+    },
     "welcome-home/stop-1": {
       "seconds": 1.92,
       "source": "ElevenLabs (Eleven v4)",
@@ -233,6 +341,30 @@
       "source": "ElevenLabs (Eleven v4)",
       "licence": "ElevenLabs terms",
       "from": "stop-1.mp3"
+    },
+    "welcome-home/which-1": {
+      "seconds": 2.1,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "which-2.mp3"
+    },
+    "welcome-home/which-2": {
+      "seconds": 2.25,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "which-2.mp3"
+    },
+    "welcome-home/which-3": {
+      "seconds": 1.82,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "which-2.mp3"
+    },
+    "welcome-home/which-4": {
+      "seconds": 1.66,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "which-2.mp3"
     },
     "welcome-home/yard-1": {
       "seconds": 1.76,

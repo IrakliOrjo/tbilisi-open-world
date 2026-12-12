@@ -168,7 +168,7 @@ const sit: Play<'sit'> = (step, stage) => ({ update: () => stage.props.sit(step.
 
 const leak: Play<'leak'> = (step, stage) => {
   let left = step.after ?? 0, done = false;
-  const go = (): void => { if (!done) { done = true; stage.leak(step.voice); } };
+  const go = (): void => { if (!done) { done = true; stage.leak(step.voice, step.volume, step.once); } };
   if (left <= 0) { go(); return undefined; }
   // (The scene goes on meanwhile: the earbuds fall silent in the middle of somebody's line.)
   const tick = (): void => { if (done) return; if ((left -= 1 / 60) <= 0) go(); else requestAnimationFrame(tick); };

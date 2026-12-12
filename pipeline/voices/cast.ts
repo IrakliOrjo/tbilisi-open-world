@@ -8,6 +8,9 @@ export const VOICES = {
   tsitso: { name: 'Tsitso', id: 'HtxdCFDCEb4MpwwQR2QL' },
   temo: { name: 'Temo dzia', id: 'bT1GlZVrJSFr3nd8kj1n' },
   bondo: { name: 'Bondo', id: 'U8aJH6p6b3u5JbWS39T0' },
+  // (Added 12 Dec 2026: Sandro's grandmother, and the self-help podcast in Bondo's ears.)
+  bebo: { name: 'Bebo', id: 'RWYPDfIPh44IR4vu0Tru' },
+  podcast: { name: 'Podcast', id: 'JiGXKMFB6715X6BArp3g' },
 } as const;
 
 export type Speaker = keyof typeof VOICES;
