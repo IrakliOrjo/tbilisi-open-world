@@ -194,7 +194,13 @@ export class Sound {
     this.settings = load();
     this.ready = Promise.all([this.loadRecorded(), this.loadLines()]).then(() => undefined);
     const AC = (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) as typeof AudioContext | undefined;
-    this.ctx = AC ? new AC({ latencyHint: 'interactive' }) : null;
+    // Run at 48 kHz, the rate every sound is made and kept at, whatever the output device runs at (the browser
+    // converts): at the device's own rate (44.1 kHz on some headphones) the echo below could not be built, and the game stopped.
+    const open = (): AudioContext | null => {
+      if (!AC) return null;
+      try { return new AC({ latencyHint: 'interactive', sampleRate: RATE }); } catch { return new AC({ latencyHint: 'interactive' }); }
+    };
+    this.ctx = open();
     const ctx = this.ctx;
     if (!ctx) return;
     // The limiter: hardly touches anything below −3 dB, and stops the sum going over.
@@ -210,12 +216,19 @@ export class Sound {
       this.buses.set(b, g);
     }
     // The echo comes back through the effects group, so its slider turns it down with the shots.
-    const [l, r] = streetEcho();
-    const ir = new AudioBuffer({ length: l.length, numberOfChannels: 2, sampleRate: RATE });
-    ir.copyToChannel(l as Float32Array<ArrayBuffer>, 0);
-    ir.copyToChannel(r as Float32Array<ArrayBuffer>, 1);
-    this.echo = new ConvolverNode(ctx, { buffer: ir });
-    this.echo.connect(this.buses.get('effects')!);
+    // (Made at the context's own rate: a convolver refuses an echo at any other. Played without one rather than not at all.)
+    try {
+      const [l, r] = streetEcho(), k = RATE / ctx.sampleRate;
+      const ir = new AudioBuffer({ length: Math.floor(l.length / k), numberOfChannels: 2, sampleRate: ctx.sampleRate });
+      for (const [c, src] of [l, r].entries()) {
+        const out = k === 1 ? src : Float32Array.from({ length: ir.length }, (_, i) => src[Math.floor(i * k)]);
+        ir.copyToChannel(out as Float32Array<ArrayBuffer>, c);
+      }
+      this.echo = new ConvolverNode(ctx, { buffer: ir });
+      this.echo.connect(this.buses.get('effects')!);
+    } catch (e) {
+      console.warn('No street echo:', e);
+    }
     this.apply();
     // Every sound made in code is built ahead, one at a time when the page is idle, so none costs a frame when first played.
     const names = Object.keys(SOUNDS) as SoundName[];
@@ -479,6 +492,8 @@ export class Sound {
 
   /** Each frame: the listener stands where the player is and faces the way the camera looks. */
   update(camera: THREE.Camera, at: Where): void {
+    // (A position not yet settled, as after a jump off the map, is skipped: the audio graph refuses it and the frame would stop.)
+    if (!Number.isFinite(at.x + at.y + at.z)) return;
     const ctx = this.ctx;
     this.ear.x = at.x; this.ear.y = at.y; this.ear.z = at.z;
     if (!ctx || ctx.state !== 'running') return;
