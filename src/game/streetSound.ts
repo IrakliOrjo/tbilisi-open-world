@@ -1,8 +1,9 @@
 // Step S.6: the street's background. Three loops that never stop, only grow and fade: traffic (one take by day,
-// another by night), and people walking and talking. How loud each is depends on how near the listener is to a
-// street and what kind of street it is: Chavchavadze is the busiest, the other avenues have traffic but fewer
-// people, a highway has traffic and nobody on foot, and in a courtyard far from any of them both are faint. By
-// night there is less traffic, faster and with more echo (the other take), and few people. And a street
+// another by night), and people walking and talking. How loud the traffic is depends on how near the listener is
+// to a street and what kind of street it is: Chavchavadze and the other avenues loudest, side streets faint, a
+// courtyard far from any of them nearly silent. By night there is less traffic, faster and with more echo (the
+// other take). The talk and footsteps follow the people actually walking near you: a crowd passing swells
+// them, an empty pavement leaves only a faint murmur from the street around. And a street
 // musician plays his guitar on Chavchavadze by day, in sets with breaks between, heard from where he stands.
 import type { OverviewStreet } from './types.ts';
 import type { Loop, Sound, Where } from './sound.ts';
@@ -37,6 +38,10 @@ function dayness(hours: number): number {
 }
 
 const CELL = 60, LOOK = 2;
+/** People further than this are not counted; one at `CLOSE` metres counts half. */
+const COUNTED = 25, CLOSE = 6;
+/** How many people near count as a full crowd's sound (more add little). */
+const CROWD = 5;
 /** The guitar: playing within this many metres, stopped beyond REACH + 10. */
 const REACH = 80;
 /** A set and the break after it, in seconds. */
@@ -57,8 +62,14 @@ export class StreetSound {
   /** Seconds into his round of a set and a break; starts at random. */
   private round = Math.random() * (SET + BREAK);
 
-  constructor(sound: Sound, streets: OverviewStreet[], busker: Where | null) {
+  /** The people walking about, in map metres (x east, y north). */
+  private readonly people: () => readonly { x: number; y: number }[];
+  /** How many people are near, weighted by how near (for the checks). */
+  near = 0;
+
+  constructor(sound: Sound, streets: OverviewStreet[], busker: Where | null, people: () => readonly { x: number; y: number }[]) {
     this.sound = sound;
+    this.people = people;
     for (const s of streets) {
       if (s.kind !== 'drive') continue;
       const w = weights(s);
@@ -119,16 +130,28 @@ export class StreetSound {
     if (this.wait <= 0) {
       this.wait = 0.25;
       const l = this.levels(at.x, -at.z);
-      this.wantTraffic = l.traffic; this.wantCrowd = l.crowd;
+      this.wantTraffic = l.traffic;
+      // The people near, each counting less the further off: a few close by are a crowd's worth.
+      let near = 0;
+      const x = at.x, y = -at.z;
+      for (const p of this.people()) {
+        const dx = p.x - x, dy = p.y - y;
+        if (Math.abs(dx) > COUNTED || Math.abs(dy) > COUNTED) continue;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < COUNTED * COUNTED) near += 1 / (1 + d2 / (CLOSE * CLOSE));
+      }
+      this.near = near;
+      // A faint murmur from the street around even when nobody passes (a tenth of a crowd on Chavchavadze).
+      // (One person alone is faint: talk needs a few.)
+      this.wantCrowd = Math.max(0.1 * l.crowd, 1 - Math.exp(-((near / (CROWD / 2)) ** 2)));
     }
-    // Eased over about a second, so a turn of a corner swells rather than jumps.
-    const k = Math.min(1, dt * 1.2);
-    this.traffic += (this.wantTraffic - this.traffic) * k;
-    this.crowd += (this.wantCrowd - this.crowd) * k;
+    // Eased over about a second, so a turn of a corner swells rather than jumps; the talk a little quicker, as people pass.
+    this.traffic += (this.wantTraffic - this.traffic) * Math.min(1, dt * 1.2);
+    this.crowd += (this.wantCrowd - this.crowd) * Math.min(1, dt * 2);
     const day = dayness(hours), car = inCar ? 0.55 : 1;
     this.keep('day', 'street-traffic-day', this.traffic * day * car);
     this.keep('night', 'street-traffic-night', this.traffic * (1 - day) * 0.8 * car);
-    this.keep('crowd', 'street-crowd', this.crowd * (0.15 + 0.85 * day) * (inCar ? 0.35 : 1));
+    this.keep('crowd', 'street-crowd', this.crowd * (inCar ? 0.35 : 1));
     this.updateGuitar(dt, at, hours);
   }
 
@@ -163,7 +186,7 @@ export class StreetSound {
   }
 
   /** For the checks. */
-  get state(): { traffic: number; crowd: number; day: boolean; night: boolean; guitar: boolean } {
-    return { traffic: this.traffic, crowd: this.crowd, day: !!this.loops.day, night: !!this.loops.night, guitar: !!this.guitar };
+  get state(): { traffic: number; crowd: number; near: number; day: boolean; night: boolean; guitar: boolean } {
+    return { traffic: this.traffic, crowd: this.crowd, near: this.near, day: !!this.loops.day, night: !!this.loops.night, guitar: !!this.guitar };
   }
 }

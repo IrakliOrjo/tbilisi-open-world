@@ -120,7 +120,7 @@ async function start(): Promise<void> {
   const carSound = new CarSound(sound);
   // Step S.6: the street's background; the guitarist plays 12 m along the pavement from the shawarma kiosk.
   const busker = StreetSound.along(world.overview.streets, KIOSKS[1], 12);
-  const streetSound = new StreetSound(sound, world.overview.streets, { x: busker.x, y: world.heightAt(busker.x, -busker.y) + 1, z: -busker.y });
+  const streetSound = new StreetSound(sound, world.overview.streets, { x: busker.x, y: world.heightAt(busker.x, -busker.y) + 1, z: -busker.y }, () => population?.people?.walkers ?? []);
   const knockedAt = new WeakMap<Vehicle, number>();
   Vehicle.heard.knock = (car, strength) => {
     // One sound for one knock: the motion can change over a few steps of the physics.
