@@ -386,6 +386,11 @@ export class Actor {
     return true;
   }
 
+  /** Their car has been put somewhere else: they go on to where they were going from there, by the lanes (no spots to pass first). */
+  driveOn(): void {
+    if (this.trip) Object.assign(this.trip, { via: [], way: null, next: 3, replan: 0, stuck: 0, backing: 0, square: 0 });
+  }
+
   /** True while they are on their way somewhere at the wheel. */
   get driving(): boolean {
     return this.trip !== null;

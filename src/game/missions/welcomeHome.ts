@@ -5,7 +5,9 @@
 // grandmother sits in the yard on the last of them. In the yard a mover's van stands with its back doors open, and
 // at the gate Bondo the mover comes out with a chair in his arms: Sandro holds the gate for him. Then Tsitso.
 // Inside sits his grandmother on the last chair, who tells him what is sewn into one of the twelve, within earshot of
-// Bondo, who then takes that chair too, with Sandro's help, and drives off. It pays nothing. Still to come: the bench.
+// Bondo, who then takes that chair too, with Sandro's help, and drives off. Sandro tells Gizha, who waits outside the
+// gate and at once has a plan (he is cut after Kvachi Kvachantiradze: the user, 12 Dec); then the two of them sound
+// out Temo on his bench about the grandfather. It pays nothing.
 //
 // The words are drafts for the user to change. The opening is the user's own (10 Dec): the stop, the crossing, the
 // keys, and Gizha's line as he gives them. The debt, Bondo the collector and Lasha's message went with the old story.
@@ -14,7 +16,7 @@ import { YARD_GATE } from '../yardGate.ts';
 import { BODY_OLD } from '../trafficSim.ts';
 import type { Mission } from './types.ts';
 
-const S = 'სანდრო', G = 'გიჟა', N = 'ნანა', C = 'ციცო დეიდა', B = 'ბონდო', BE = 'ბებო', P = 'პოდკასტი';
+const S = 'სანდრო', G = 'გიჟა', N = 'ნანა', C = 'ციცო დეიდა', B = 'ბონდო', BE = 'ბებო', P = 'პოდკასტი', T = 'თემო ძია';
 
 /** The stop on the university's side of Chavchavadze, and the zebra over the avenue: its north end, its island, its south end. */
 const STOP = { x: -1919, y: 1784.6 };
@@ -43,8 +45,12 @@ const BONDO_FROM = { x: -2961, y: 1641 }, BONDO_AT_GATE = gate(1.3, 0), BONDO_TH
  */
 const VAN = { x: -2966.5, y: 1625.7 }, VAN_HEADING = 270, FENCE_END = { x: -2967.7, y: 1629.3 }, VAN_ROUND = { x: -2963.3, y: 1628.3 }, VAN_BACK = { x: -2962.4, y: 1625.5 };
 const VAN_FLOOR = { x: -2964.9, y: 1626.05 }, VAN_FLOOR_2 = { x: -2965.5, y: 1625.4 }, SANDRO_AT_THE_VAN = { x: -2962.9, y: 1626.75 }, SANDRO_BY_THE_FENCE = { x: -2968.9, y: 1630.6 };
-/** Where the van drives to: out of the yard by its road, to the west. */
-const VAN_OUT = [{ x: -2978, y: 1626.6 }, { x: -2990, y: 1627.4 }], VAN_AWAY = { x: -3060, y: 1640 };
+/**
+ * Where the van drives to: west along the yard's road, out of the picture. Once nobody is looking it is put on Abashidze
+ * (`VAN_GONE`), going east as that street does (it is one-way), and drives on: the yard's way out is a lane 3.6 m wide round a blind corner, which no
+ * driver of the game's gets a van into (it stood at the corner, in sight, while Sandro said it had to be caught).
+ */
+const VAN_OUT = [{ x: -2978, y: 1626.6 }, { x: -2990, y: 1627.4 }], VAN_GONE = { x: -2880, y: 1581.7 }, VAN_GONE_HEADING = 94, VAN_AWAY = { x: -2450, y: 1537.7 };
 /** Tsitso stands inside the gate (her balcony is not built); Sandro comes through to her, and Gizha after him. */
 const TSITSO = gate(4.2, -1.3), IN_THE_YARD = gate(1.0, -0.2), TO_TSITSO = gate(2.6, -0.75), GIZHA_BEHIND = gate(-3.3, 1.9), GIZHA_AT_THE_GATE = gate(-1.1, 0), GIZHA_IN_THE_YARD = gate(1.7, 0.9);
 
@@ -60,6 +66,11 @@ const BEHIND_BEBO = from(LAST_CHAIR, BEBO_FACES, -1.8, 0.6), BEBO_STANDS = from(
 const CAMERA_WIDE = from(LAST_CHAIR, BEBO_FACES, 6.5, 3.2), CAMERA_ON_BONDO = from(LAST_CHAIR, BEBO_FACES, 1.6, 2.4), CAMERA_FROM_HER = from(LAST_CHAIR, BEBO_FACES, -0.75, -0.95);
 const SANDRO_ASIDE = from(LAST_CHAIR, BEBO_FACES, 2.0, 1.1);
 const SANDRO_FOLLOWS = gate(1.5, 1.0), SANDRO_BACK = from(BEBO_STANDS, BEBO_FACES, 1.2, 0), CAMERA_AT_THE_VAN = { x: -2957.8, y: 1628.6 };
+/** Gizha waits outside the gate, by the parked cars, while Sandro is with his grandmother; and where Sandro comes to him. */
+const GIZHA_OUTSIDE = gate(-3.3, 1.9), SANDRO_TO_GIZHA = gate(-2.1, 1.3), BETWEEN_THEM = gate(-2.7, 1.6);
+/** Temo is left to his own day: he sits on his bench as ever (taking him into the mission would stand him up). */
+const TEMO = { x: -2958.3, y: 1646 }, AT_BENCH = { x: -2960.5, y: 1646.5 }, GIZHA_AT_BENCH = { x: -2960.7, y: 1644.3 }, GIZHA_COMES = { x: -2963.2, y: 1641.2 };
+const CAMERA_BY_TEMO = { x: -2958.9, y: 1645.4 };
 
 export const welcomeHome: Mission = {
   id: 'welcome-home',
@@ -240,6 +251,8 @@ export const welcomeHome: Mission = {
       id: 'welcome-home.chair',
       beats: [
         { kind: 'sit', who: 'bebo', prop: 'last' },
+        // (Gizha has gone back out to the cars.)
+        { kind: 'place', who: 'gizha', at: GIZHA_OUTSIDE, heading: 100 },
         // Bondo, back from his van for the last chair, with something playing in his ears.
         { kind: 'place', who: 'bondo', at: BONDO_AT_GATE, heading: 45 },
         // Wide on the yard: the grandmother on the last chair.
@@ -347,6 +360,7 @@ export const welcomeHome: Mission = {
         { kind: 'wait', seconds: 4 },
         // Only now.
         { kind: 'place', who: 'player', at: SANDRO_FOLLOWS, heading: 45 },
+        { kind: 'gone', car: 'bondo-van', at: VAN_GONE, heading: VAN_GONE_HEADING },
         { kind: 'face', who: 'bebo', to: 'player' },
         { kind: 'shot', look: 'bebo', front: 2.6, side: -0.8, up: 1.4, height: 1.25 },
         { kind: 'walk', who: 'player', to: SANDRO_BACK, hurry: true },
@@ -361,6 +375,87 @@ export const welcomeHome: Mission = {
         { kind: 'say', lines: [{ speaker: BE, text: 'ბაბუაშენი არჩევდა.', voice: 'welcome-home/which-4' }] },
         { kind: 'wait', seconds: 1.2 },
         { kind: 'face', who: 'bebo', to: null },
+      ],
+    },
+    // Out to Gizha, with the news.
+    { kind: 'goto', at: SANDRO_TO_GIZHA, text: 'მიდი გიჟასთან', reach: 3, by: 'foot' },
+    {
+      kind: 'scene',
+      id: 'welcome-home.car',
+      beats: [
+        { kind: 'face', who: 'gizha', to: 'player' },
+        { kind: 'shot', look: 'gizha', front: 3.6, side: -1.6, up: 1.5, height: 1.3 },
+        { kind: 'walk', who: 'player', to: SANDRO_TO_GIZHA, hurry: true },
+        { kind: 'face', who: 'player', to: { who: 'gizha' } },
+        { kind: 'shot', look: 'player', about: 'gizha', front: -1.5, side: -0.95, up: 1.65, height: 1.45 },
+        { kind: 'say', lines: [{ speaker: S, text: 'გიჟა, ის ფურგონი უნდა დავეწიოთ.', voice: 'welcome-home/tell-1' }] },
+        { kind: 'shot', look: 'gizha', about: 'player', front: -1.5, side: 0.95, up: 1.7, height: 1.4 },
+        { kind: 'gesture', who: 'gizha', name: 'shrug' },
+        { kind: 'say', lines: [{ speaker: G, text: 'რატომ? სკამი დაგრჩა?', voice: 'welcome-home/tell-2' }] },
+        { kind: 'gesture', who: 'gizha', name: null },
+        { kind: 'shot', look: 'player', about: 'gizha', front: -1.5, side: -0.95, up: 1.65, height: 1.45 },
+        { kind: 'say', lines: [{ speaker: S, text: 'სკამში ბრილიანტებია.', voice: 'welcome-home/tell-3' }] },
+        { kind: 'shot', look: 'gizha', about: 'player', front: -1.3, side: 0.8, up: 1.65, height: 1.5, fov: 30 },
+        { kind: 'say', lines: [{ speaker: G, text: 'სერიოზულად?', voice: 'welcome-home/tell-4' }] },
+        // The two of them, from the side.
+        { kind: 'shot', look: BETWEEN_THEM, about: 'player', front: 0.65, side: 3.1, up: 1.5, height: 1.35 },
+        { kind: 'say', lines: [{ speaker: S, text: 'ბაბუაჩემმა ჩაკერა. ბებომ ახლა მითხრა.', voice: 'welcome-home/plan-1' }] },
+        { kind: 'say', lines: [{ speaker: G, text: 'რომელ სკამში?', voice: 'welcome-home/plan-2' }] },
+        { kind: 'say', lines: [{ speaker: S, text: 'არ ვიცით. თორმეტია.', voice: 'welcome-home/plan-3' }] },
+        // The director of the operation.
+        { kind: 'shot', look: 'gizha', about: 'player', front: -1.5, side: 0.95, up: 1.7, height: 1.4 },
+        { kind: 'gesture', who: 'gizha', name: 'scheming-hand-rub' },
+        { kind: 'say', lines: [{ speaker: G, text: 'მაშინ თორმეტივეს წამოვიღებთ. ლამაზად, ხმაურის გარეშე.', voice: 'welcome-home/plan-4' }] },
+        { kind: 'gesture', who: 'gizha', name: null },
+        { kind: 'shot', look: 'player', about: 'gizha', front: -1.5, side: -0.95, up: 1.65, height: 1.45 },
+        { kind: 'say', lines: [{ speaker: S, text: 'ჯერ ვიკითხოთ. იქნებ მოგვყიდონ.', voice: 'welcome-home/who-1' }] },
+        { kind: 'shot', look: 'gizha', about: 'player', front: -1.5, side: 0.95, up: 1.7, height: 1.4 },
+        { kind: 'gesture', who: 'gizha', name: 'talk-with-hands-open' },
+        { kind: 'say', lines: [{ speaker: G, text: 'შენ იკითხე. მე ვიქნები ის, ვისაც უარს ვერ ეუბნებიან.', voice: 'welcome-home/who-2' }] },
+        { kind: 'gesture', who: 'gizha', name: null },
+        { kind: 'shot', look: 'player', about: 'gizha', front: -1.5, side: -0.95, up: 1.65, height: 1.45 },
+        { kind: 'say', lines: [{ speaker: S, text: 'ვინ?', voice: 'welcome-home/who-3' }] },
+        { kind: 'shot', look: 'gizha', about: 'player', front: -1.5, side: 0.95, up: 1.7, height: 1.4 },
+        { kind: 'gesture', who: 'gizha', name: 'shrug' },
+        { kind: 'say', lines: [{ speaker: G, text: 'ჯერ არ ვიცი. პატრონს რომ ვნახავ, მაშინ გავიგებ.', voice: 'welcome-home/who-4' }] },
+        { kind: 'gesture', who: 'gizha', name: null },
+        { kind: 'face', who: 'gizha', to: null },
+      ],
+    },
+    // Temo, who remembers everybody.
+    { kind: 'goto', at: 'courtyard', text: 'მიდი თემო ძიასთან', reach: 3, by: 'foot' },
+    {
+      kind: 'scene',
+      id: 'welcome-home.bench',
+      beats: [
+        // (Gizha comes after him: he is stood a little way off, and walks in.)
+        { kind: 'place', who: 'gizha', at: GIZHA_COMES, heading: 30 },
+        { kind: 'shot', look: 'temo', front: 3.4, side: 2.2, up: 1.5, height: 1, to: { front: 2.8, side: 1.6 }, seconds: 5 },
+        { kind: 'walk', who: 'gizha', to: GIZHA_AT_BENCH, over: true },
+        { kind: 'walk', who: 'player', to: AT_BENCH },
+        { kind: 'walk', who: 'gizha', to: GIZHA_AT_BENCH },
+        { kind: 'face', who: 'player', to: { at: TEMO } },
+        { kind: 'face', who: 'gizha', to: { at: TEMO } },
+        { kind: 'shot', look: 'player', about: 'temo', front: -0.6, side: -0.9, up: 1.2, height: 1.45 },
+        { kind: 'say', lines: [{ speaker: S, text: 'თემო ძია, ბაბუაჩემი გახსოვს?', voice: 'welcome-home/temo-1' }] },
+        { kind: 'shot', look: 'temo', about: 'player', front: -1.5, side: 0.95, up: 1.6, height: 1 },
+        { kind: 'say', lines: [{ speaker: T, text: 'ვახტანგი? ვის არ ახსოვს. ნახევარი ვაკე მის ფეხსაცმელში დადიოდა.', voice: 'welcome-home/temo-2' }] },
+        { kind: 'shot', look: 'player', about: 'temo', front: -0.6, side: -0.9, up: 1.2, height: 1.45 },
+        { kind: 'say', lines: [{ speaker: S, text: 'მართლა ეძებდნენ?', voice: 'welcome-home/temo-3' }] },
+        { kind: 'shot', look: 'temo', about: 'player', front: -1.5, side: 0.95, up: 1.6, height: 1 },
+        { kind: 'say', lines: [{ speaker: T, text: 'ორი დღე. იატაკი აყარეს. ვერაფერი იპოვეს.', voice: 'welcome-home/temo-4' }] },
+        { kind: 'say', lines: [{ speaker: T, text: 'მას მერე ყველა კითხულობს, სად წავიდა. შენ რატომ მეკითხები?', voice: 'welcome-home/thesis-1' }] },
+        { kind: 'shot', look: 'player', about: 'temo', front: -0.6, side: -0.9, up: 1.2, height: 1.45 },
+        { kind: 'say', lines: [{ speaker: S, text: 'ისე.', voice: 'welcome-home/thesis-2' }] },
+        // Gizha helps, more than was needed.
+        { kind: 'shot', look: 'gizha', about: CAMERA_BY_TEMO, front: 0, side: 0, up: 1.3, height: 1.45, fov: 32 },
+        { kind: 'gesture', who: 'gizha', name: 'talk-with-right-hand-open' },
+        { kind: 'say', lines: [{ speaker: G, text: 'დისერტაციას წერს. ვაკის ხელოსნებზე.', voice: 'welcome-home/thesis-3' }] },
+        { kind: 'gesture', who: 'gizha', name: null },
+        { kind: 'shot', look: 'temo', about: 'player', front: -1.5, side: 0.95, up: 1.6, height: 1 },
+        { kind: 'say', lines: [{ speaker: T, text: 'დისერტაციას. კარგი.', voice: 'welcome-home/thesis-4' }] },
+        { kind: 'wait', seconds: 1.2 },
+        { kind: 'face', who: 'gizha', to: null },
       ],
     },
     { kind: 'wait', seconds: 1 },

@@ -82,4 +82,37 @@ export const script: Script = {
     ['sandro', '[dismayed] თორმეტივე ერთნაირია.'],
     ['bebo', '[long pause] [serene, dry] ბაბუაშენი არჩევდა.'],
   ],
+  // Outside the gate: Sandro tells Gizha, who at once has a plan (short takes again). Gizha is a charming schemer,
+  // pleased by difficulty, sure of himself.
+  tell: [
+    ['sandro', '[urgent, low] გიჟა, ის ფურგონი უნდა დავეწიოთ.'],
+    ['gizha', '[lazy, teasing] რატომ? სკამი დაგრჩა?'],
+    ['sandro', '[low, flat] სკამში ბრილიანტებია.'],
+    ['gizha', '[stops, quietly] სერიოზულად?'],
+  ],
+  plan: [
+    ['sandro', '[low, quick] ბაბუაჩემმა ჩაკერა. ბებომ ახლა მითხრა.'],
+    ['gizha', '[eager] რომელ სკამში?'],
+    ['sandro', '[helpless] არ ვიცით. თორმეტია.'],
+    ['gizha', '[delighted, smooth, like a man taking charge] მაშინ თორმეტივეს წამოვიღებთ. ლამაზად, ხმაურის გარეშე.'],
+  ],
+  who: [
+    ['sandro', '[reasonable, a little alarmed] ჯერ ვიკითხოთ. იქნებ მოგვყიდონ.'],
+    ['gizha', '[generous, grand] შენ იკითხე. მე ვიქნები ის, ვისაც უარს ვერ ეუბნებიან.'],
+    ['sandro', '[puzzled] ვინ?'],
+    ['gizha', '[cheerful, untroubled] ჯერ არ ვიცი. პატრონს რომ ვნახავ, მაშინ გავიგებ.'],
+  ],
+  // At Temo's bench: the old man remembers the grandfather, and wonders why he is asked.
+  temo: [
+    ['sandro', '[casual, a little too casual] თემო ძია, ბაბუაჩემი გახსოვს?'],
+    ['temo', '[warm, slow, amused] ვახტანგი? ვის არ ახსოვს. ნახევარი ვაკე მის ფეხსაცმელში დადიოდა.'],
+    ['sandro', '[carefully] მართლა ეძებდნენ?'],
+    ['temo', '[slow, with relish] ორი დღე. იატაკი აყარეს. ვერაფერი იპოვეს.'],
+  ],
+  thesis: [
+    ['temo', '[musing, then sharp] მას მერე ყველა კითხულობს, სად წავიდა. შენ რატომ მეკითხები?'],
+    ['sandro', '[too quickly] ისე.'],
+    ['gizha', '[smooth, helpful, lying] დისერტაციას წერს. ვაკის ხელოსნებზე.'],
+    ['temo', '[long pause] [dry, not believing a word] დისერტაციას. კარგი.'],
+  ],
 };

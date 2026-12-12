@@ -177,6 +177,7 @@ const leak: Play<'leak'> = (step, stage) => {
 };
 
 const bring: Play<'bring'> = (step, stage) => { stage.cars.bring(step.car); };
+const gone: Play<'gone'> = (step, stage) => { stage.cars.move(step.car, stage.spot(step.at), step.heading ?? 0); };
 
 // ---------------------------------------------------------------- scenes
 
@@ -185,7 +186,7 @@ function settle(beat: Beat, stage: Stage): void {
   if (beat.kind === 'walk') {
     const a = performer(stage, beat.who), to = stage.spot(beat.to);
     if (a) a.place(to.x, to.y, Math.hypot(to.x - a.x, to.y - a.y) > 0.5 ? Math.atan2(to.x - a.x, to.y - a.y) : a.facing);
-  } else if (beat.kind === 'face' || beat.kind === 'place' || beat.kind === 'carry' || beat.kind === 'set' || beat.kind === 'gate' || beat.kind === 'sit' || beat.kind === 'bring') play(beat, stage).update?.(0);
+  } else if (beat.kind === 'face' || beat.kind === 'place' || beat.kind === 'carry' || beat.kind === 'set' || beat.kind === 'gate' || beat.kind === 'sit' || beat.kind === 'bring' || beat.kind === 'gone') play(beat, stage).update?.(0);
   else if (beat.kind === 'gesture') {
     const held = beat.name !== null && beat.name !== 'nod' && beat.name !== 'shake' && beat.stay;
     performer(stage, beat.who)?.gesture(held ? beat.name : null, { stay: true });
@@ -195,6 +196,11 @@ function settle(beat: Beat, stage: Stage): void {
   } else if (beat.kind === 'alight') stage.people.get(beat.who)?.alight();
   else if (beat.kind === 'message') stage.words.message(beat.from, beat.text);
   else if (beat.kind === 'leak') stage.leak(null);
+  else if (beat.kind === 'drive') {
+    // (Whoever was to drive off sets out now, as the scene ends: he is not left standing where he was to leave from.)
+    const a = stage.people.get(beat.who), to = stage.spot(beat.to);
+    if (a?.riding?.stage === 'seated') a.driveTo(to.x, to.y, beat.speed, (beat.via ?? []).map((v) => stage.spot(v)));
+  }
 }
 
 /** Beats played one after another. Skipping runs through them, stopping only to ask a question. */
@@ -445,7 +451,7 @@ const defend: Play<'defend'> = (step, stage) => {
 /** The kinds the runner keeps itself: checkpoints, the clock, conditions. */
 export type Kept = 'checkpoint' | 'timer' | 'timerOff' | 'keep' | 'keepOff' | 'protect' | 'protectOff';
 
-const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, place, owe, face, gesture, carry, set, gate, sit, leak, bring, board, alight, drive, scene, shot, choice, when, tail, chase, catch: catchUp, heat, loseHeat, defend };
+const PLAY: { [K in Exclude<Step['kind'], Kept>]: Play<K> } = { say, message, call, wait, goto, enter, deliver, hand, walk, place, owe, face, gesture, carry, set, gate, sit, leak, bring, gone, board, alight, drive, scene, shot, choice, when, tail, chase, catch: catchUp, heat, loseHeat, defend };
 
 /** Starts a step (not one of the runner's own kinds). */
 export function play(step: Exclude<Step, { kind: Kept }>, stage: Stage): StepRun {

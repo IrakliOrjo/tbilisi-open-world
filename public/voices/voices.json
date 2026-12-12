@@ -240,6 +240,30 @@
       "licence": "ElevenLabs terms",
       "from": "gift-1.mp3"
     },
+    "welcome-home/plan-1": {
+      "seconds": 2.67,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "plan-1.mp3"
+    },
+    "welcome-home/plan-2": {
+      "seconds": 0.99,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "plan-1.mp3"
+    },
+    "welcome-home/plan-3": {
+      "seconds": 1.97,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "plan-1.mp3"
+    },
+    "welcome-home/plan-4": {
+      "seconds": 4.15,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "plan-1.mp3"
+    },
     "welcome-home/podcast-1": {
       "seconds": 2.56,
       "source": "ElevenLabs (Eleven v4)",
@@ -342,6 +366,78 @@
       "licence": "ElevenLabs terms",
       "from": "stop-1.mp3"
     },
+    "welcome-home/tell-1": {
+      "seconds": 2.45,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "tell-1.mp3"
+    },
+    "welcome-home/tell-2": {
+      "seconds": 2.09,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "tell-1.mp3"
+    },
+    "welcome-home/tell-3": {
+      "seconds": 1.79,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "tell-1.mp3"
+    },
+    "welcome-home/tell-4": {
+      "seconds": 0.98,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "tell-1.mp3"
+    },
+    "welcome-home/temo-1": {
+      "seconds": 2.21,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "temo-1.mp3"
+    },
+    "welcome-home/temo-2": {
+      "seconds": 5.69,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "temo-1.mp3"
+    },
+    "welcome-home/temo-3": {
+      "seconds": 1.47,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "temo-1.mp3"
+    },
+    "welcome-home/temo-4": {
+      "seconds": 4.9,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "temo-1.mp3"
+    },
+    "welcome-home/thesis-1": {
+      "seconds": 3.51,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "thesis-1.mp3"
+    },
+    "welcome-home/thesis-2": {
+      "seconds": 0.55,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "thesis-1.mp3"
+    },
+    "welcome-home/thesis-3": {
+      "seconds": 2.53,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "thesis-1.mp3"
+    },
+    "welcome-home/thesis-4": {
+      "seconds": 2.66,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "thesis-1.mp3"
+    },
     "welcome-home/which-1": {
       "seconds": 2.1,
       "source": "ElevenLabs (Eleven v4)",
@@ -365,6 +461,30 @@
       "source": "ElevenLabs (Eleven v4)",
       "licence": "ElevenLabs terms",
       "from": "which-2.mp3"
+    },
+    "welcome-home/who-1": {
+      "seconds": 2.39,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "who-1.mp3"
+    },
+    "welcome-home/who-2": {
+      "seconds": 3.71,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "who-1.mp3"
+    },
+    "welcome-home/who-3": {
+      "seconds": 0.69,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "who-1.mp3"
+    },
+    "welcome-home/who-4": {
+      "seconds": 2.97,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "who-1.mp3"
     },
     "welcome-home/yard-1": {
       "seconds": 1.76,

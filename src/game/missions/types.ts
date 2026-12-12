@@ -50,7 +50,7 @@ export interface Performer {
 }
 
 /** The steps a scene (or an answer) may hold. */
-export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'place' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' | 'carry' | 'set' | 'gate' | 'sit' | 'leak' | 'bring' | 'drive' }>;
+export type Beat = Extract<Step, { kind: 'say' | 'message' | 'wait' | 'walk' | 'place' | 'face' | 'gesture' | 'board' | 'alight' | 'shot' | 'choice' | 'when' | 'carry' | 'set' | 'gate' | 'sit' | 'leak' | 'bring' | 'drive' | 'gone' }>;
 
 export type Step =
   /** Lines as subtitles. The mission waits for them, unless they are spoken `over` what comes next. */
@@ -152,6 +152,11 @@ export type Step =
   | { kind: 'leak'; voice: string | null; after?: number; /** How loud, 0 to 1 (0.3 left out). */ volume?: number; /** Heard once through, not round and round. */ once?: boolean }
   /** One of the mission's cars marked `later` is brought now, standing where its file says. */
   | { kind: 'bring'; car: string }
+  /**
+   * One of the mission's cars is at once somewhere else, with whoever sits in it, and goes on from there (a car that
+   * drove out of the picture and is by now streets away: no driver gets a van round every corner of a yard).
+   */
+  | { kind: 'gone'; car: string; at: Where; heading?: number }
   /** From here a retry starts again: what the player has now is remembered and saved. `name` ends "Retry from …". */
   | { kind: 'checkpoint'; name: string };
 
@@ -279,6 +284,8 @@ export interface Stage {
     list(specs: CarSpec[]): void;
     /** Brings a car of the mission's that was kept for later (`later`). */
     bring(id: string): void;
+    /** Puts one of the mission's cars somewhere else at once, facing `heading` degrees, with whoever sits in it. */
+    move(id: string, at: { x: number; y: number }, heading: number): void;
     get(id: string): Vehicle | null;
     /** Where it stands, or will. */
     spot(id: string): { x: number; y: number };

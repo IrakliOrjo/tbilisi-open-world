@@ -1080,6 +1080,13 @@ async function start(): Promise<void> {
       },
       list: (specs) => { laterCars.clear(); for (const c of specs) if (c.later) laterCars.set(c.id, c); },
       bring: (id) => { const spec = laterCars.get(id); if (spec && !missionCars.has(id)) stage.cars.put(spec); },
+      move: (id, at, heading) => {
+        const car = missionCars.get(id)?.car, h = (heading * Math.PI) / 180;
+        if (!car || driving.car === car) return;
+        clearSpace(at.x, at.y, h, car.kind);
+        car.place(at.x, world.heightAt(at.x, -at.y) + 0.08, -at.y, h);
+        for (const a of cast.actors.values()) if (a.riding?.car === car) a.driveOn();
+      },
       get: (id) => missionCars.get(id)?.car ?? null,
       spot: (id) => {
         const m = missionCars.get(id);
