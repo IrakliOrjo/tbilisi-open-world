@@ -90,6 +90,15 @@ export const SOUNDS = {
   /** A light knock (recordings: Kenney's Impact Sounds), and a crash. */
   'car-knock': { bus: 'cars', volume: 0.6, pitch: 0.08, near: 3, reach: 80, priority: 6 },
   'car-crash': { bus: 'cars', volume: 1, pitch: 0.06, near: 4, reach: 200, priority: 8, echo: 0.25 },
+
+  // Step S.6: the street's background, played by streetSound.ts (made with ElevenLabs' Sound Effects, chosen by ear).
+  /** Slow, dense traffic between the buildings of an avenue by day; by night fewer, faster cars and more echo. */
+  'street-traffic-day': { bus: 'background', volume: 0.55 },
+  'street-traffic-night': { bus: 'background', volume: 0.5 },
+  /** People walking past and talking, words not made out. */
+  'street-crowd': { bus: 'background', volume: 1.4 },
+  /** A street musician's guitar, heard from where he plays on Chavchavadze. */
+  'street-guitar': { bus: 'background', volume: 0.7, near: 3, reach: 80 },
 } satisfies Record<string, SoundDef>;
 
 export type SoundName = keyof typeof SOUNDS;

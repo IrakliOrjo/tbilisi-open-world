@@ -58,6 +58,7 @@ import type { CarSnap, CarSpec, PersonSnap, PersonSpec, SavedMission, Snapshot, 
 import { Wipers } from './game/wipers.ts';
 import { Sound, soundControls, type Playing } from './game/sound.ts';
 import { CarSound } from './game/carSound.ts';
+import { StreetSound } from './game/streetSound.ts';
 import type { AnimalConfig } from './game/animal.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -117,6 +118,9 @@ async function start(): Promise<void> {
   const sound = new Sound();
   // Step S.4: the player's car, and every car's knocks and burst tyres.
   const carSound = new CarSound(sound);
+  // Step S.6: the street's background; the guitarist plays 12 m along the pavement from the shawarma kiosk.
+  const busker = StreetSound.along(world.overview.streets, KIOSKS[1], 12);
+  const streetSound = new StreetSound(sound, world.overview.streets, { x: busker.x, y: world.heightAt(busker.x, -busker.y) + 1, z: -busker.y });
   const knockedAt = new WeakMap<Vehicle, number>();
   Vehicle.heard.knock = (car, strength) => {
     // One sound for one knock: the motion can change over a few steps of the physics.
@@ -1281,7 +1285,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1382,6 +1386,7 @@ async function start(): Promise<void> {
     if (!bigmap.hidden) { const c = driving.stage === 'driving' ? driving.car : null; minimap.drawBig(bigCanvas, p.x, -p.z, c ? c.heading : character.facing); }
     if (hudVisible) minimap.draw(p.x, -p.z, follow.heading, car ? car.heading : character.facing, car ? Math.abs(driving.kmh) / 3.6 : 0);
     carSound.update(dt, driving.stage, driving.car, driving.stage === 'driving' && held.has('KeyC'));
+    streetSound.update(dt, driving.focus, atmosphere.hours, driving.stage === 'driving' || driving.stage === 'in');
     sound.update(camera, driving.focus);
     renderer.render(scene, camera);
 
