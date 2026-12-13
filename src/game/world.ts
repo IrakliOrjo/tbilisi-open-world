@@ -16,6 +16,19 @@ const MAX_LOADING = 4;
 
 type Ranges = Record<string, [number, number]>;
 
+/**
+ * The bytes of one of the world's model files. In the built game they are packed (gzip, as `<file>.gz`: see
+ * packWorld in vite.config.ts), because the hosting sends them as they are and they pack to a third or a quarter.
+ */
+async function readModel(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(import.meta.env.PROD ? `${url}.gz` : url);
+  if (!res.ok) throw new Error(`${url}: the server answered ${res.status}.`);
+  const bytes = await res.arrayBuffer(), head = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
+  // (A server that says the file is gzip has had the browser unpack it already.)
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return bytes;
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+
 /** One big mesh whose triangles are grouped by tile, so a tile's share can be hidden. */
 class RangedMesh {
   readonly mesh: THREE.Mesh;
@@ -195,7 +208,7 @@ export class World {
       fetch(`${base}/${manifest.height.file}`).then((r) => r.arrayBuffer()),
       fetch(`${base}/${manifest.cover.file}`).then((r) => r.arrayBuffer()),
       fetch(`${base}/${manifest.overview}`).then((r) => r.json() as Promise<Overview>),
-      new GLTFLoader().loadAsync(`${base}/${manifest.far}`),
+      readModel(`${base}/${manifest.far}`).then((bytes) => new GLTFLoader().parseAsync(bytes, `${base}/`)),
       StreetLife.load(base, manifest, scene, physics, anisotropy),
     ]);
     const heights = new Heightfield(manifest.height, new Float32Array(heightBuf));
@@ -275,7 +288,7 @@ export class World {
     };
     let group: THREE.Group;
     try {
-      group = (await this.loader.loadAsync(`${this.base}/tiles/${id}.glb`)).scene;
+      group = (await this.loader.parseAsync(await readModel(`${this.base}/tiles/${id}.glb`), `${this.base}/tiles/`)).scene;
     } catch (err) {
       failed(err);
       return;
