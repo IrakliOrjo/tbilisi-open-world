@@ -6,6 +6,7 @@
 import * as THREE from 'three/webgpu';
 import { makeBuildingMaterials } from './facade.ts';
 import { lit } from './light.ts';
+import { fitGroundPicture } from './pictures.ts';
 import { attribute, dot, mix, mx_fractal_noise_float, mx_noise_float, normalWorldGeometry, normalize, positionWorld, smoothstep, step, texture, transformNormalToView, vec2, vec3 } from 'three/tsl';
 
 /** Texture sets in public/textures (downloaded by pipeline/fetch-textures.ts) and the ground size one repeat covers. */
@@ -56,6 +57,7 @@ async function loadSet(name: SetName, anisotropy: number): Promise<TextureSet> {
   const loader = new THREE.TextureLoader();
   const [color, normal] = await Promise.all([loader.loadAsync(`/textures/${name}/color.jpg`), loader.loadAsync(`/textures/${name}/normal.jpg`)]);
   for (const t of [color, normal]) {
+    fitGroundPicture(t);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = anisotropy;
   }
@@ -142,6 +144,7 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
     return [toLinear(r / 255), toLinear(g / 255), toLinear(b / 255)];
   };
   for (const t of wallColors) {
+    fitGroundPicture(t);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = anisotropy;
     t.colorSpace = THREE.SRGBColorSpace;

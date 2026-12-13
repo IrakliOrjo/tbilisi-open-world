@@ -3,6 +3,7 @@
 // its maker gave it. pack.ts measures it and fits it to the street.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { fitPictures } from './pictures.ts';
 
 export const ANIMALS = '/animals';
 export type AnimalKind = 'dog' | 'cat';
@@ -46,6 +47,7 @@ export async function loadAnimal(id: string): Promise<Animal> {
   const config = (await r.json()) as AnimalConfig;
   const gltf = await new GLTFLoader().loadAsync(`${ANIMALS}/${id}/${config.model}`);
   const root = gltf.scene;
+  await fitPictures(root);
   let mesh: THREE.SkinnedMesh | null = null;
   root.traverse((o) => { if (!mesh && (o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
   if (!mesh) throw new Error(`${id}: the model has no skeleton.`);

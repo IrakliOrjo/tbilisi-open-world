@@ -14,12 +14,18 @@ export interface QualitySettings {
   shadows: { size: number; cascades: number; distance: number } | null;
   /** Cars, people and animals, against the usual amount. */
   crowd: number;
+  /**
+   * How much memory the pictures take on the graphics card (see pictures.ts; they cannot be changed once loaded: it
+   * takes a reload): the models' pictures and the ground's textures against the size in their files (0.5: half as
+   * wide and high, a quarter of the memory), and how many points wide the picture of the far ground is.
+   */
+  pictures: { models: number; ground: number; farGround: number };
 }
 
 export const QUALITY: Record<Quality, QualitySettings> = {
-  high: { antialias: true, pixels: (s) => Math.min(s, 2), shadows: { size: 2048, cascades: 3, distance: 320 }, crowd: 1 },
-  medium: { antialias: false, pixels: (s) => Math.min(s, 1.25), shadows: { size: 2048, cascades: 1, distance: 110 }, crowd: 0.75 },
-  low: { antialias: false, pixels: (s) => Math.min(s, 1) * 0.75, shadows: null, crowd: 0.5 },
+  high: { antialias: true, pixels: (s) => Math.min(s, 2), shadows: { size: 2048, cascades: 3, distance: 320 }, crowd: 1, pictures: { models: 1, ground: 1, farGround: 4096 } },
+  medium: { antialias: false, pixels: (s) => Math.min(s, 1.25), shadows: { size: 2048, cascades: 1, distance: 110 }, crowd: 0.75, pictures: { models: 0.5, ground: 1, farGround: 4096 } },
+  low: { antialias: false, pixels: (s) => Math.min(s, 1) * 0.75, shadows: null, crowd: 0.5, pictures: { models: 0.5, ground: 0.5, farGround: 2048 } },
 };
 
 const KEY = 'taxi.quality';
@@ -34,6 +40,26 @@ export function readQuality(params: URLSearchParams): { level: Quality; by: 'add
     if (kept && isQuality(kept.level)) return { level: kept.level, by: kept.by === 'player' ? 'player' : 'game' };
   } catch { /* nothing kept, or it cannot be read */ }
   return { level: 'high', by: 'nobody' };
+}
+
+/**
+ * The level to begin at on a computer nobody has chosen for yet. The game was tuned on a laptop whose graphics
+ * chip has memory to spare; one that draws with the processor's own chip (Intel) takes the pictures' memory out of
+ * the computer's own, and is slower: it begins at medium, a computer with little memory at low. If the picture is
+ * still slow the game goes lower by itself, and the player can choose any level in the panel.
+ */
+export async function guessQuality(): Promise<Quality> {
+  const memory = (navigator as { deviceMemory?: number }).deviceMemory;
+  if (memory !== undefined && memory <= 4) return 'low';
+  try {
+    const gpu = (navigator as { gpu?: { requestAdapter(): Promise<{ info?: { vendor?: string } } | null> } }).gpu;
+    // No WebGPU: an older browser or graphics chip, which draws the game the slower way.
+    if (!gpu) return 'medium';
+    const adapter = await gpu.requestAdapter();
+    if (!adapter) return 'medium';
+    if (/intel/i.test(adapter.info?.vendor ?? '')) return 'medium';
+  } catch { /* nothing can be found out: begin as usual */ }
+  return 'high';
 }
 
 export function keepQuality(level: Quality, by: 'player' | 'game'): void {

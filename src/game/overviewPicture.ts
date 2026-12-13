@@ -2,17 +2,17 @@
 // district painted on it: land cover, then paths, sidewalks and streets.
 import * as THREE from 'three/webgpu';
 import type { Materials } from './materials.ts';
+import { pictures } from './pictures.ts';
 import type { Overview, OverviewStreet } from './types.ts';
-
-const WIDTH = 4096;
 
 export interface CoverGrid { cols: number; rows: number; cell: number; data: Uint8Array }
 
 export function paintOverview(overview: Overview, cover: CoverGrid, colors: Materials['averages'], anisotropy: number): THREE.CanvasTexture {
   const [x0, y0, x1, y1] = overview.extent;
-  const scale = WIDTH / (x1 - x0);
+  // (Less wide at the lowest quality level: see pictures.ts.)
+  const width = pictures.farGround, scale = width / (x1 - x0);
   const canvas = document.createElement('canvas');
-  canvas.width = WIDTH;
+  canvas.width = width;
   canvas.height = Math.round((y1 - y0) * scale);
   const ctx = canvas.getContext('2d')!;
   // Map metres to pixels with north at the top.
@@ -90,5 +90,7 @@ export function paintOverview(overview: Overview, cover: CoverGrid, colors: Mate
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = anisotropy;
+  // Once the graphics card has the picture the drawing is not needed again: 40 MB where the browser keeps it in the page's memory.
+  tex.onUpdate = () => { tex.onUpdate = null; canvas.width = canvas.height = 0; };
   return tex;
 }

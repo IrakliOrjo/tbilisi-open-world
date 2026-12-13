@@ -18,6 +18,7 @@ import { buildRig } from './rig.ts';
 import type { Rig } from './rig.ts';
 import { retargeter } from './retarget.ts';
 import { dress } from './skin.ts';
+import { fitPictures } from '../pictures.ts';
 
 export const CHARACTERS = '/characters';
 /** The character whose animations are lent to others. */
@@ -84,6 +85,7 @@ async function loadFile(url: string): Promise<Loaded> {
   try {
     if (kind === 'glb' || kind === 'gltf') {
       const g = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data, dir);
+      await fitPictures(g.scene);
       return { scene: g.scene, clips: g.animations };
     }
     if (kind === 'fbx') {

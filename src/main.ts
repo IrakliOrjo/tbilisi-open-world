@@ -19,7 +19,8 @@ import { Router } from './game/route.ts';
 import { Words } from './game/words.ts';
 import { Shop } from './game/shop.ts';
 import { Smoke } from './game/smoke.ts';
-import { QUALITIES, QUALITY, keepQuality, readQuality } from './game/quality.ts';
+import { QUALITIES, QUALITY, guessQuality, keepQuality, readQuality } from './game/quality.ts';
+import { pictures } from './game/pictures.ts';
 import type { Quality } from './game/quality.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
 import { CAR_PAINTS, CAR_SHAPES } from './game/cars.ts';
@@ -66,7 +67,9 @@ async function start(): Promise<void> {
 
   // How costly a picture to draw (quality.ts): what was chosen, or kept from an earlier visit; high until the frame rate says otherwise.
   const chosen = readQuality(params);
-  let quality = chosen.level, look = QUALITY[quality];
+  // A first visit: the level is guessed from the computer (a lighter one where the graphics chip is the processor's own).
+  let quality = chosen.by === 'nobody' ? await guessQuality() : chosen.level, look = QUALITY[quality];
+  Object.assign(pictures, look.pictures);
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
   renderer.setPixelRatio(look.pixels(window.devicePixelRatio));

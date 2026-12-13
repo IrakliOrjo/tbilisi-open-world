@@ -10,6 +10,7 @@ import { HANDLING, handlingFor } from './vehicle.ts';
 import type { Handling } from './vehicle.ts';
 import { sitHeight } from './glass.ts';
 import type { Glass } from './glass.ts';
+import { fitPictures } from './pictures.ts';
 
 export const VEHICLES = '/vehicles';
 
@@ -92,6 +93,7 @@ async function loadVehicle(id: string, body: number): Promise<VehicleModel> {
   const shell = part('body');
   const material = shell.material as THREE.MeshStandardMaterial, map = material.map ?? null, shine = material.roughnessMap ?? null, bumps = material.normalMap ?? null;
   if (map) map.anisotropy = 4;
+  await fitPictures([map, shine, bumps]);
   return { id, body, config, shell: shell.geometry, left: part('wheel-left').geometry, right: part('wheel-right').geometry, map, shine, bumps };
 }
 
