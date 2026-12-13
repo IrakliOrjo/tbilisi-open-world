@@ -37,6 +37,8 @@ import { Router } from './game/route.ts';
 import { Words } from './game/words.ts';
 import { Shop } from './game/shop.ts';
 import { Smoke } from './game/smoke.ts';
+import { QUALITIES, QUALITY, keepQuality, readQuality } from './game/quality.ts';
+import type { Quality } from './game/quality.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
 import { CAR_PAINTS, CAR_SHAPES, POLICE_PAINT } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
@@ -90,12 +92,15 @@ async function start(): Promise<void> {
   msg.hidden = false;
   msg.textContent = 'Loading…';
 
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
+  // How costly a picture to draw (quality.ts): what was chosen, or kept from an earlier visit; high until the frame rate says otherwise.
+  const chosen = readQuality(params);
+  let quality = chosen.level, look = QUALITY[quality];
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(look.pixels(window.devicePixelRatio));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.62;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = look.shadows !== null;
   const anisotropy = Math.min(8, renderer.getMaxAnisotropy());
 
   const scene = new THREE.Scene();
@@ -103,7 +108,7 @@ async function start(): Promise<void> {
   const [physics, materials, player] = await Promise.all([Physics.create(), loadMaterials(anisotropy), loadPlayer(params.get('character'))]);
   const world = await World.load(districtId, scene, physics, materials, anisotropy);
   const manifest = world.manifest;
-  const atmosphere = new Atmosphere(scene, manifest.origin.lat);
+  const atmosphere = new Atmosphere(scene, manifest.origin.lat, look.shadows);
   // What the cars made from model files reflect (the G-Class): a street at the time of day.
   const streetEnvironment = world.life.cars.hasModels ? new StreetEnvironment(renderer, atmosphere) : null;
   if (streetEnvironment) world.life.cars.setEnvironment(streetEnvironment.texture);
@@ -150,7 +155,41 @@ async function start(): Promise<void> {
   // In play the sliders are a small panel on the right, shown with the key help (H).
   const soundPanel = Object.assign(document.createElement('div'), { id: 'sound-panel', className: 'panel' });
   soundPanel.append(soundControls(sound));
+  // Under the sliders: the picture's quality. Choosing one keeps it and loads the page again (smoothed edges and shadows are set up once).
+  const qualityRow = Object.assign(document.createElement('label'), { className: 'quality-row', textContent: 'Graphics ' });
+  const qualitySelect = document.createElement('select');
+  for (const q of QUALITIES) qualitySelect.append(Object.assign(document.createElement('option'), { value: q, textContent: q[0].toUpperCase() + q.slice(1), selected: q === quality }));
+  qualitySelect.addEventListener('change', () => { keepQuality(qualitySelect.value as Quality, 'player'); location.reload(); });
+  // (The keys of the game must not change the choice while the list has the keyboard.)
+  qualitySelect.addEventListener('keydown', (e) => e.preventDefault());
+  qualityRow.append(qualitySelect);
+  soundPanel.append(qualityRow);
   document.body.append(soundPanel);
+  const qualityNote = Object.assign(document.createElement('div'), { id: 'quality-note', className: 'panel', hidden: true });
+  document.body.append(qualityNote);
+  /**
+   * The game lowers the quality by itself, one level at a time, when the picture stays under SLOW frames a second for
+   * two counts of COUNT seconds in a row (in play, on loaded ground, the page in view), unless the player or the
+   * address chose the level. What can change in play changes at once: the picture points and the crowd, and at the
+   * lowest level the shadows; the rest (smoothed edges, lighter shadows) from the next visit, since the level is kept.
+   */
+  const autoQuality = { on: chosen.by === 'nobody' || chosen.by === 'game', slow: 27, count: 6, time: 0, frames: 0, strikes: 0, rest: 10, lowered: 0 };
+  const lower = (): void => {
+    const next = QUALITIES[QUALITIES.indexOf(quality) + 1];
+    if (!next) return;
+    quality = next;
+    look = QUALITY[next];
+    keepQuality(next, 'game');
+    autoQuality.lowered++;
+    renderer.setPixelRatio(look.pixels(window.devicePixelRatio));
+    resize();
+    amounts.traffic = asked.traffic * look.crowd; amounts.people = asked.people * look.crowd; amounts.dogs = asked.dogs * look.crowd;
+    if (!look.shadows) atmosphere.sun.castShadow = false;
+    qualitySelect.value = next;
+    qualityNote.textContent = `The picture was slow: graphics set to ${next}. Change it with H.`;
+    qualityNote.hidden = false;
+    setTimeout(() => { qualityNote.hidden = true; }, 8000);
+  };
   if (params.has('t')) atmosphere.setTime(Number(params.get('t')));
   // F steps through normal, 4× and 10× speed, for looking over the map quickly. ?speed=6 sets any value.
   const SPEEDS = [1, 4, 10];
@@ -163,7 +202,10 @@ async function start(): Promise<void> {
   const pistol = new Pistol(scene, physics, character, follow);
   // People and traffic. ?traffic=0&people=0 turns them off; other numbers scale them (0.5 half, 2 double).
   const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
-  const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, { traffic: amount('traffic'), people: amount('people'), dogs: amount('dogs') }) : null;
+  const asked = { traffic: amount('traffic'), people: amount('people'), dogs: amount('dogs') };
+  /** What the population is given: what the address asks for, thinned by the quality (it reads these as it goes, so they can change in play). */
+  const amounts = { traffic: asked.traffic * look.crowd, people: asked.people * look.crowd, dogs: asked.dogs * look.crowd };
+  const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, amounts) : null;
   /** The real cars there are (the one driven and those left about), for the smoke and the bullets (step 11.4). */
   const realCars = (): Vehicle[] => (driving.car ? [driving.car, ...driving.left] : driving.left);
   const smoke = new Smoke(scene);
@@ -1307,13 +1349,13 @@ async function start(): Promise<void> {
   /** The number keys: the manifest's views, then the places of the story. */
   const views = [...manifest.places, ...STORY_PLACES];
 
-  const resize = (): void => {
+  function resize(): void {
     const w = window.innerWidth, h = window.innerHeight;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     atmosphere.resize();
-  };
+  }
   window.addEventListener('resize', resize);
   resize();
 
@@ -1348,7 +1390,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { props, yardGate, sound, carSound, streetSound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { quality: { auto: autoQuality, lower, get level() { return quality; } }, props, yardGate, sound, carSound, streetSound, missions, missionCars, cast, scenes, hero, phone, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, pistol, fists, health, heat, police, kakha, testFight, testCar, testThrees, money, actions, minimap, markers, router, words, shop, save: { begin, keep, saveAt, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -1546,6 +1588,20 @@ async function start(): Promise<void> {
       aimEl.classList.toggle('cross', pistol.drawn);
     }
 
+    // The frame rate over a longer count, for lowering the quality (see `autoQuality`). Real time, not the game's: a slow frame is cut short there.
+    if (autoQuality.on && playing && !waiting && !document.hidden) {
+      const real = timer.getDelta();
+      if (autoQuality.rest > 0) autoQuality.rest -= real;
+      else {
+        autoQuality.time += real;
+        autoQuality.frames++;
+        if (autoQuality.time >= autoQuality.count) {
+          autoQuality.strikes = autoQuality.frames / autoQuality.time < autoQuality.slow ? autoQuality.strikes + 1 : 0;
+          autoQuality.time = autoQuality.frames = 0;
+          if (autoQuality.strikes >= 2) { autoQuality.strikes = 0; autoQuality.rest = 4; lower(); }
+        }
+      }
+    } else { autoQuality.time = autoQuality.frames = 0; }
     frames++;
     fpsTime += dt;
     hudTime += dt;
@@ -1562,7 +1618,7 @@ async function start(): Promise<void> {
       if (debug) spotEl.textContent = `x ${Math.round(p.x)}, y ${Math.round(-p.z)} · facing ${Math.round((((follow.heading * 180) / Math.PI) % 360 + 360) % 360)}°`;
       const info = renderer.info.render;
       const hh = Math.floor(atmosphere.hours), mm = String(Math.round((atmosphere.hours - hh) * 60)).padStart(2, '0');
-      if (debug) perfEl.textContent = `${fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.buses} buses, ${population.counts.walkers} people, ${population.counts.dogs} dogs` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
+      if (debug) perfEl.textContent = `${fps.toFixed(0)} fps · ${quality} · ${(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL'} · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.buses} buses, ${population.counts.walkers} people, ${population.counts.dogs} dogs` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
     }
   });
 }
