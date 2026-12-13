@@ -4,6 +4,7 @@
 // are painted onto one picture, and all its boards are drawn from that.
 import * as THREE from 'three/webgpu';
 import { attribute, userData } from 'three/tsl';
+import { forget } from './forget.ts';
 import { lit, nightAmount } from './light.ts';
 import type { TileProps } from './types.ts';
 
@@ -122,6 +123,7 @@ export function makeBoards(boards: Board[], anisotropy: number): THREE.Mesh | nu
 }
 
 export function disposeBoards(mesh: THREE.Mesh): void {
+  forget(mesh);
   mesh.geometry.dispose();
   (mesh.userData.picture as THREE.Texture).dispose();
 }

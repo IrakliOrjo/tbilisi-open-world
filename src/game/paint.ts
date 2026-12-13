@@ -3,6 +3,7 @@
 // stretches of a tile share a picture) and shown just in front of the wall.
 import * as THREE from 'three/webgpu';
 import { texture } from 'three/tsl';
+import { forget } from './forget.ts';
 import { lit } from './light.ts';
 import type { PaintPiece, WallPaint } from './types.ts';
 
@@ -256,6 +257,7 @@ export function makePaint(list: WallPaint[], anisotropy: number): THREE.Mesh | n
 }
 
 export function disposePaint(mesh: THREE.Mesh): void {
+  forget(mesh);
   mesh.geometry.dispose();
   (mesh.material as THREE.Material).dispose();
   (mesh.userData.picture as THREE.Texture).dispose();

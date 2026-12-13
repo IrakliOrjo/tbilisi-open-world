@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Heightfield } from '../shared/heightfield.ts';
+import { forget } from './forget.ts';
 import type { Materials } from './materials.ts';
 import { Nav } from './nav.ts';
 import { paintOverview } from './overviewPicture.ts';
@@ -344,6 +345,7 @@ export class World {
     if (tile.group) {
       this.scene.remove(tile.group);
       tile.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      forget(tile.group);
     }
     this.tiles.delete(tile.id);
   }

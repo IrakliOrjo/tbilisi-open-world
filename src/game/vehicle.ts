@@ -8,6 +8,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
 import type { CarShape } from './cars.ts';
+import { forget } from './forget.ts';
 import type { Physics } from './physics.ts';
 
 export interface DriveInput {
@@ -476,5 +477,6 @@ export class Vehicle {
     this.physics.world.removeVehicleController(this.controller);
     this.physics.world.removeRigidBody(this.body);
     this.object.removeFromParent();
+    forget(this.object);
   }
 }
