@@ -20,6 +20,13 @@ const EXIT_SPEED = 2.5;
 /** Cars the player has driven and left, and cars of the traffic that were knocked out of it or left by their drivers, are kept, up to this many. */
 const KEPT = 12;
 const CAMERA = { distance: 7.6, eye: 1.45 };
+/**
+ * Step T1: the driver's feet. A key is all or nothing, a foot is not: the accelerator key alone is a calm city pedal
+ * (`calm` of the whole), pressed over `press` of a second per unit and let go faster; it eases off between the two
+ * `fade` speeds (m/s), so the car settles near 80 km/h. With the run key held it goes to the floor. The brake key
+ * starts as a light touch (`touch`) and grows to the whole brake while held.
+ */
+const FEET = { calm: 0.7, press: 1.0, release: 4, fade: [16.7, 25], least: 0.05, touch: 0.3, squeeze: 0.9 };
 const smooth = (v: number): number => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); };
 
 /** Distance from a point to the outline of a car seen from above. */
@@ -58,6 +65,9 @@ export class Driving {
   private readonly safe = [0, 0, 0, 0];
   private safeIn = 0;
   private lookIn = 0;
+  /** How far down the accelerator and the brake are, 0 to 1. */
+  private gas = 0;
+  private brakeFoot = 0;
 
   constructor(scene: THREE.Scene, physics: Physics, world: World, character: Character, follow: FollowCamera) {
     this.scene = scene;
@@ -301,6 +311,27 @@ export class Driving {
     }
   }
 
+  /** What the keys make the feet do this frame (see FEET): the throttle the car is given, 1 to -1. */
+  private feet(dt: number, input: MoveInput, speed: number): number {
+    const F = FEET, f = Math.max(-1, Math.min(1, input.forward));
+    if (f > 0) {
+      this.brakeFoot = 0;
+      // Rolling backwards: the car brakes first, and that is not eased.
+      if (speed < -0.6) return f;
+      const fade = Math.max(F.least, Math.min(1, 1 - (speed - F.fade[0]) / (F.fade[1] - F.fade[0])));
+      const want = (input.run ? 1 : F.calm * fade) * f;
+      this.gas = want > this.gas ? Math.min(want, this.gas + F.press * dt) : Math.max(want, this.gas - F.release * dt);
+      return this.gas;
+    }
+    if (f < 0) {
+      this.gas = 0;
+      this.brakeFoot = this.brakeFoot === 0 ? F.touch : Math.min(1, this.brakeFoot + F.squeeze * dt);
+      return this.brakeFoot * f;
+    }
+    this.brakeFoot = 0;
+    return (this.gas = Math.max(0, this.gas - F.release * dt));
+  }
+
   private remember(car: Vehicle): void {
     const o = car.object.position;
     this.safe[0] = o.x; this.safe[1] = o.y; this.safe[2] = o.z; this.safe[3] = car.heading;
@@ -335,7 +366,8 @@ export class Driving {
   /** Moves the physics world on, with every real car driven or held by its brakes. */
   step(dt: number, input: MoveInput): void {
     const car = this.car;
-    const pedals = car && !car.parked ? { throttle: input.forward, steer: input.right, handbrake: input.jump } : null;
+    const pedals = car && !car.parked ? { throttle: this.feet(dt, input, car.speed), steer: input.right, handbrake: input.jump } : null;
+    if (!pedals) this.gas = this.brakeFoot = 0;
     for (const other of this.left) {
       const o = other.object.position;
       // A car that has come to rest, or whose ground has been unloaded, is fixed where it stands.

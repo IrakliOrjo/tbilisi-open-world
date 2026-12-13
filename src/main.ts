@@ -479,6 +479,9 @@ async function start(): Promise<void> {
   const debug = params.has('debug');
   $('spot').hidden = $('perf').hidden = !debug;
   const streetEl = $('street'), streetEnEl = $('street-en'), perfEl = $('perf'), spotEl = $('spot');
+  const limitEl = $('limit');
+  /** Step T1.4: the limit of the street the taxi is on, km/h (0: none known), looked up a few times a second and kept for a while through junctions and yards. */
+  let limit = 0, limitIn = 0, limitLost = 0;
   const promptEl = $('prompt'), speedEl = $('speed'), promptKey = $('prompt-key'), promptText = $('prompt-text');
   const actKey = $('act-key'), actText = $('act-text');
   let promptShown = '', carShown = '';
@@ -541,6 +544,14 @@ async function start(): Promise<void> {
     if (msg.hidden === waiting) msg.hidden = !waiting;
 
     // The line at the bottom: the speed while driving, and what G would do right now.
+    if (!car) limit = 0;
+    else if ((limitIn -= dt) <= 0 && world.nav) {
+      limitIn = 0.3;
+      const found = world.nav.limitAt(p.x, -p.z, p.y);
+      if (found > 0) { limit = Math.max(20, Math.round((found * 3.6) / 10) * 10); limitLost = 0; }
+      else if ((limitLost += 0.3) > 5) limit = 0;
+    }
+    const over = limit > 0 && driving.kmh > limit + 5;
     const speed = !car ? '' : car.faults.miles ? `${Math.round(driving.kmh * 0.621)} mph` : `${Math.round(driving.kmh)} km/h`;
     const offer = !driving.canToggle ? '' : driving.stage === 'foot' ? 'get in' : 'get out';
     // And what E would do here, if anything.
@@ -553,10 +564,13 @@ async function start(): Promise<void> {
     }
     const act = playing ? actions.at(p.x, -p.z, driving.stage === 'driving') : null;
     const doing = act && (driving.stage === 'foot' || (act.inCar && driving.stage === 'driving')) ? act.label : '';
-    const prompt = hudVisible && playing ? `${speed}|${offer}|${doing}` : '||';
+    const prompt = hudVisible && playing ? `${speed}|${offer}|${doing}|${limit}|${over}` : '||';
     if (prompt !== promptShown) {
       promptShown = prompt;
       promptEl.hidden = prompt === '||';
+      limitEl.hidden = !speed || !limit;
+      limitEl.textContent = String(limit);
+      speedEl.classList.toggle('over', over);
       speedEl.textContent = speed;
       speedEl.hidden = !speed;
       promptKey.hidden = promptText.hidden = !offer;

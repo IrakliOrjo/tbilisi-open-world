@@ -61,6 +61,8 @@ export interface Handling {
   frailty: number;
   /** Step S.4: what its engine sounds like (see carSound.ts). */
   engine: EngineKind;
+  /** Step T1.2: how hard the car slows by itself when the accelerator is let go, m/s² (a hybrid or electric car charging its battery). Left out: it only coasts. */
+  liftOff?: number;
 }
 
 /** The engines there are to hear: a small petrol four, a tired old one, a smooth six, a V8, and diesels of four and six. The taxi is a hybrid. */
@@ -73,8 +75,8 @@ export const HANDLINGS: Record<string, Handling> = {
   suv: { mass: 1900, centre: 0.46, drive: 4.3, topSpeed: 36, brake: 10.5, grip: 1.8, cornering: 7.8, stiffness: 34, relaxation: 3.4, driven: 'all', frailty: 0.85, engine: 'six' },
   /** The old boxy saloon: slow to get going, little grip, its tail driven: it slides. */
   'old-saloon': { mass: 1050, centre: 0.38, drive: 3.1, topSpeed: 33, brake: 8.5, grip: 1.45, cornering: 7.2, stiffness: 30, relaxation: 3.0, driven: 'rear', frailty: 1.15, engine: 'old4' },
-  /** The hybrid taxi: quick away from a light, soft on its springs. */
-  taxi: { mass: 1400, centre: 0.38, drive: 5.2, topSpeed: 37, brake: 11, grip: 1.8, cornering: 8.0, stiffness: 27, relaxation: 2.6, driven: 'front', frailty: 1, engine: 'hybrid' },
+  /** The hybrid taxi: an ordinary city car (step T1.1: 0 to 100 km/h in about 10 s with the pedal on the floor), soft on its springs; it slows when the pedal is let go. */
+  taxi: { mass: 1400, centre: 0.38, drive: 4.2, topSpeed: 42, brake: 11, grip: 1.8, cornering: 8.0, stiffness: 27, relaxation: 2.6, driven: 'front', frailty: 1, engine: 'hybrid', liftOff: 1.4 },
   /** The old German saloon: heavy and steady, its tail driven, a long way to the top. */
   german: { mass: 1450, centre: 0.38, drive: 4.2, topSpeed: 42, brake: 10.5, grip: 1.85, cornering: 8.2, stiffness: 33, relaxation: 3.4, driven: 'rear', frailty: 0.9, engine: 'six' },
   pickup: { mass: 2000, centre: 0.55, drive: 3.9, topSpeed: 35, brake: 9.5, grip: 1.65, cornering: 6.8, stiffness: 38, relaxation: 3.6, driven: 'all', frailty: 0.8, engine: 'v8' },
@@ -291,7 +293,8 @@ export class Vehicle {
       const wheelbase = this.shape.axles[1] - this.shape.axles[0];
       const limit = Math.min(T.lock, Math.atan((H.cornering * wheelbase) / Math.max(1, speed * speed)));
       wantSteer = Math.max(-1, Math.min(1, input.steer)) * limit;
-      if (t === 0 && !handbrake) brake = T.rolling + T.drag * speed * speed;
+      // Step T1.2: with the pedal let go a car that charges its battery slows as if braked lightly, fading out at a crawl.
+      if (t === 0 && !handbrake) brake = T.rolling + T.drag * speed * speed + (speed > 0 ? (H.liftOff ?? 0) * Math.min(1, fast / 4) : 0);
       // Standing with no pedal pressed: hold the car, so it does not creep down a hill.
       if (t === 0 && fast < 0.5) brake = H.brake;
     } else {
