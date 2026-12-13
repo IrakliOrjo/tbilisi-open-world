@@ -41,23 +41,6 @@ export const SOUNDS = {
   'refuse': { bus: 'phone', make: one(synth.refuse), volume: 0.25, priority: 8 },
   'objective': { bus: 'phone', make: one(synth.objective), volume: 0.3, priority: 7 },
 
-  // Step S.3: guns and fists. Recordings: the Free Firearm Sound Library and Kenney's Impact Sounds (both CC0).
-  'pistol-shot': { bus: 'effects', volume: 1, pitch: 0.03, near: 8, reach: 500, priority: 8, echo: 0.55 },
-  /** A shot from further than 40 m: the same pistol recorded from mid distance, less crack and more air. */
-  'pistol-shot-far': { bus: 'effects', volume: 0.9, pitch: 0.03, near: 8, reach: 500, priority: 7, echo: 0.7 },
-  'pistol-reload': { bus: 'effects', make: () => [synth.pistolReload(1), synth.pistolReload(2)], volume: 0.6, near: 1.5, reach: 25, priority: 6 },
-  'pistol-empty': { bus: 'effects', make: () => [synth.pistolEmpty(1), synth.pistolEmpty(2)], volume: 0.6, near: 1.5, reach: 15, priority: 6 },
-  'pistol-draw': { bus: 'effects', make: () => [synth.pistolDraw(1), synth.pistolDraw(2)], volume: 0.45, near: 1.5, reach: 12, priority: 5 },
-  'pistol-holster': { bus: 'effects', make: () => [synth.pistolHolster(1), synth.pistolHolster(2)], volume: 0.4, near: 1.5, reach: 12, priority: 5 },
-  'bullet-glass': { bus: 'effects', volume: 0.7, pitch: 0.08, near: 2, reach: 80, priority: 7, echo: 0.1 },
-  'bullet-metal': { bus: 'effects', volume: 0.7, pitch: 0.08, near: 2, reach: 80, priority: 7, echo: 0.1 },
-  'bullet-wall': { bus: 'effects', volume: 0.55, pitch: 0.1, near: 2, reach: 70, priority: 6, echo: 0.1 },
-  'bullet-body': { bus: 'effects', volume: 0.6, pitch: 0.08, near: 2, reach: 40, priority: 6 },
-  'punch-swing': { bus: 'effects', make: () => [synth.punchSwing(1), synth.punchSwing(2), synth.punchSwing(3)], volume: 0.35, pitch: 0.1, near: 1.5, reach: 15, priority: 5 },
-  'punch-hit': { bus: 'effects', volume: 0.75, pitch: 0.08, near: 2, reach: 40, priority: 7 },
-  /** Somebody hurt crying out: waits for recorded voices (yours, or friends'). */
-  'cry': { bus: 'effects', volume: 0.7, pitch: 0.06, near: 3, reach: 60, priority: 6 },
-
   // Step S.4: your car. Loops (engines, tyres, the horn) are played by carSound.ts, which sets their speed and volume every frame.
   /** Each engine at low and at high revs, made in code (synth.engineLoop); carSound.ts plays them faster or slower and blends the two. */
   'engine-petrol4-low': { bus: 'cars', make: () => [synth.engineLoop('petrol4', synth.ENGINE_REVS.petrol4[0])], near: 4, reach: 120 },

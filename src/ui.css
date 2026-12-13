@@ -31,14 +31,8 @@ canvas#view, canvas#map { position: fixed; inset: 0; width: 100%; height: 100%; 
   linear-gradient(#fff, #fff) top / 2px 7px no-repeat, linear-gradient(#fff, #fff) bottom / 2px 7px no-repeat,
   linear-gradient(#fff, #fff) left / 7px 2px no-repeat, linear-gradient(#fff, #fff) right / 7px 2px no-repeat;
   filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9)); }
-#ammo { right: 14px; bottom: 50px; font-size: 15px; }
-#ammo.empty { color: #b3261e; }
-/* The health bar (step 8.9), and the black the picture fades to when it runs out. */
-#health { position: fixed; right: 14px; bottom: 30px; width: 150px; height: 9px; border-radius: 5px; background: rgba(0, 0, 0, 0.55); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); overflow: hidden; pointer-events: none; }
-#health-fill { width: 100%; height: 100%; background: #4caf50; transition: width 0.2s; }
-#health-fill.low { background: #c62828; }
-/* The driven car's condition (step 11.4), above the health bar while driving. */
-#car-state { position: fixed; right: 14px; bottom: 46px; display: flex; align-items: center; gap: 7px; pointer-events: none; font: 600 11px/1 system-ui, sans-serif; color: rgba(255, 255, 255, 0.85); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+/* The driven car's condition (step 11.4). */
+#car-state { position: fixed; right: 14px; bottom: 30px; display: flex; align-items: center; gap: 7px; pointer-events: none; font: 600 11px/1 system-ui, sans-serif; color: rgba(255, 255, 255, 0.85); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
 #car-state[hidden] { display: none; }
 #car-state .bar { width: 112px; height: 7px; border-radius: 4px; background: rgba(0, 0, 0, 0.55); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); overflow: hidden; }
 #car-fill { width: 100%; height: 100%; background: #d9d9d9; transition: width 0.2s, background 0.3s; }
@@ -46,13 +40,6 @@ canvas#view, canvas#map { position: fixed; inset: 0; width: 100%; height: 100%; 
 #car-fill.bad { background: #c62828; }
 #car-note { color: #ffb4a8; }
 #car-note:empty { display: none; }
-/* Gizha's health (step 12.3), above the others while he is with you. */
-#friend-state { position: fixed; right: 14px; bottom: 46px; display: flex; align-items: center; gap: 7px; pointer-events: none; font: 600 11px/1 system-ui, sans-serif; color: rgba(255, 255, 255, 0.85); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
-#friend-state[hidden] { display: none; }
-#friend-state .bar { width: 112px; height: 7px; border-radius: 4px; background: rgba(0, 0, 0, 0.55); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); overflow: hidden; }
-#friend-fill { width: 100%; height: 100%; background: #6fb3ff; transition: width 0.2s; }
-#friend-fill.low { background: #c62828; }
-#friend-fill.out { background: #555; }
 /* Money (step 10.1): the sum, the debt under it, and a note for each payment that fades. */
 #money { position: fixed; top: 12px; right: 16px; text-align: right; pointer-events: none; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75), 0 0 1px rgba(0, 0, 0, 0.9); }
 #money .sum { font-size: 26px; font-weight: 700; letter-spacing: 0.5px; font-variant-numeric: tabular-nums; }
@@ -63,7 +50,6 @@ canvas#view, canvas#map { position: fixed; inset: 0; width: 100%; height: 100%; 
 #money .note.got .mono { color: #9be89f; }
 #money .note.lost .mono { color: #ffb4a8; }
 #money .note .why { margin-left: 8px; }
-#fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 5; }
 .title { font-weight: 600; font-size: 15px; }
 .tag { font-weight: 400; font-size: 11px; color: var(--dim); border: 1px solid #c5ccd3; border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: 1px; }
 .where { font-size: 14px; min-height: 1.5em; }
@@ -149,13 +135,6 @@ body.bare #meter, body.scene #meter { visibility: hidden; }
 #shop .note { margin: 8px 0 2px; font-size: 13px; }
 #shop .foot { margin-top: 6px; font-size: 11px; }
 
-/* Police heat (step 13.1): five marks above the minimap. */
-#heat { position: fixed; left: 16px; bottom: 214px; width: 190px; display: flex; justify-content: center; gap: 7px; pointer-events: none; }
-#heat[hidden] { display: none; }
-#heat i { width: 15px; height: 15px; border-radius: 3px; transform: rotate(45deg); background: rgba(0, 0, 0, 0.5); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4); }
-#heat i.on { background: #ff5a4d; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 8px rgba(255, 90, 77, 0.8); }
-#heat.calling i:not(.on) { animation: heat-call 0.7s steps(2, start) infinite; }
-@keyframes heat-call { to { background: rgba(255, 196, 77, 0.85); } }
 
 /* Scenes (step 15.5): black bars slide in, and everything but the words goes. */
 #bars i { position: fixed; left: 0; right: 0; height: 0; background: #000; transition: height 0.45s ease; pointer-events: none; z-index: 5; font: 500 12px system-ui, sans-serif; color: #ffffff66; text-align: right; line-height: 12vh; padding-right: 22px; box-sizing: border-box; overflow: hidden; }

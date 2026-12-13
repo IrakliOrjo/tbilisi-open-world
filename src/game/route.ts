@@ -128,6 +128,14 @@ export class Router {
     this.paths = new PointIndex(nav.paths, () => true);
   }
 
+  /** The point of the traffic lane nearest (x, y), map metres, and the way it runs there (radians clockwise from north); null when none is within `reach`. */
+  lane(x: number, y: number, reach = 60): { x: number; y: number; heading: number } | null {
+    const n = this.lanes.nearest(x, y, reach);
+    if (!n) return null;
+    const p = this.nav.lanes.at(n.line, n.s, { x: 0, y: 0, z: 0, dx: 0, dy: 0 });
+    return { x: p.x, y: p.y, heading: Math.atan2(p.dx, p.dy) };
+  }
+
   /**
    * The way from (x, y) to (tx, ty), map metres. `heading` (radians clockwise from north) is the way the car points:
    * lanes running that way are preferred at the start. Null when no street is near either end or they do not join.

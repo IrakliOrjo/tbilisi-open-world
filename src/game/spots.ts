@@ -1,21 +1,12 @@
-// Places of the story (Phase 10 onward) and the things the player can do at
-// them with E: sit on the bench and save, buy from a list. Spots are in map
+// Places of the game and the things the player can do at them with E: buy
+// from a list, stroke a dog. Spots are in map
 // metres (x east, y north) like the views in the manifest.
 
-export interface StoryPlace { id: string; name: string; x: number; y: number; heading: number }
+export interface Place { id: string; name: string; x: number; y: number; heading: number }
 
-/**
- * Picked on 7 Dec 2026 from the map, for the user to look over (number keys 7–9 jump there):
- * the courtyard is the treed yard off Abashidze with a row of iron garages on its west side; Tako's garage is
- * the yard behind Abashidze reached by the lane from the east; Vano parks at the end of Dariali Lane, where it meets
- * the park. (The road along the top of the park was the first choice, but no lane a car can take leads to it.)
- * On 12 Dec 2026 Vano's spot moved 6 m west, off the corner itself and into the dead end beside the park, to stand
- * behind the open boot of his car (vanoCar.ts), where no traffic passes.
- */
-export const STORY_PLACES: StoryPlace[] = [
-  { id: 'courtyard', name: 'Courtyard bench', x: -2960, y: 1646, heading: 270 },
-  { id: 'tako', name: "Tako's garage", x: -2728, y: 1640, heading: 270 },
-  { id: 'vano', name: "Vano's car boot", x: -4016.1, y: 1653.4, heading: 262 },
+/** The garage is the yard behind Abashidze reached by the lane from the east (picked on 7 Dec 2026 from the map). */
+export const PLACES: Place[] = [
+  { id: 'garage', name: 'Garage', x: -2728, y: 1640, heading: 270 },
 ];
 
 /**
@@ -25,15 +16,9 @@ export const STORY_PLACES: StoryPlace[] = [
  */
 export const BOMBORA = { x: -2981, y: 1636, heading: 80, yard: 28, looks: 7 + 8 * 1 + 64 };
 
-/**
- * Mission 1: the parking space in the yard that somebody keeps with a chair, beside the car that always stands there
- * (picked on 10 Dec 2026 from above). A car is to stand on the spot facing `heading`; the chair stands at its head.
- */
-export const CHAIR_SPACE = { x: -2978.6, y: 1636, heading: 8, chairAhead: 3.1 };
-
-export function storyPlace(id: string): StoryPlace {
-  const p = STORY_PLACES.find((s) => s.id === id);
-  if (!p) throw new Error(`No story place "${id}"`);
+export function placeNamed(id: string): Place {
+  const p = PLACES.find((s) => s.id === id);
+  if (!p) throw new Error(`No place "${id}"`);
   return p;
 }
 

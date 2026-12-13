@@ -23,7 +23,6 @@ import type { Character } from './character.ts';
 import { listAnimals } from './animal.ts';
 import { Crowd } from './crowd.ts';
 import type { Figure } from './figure/load.ts';
-import { FIGHTER_ROOM, OUT as FIGHTER_OUT } from './fightSim.ts';
 import { gap } from './driving.ts';
 import type { Driving } from './driving.ts';
 import { randomStream } from './instancing.ts';
@@ -101,14 +100,6 @@ export class Population {
   private readonly catPacks: (Pack | null)[] = [];
   /** The dogs and cats standing or lying still, for the people to step round. */
   private readonly stillAnimals: { x: number; y: number; z: number }[] = [];
-  /** Set by the game: the people in a fight (step 12.1), map metres; cars stop for them as for the player, and go round those down. */
-  fighters: () => readonly { x: number; y: number; state: number; riding?: boolean }[] = () => [];
-  /** Set by the game each frame: where the player's raised pistol points (radians clockwise from north), or null. */
-  pistolRaised: number | null = null;
-  /** The story's people standing about (set by the game): the people of the street step round them as round a still dog. */
-  bystanders: readonly { x: number; y: number; z: number }[] = [];
-  /** A scene is playing (set by the game each frame). */
-  staged = false;
   /** Is this spot (map metres) where somebody could appear without the player seeing it happen? Kept up to date each frame (step 13.2: the patrols). */
   outOfSight: (x: number, y: number) => boolean = () => false;
   private readonly blood: Blood;
@@ -232,7 +223,6 @@ export class Population {
     // Nobody drives over someone lying in the road.
     // Nor over a driver who has left a car in the road and is still running for the sidewalk.
     // They wait for such a driver; they do not set out to go round one, as they do round a body.
-    for (const f of this.fighters()) if (!f.riding) obstacles.push(f.state === FIGHTER_OUT ? { x: f.x, y: f.y, r: 0.7, vx: 0, vy: 0 } : { x: f.x, y: f.y, r: FIGHTER_ROOM, vx: 0, vy: 0, brief: true });
     const bystanders: Obstacle[] = [];
     if (people) for (const w of people.walkers) {
       if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
@@ -271,7 +261,6 @@ export class Population {
     if (people) {
       people.player = onFoot ? { x: px, y: py } : null;
       people.hazards = hazards;
-      people.threat = onFoot && this.pistolRaised !== null ? { x: px, y: py, heading: this.pistolRaised } : null;
       const hidden = unseen(80);
       people.populate(px, py, Math.round(WALKERS * peopleShare * this.options.people), peopleShare, (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 10);
       people.update(dt);
@@ -282,7 +271,7 @@ export class Population {
     const strays = this.strays;
     if (strays && this.pack) {
       // (While a scene plays the dogs take no notice of the player: one following goes home, out of the shots.)
-      strays.player = onFoot && !this.staged ? { x: px, y: py, z: p.y } : null;
+      strays.player = onFoot ? { x: px, y: py, z: p.y } : null;
       strays.dangers = hazards;
       const hidden = unseen(80);
       strays.populate(px, py, Math.round(DOGS * this.options.dogs), (x, y) => hidden(x, y) && ready(x, y), first ? 3000 : 6);
@@ -303,7 +292,6 @@ export class Population {
     this.stillAnimals.length = 0;
     if (strays) for (const d of strays.still) this.stillAnimals.push(d);
     if (cats) for (const d of cats.still) this.stillAnimals.push(d);
-    for (const b of this.bystanders) this.stillAnimals.push(b);
     this.first = false;
   }
 

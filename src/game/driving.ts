@@ -1,11 +1,7 @@
-// Phase 6: getting into a parked car, driving it, and getting out.
-//
-// Parked cars are drawn thousands at a time and cannot move. The one the
-// player walks up to is swapped, on the spot, for a real car with its own
-// physics (vehicle.ts); the swap cannot be seen. A car that has been driven
-// stays a real car wherever it is left, so it can be taken again.
+// Getting into the player's own car (the taxi), driving it, and getting out.
+// Nobody else's car can be taken: the cars parked along the streets and those
+// of the traffic are not the player's.
 import * as THREE from 'three/webgpu';
-import { CAR_SHAPES } from './cars.ts';
 import type { Character, MoveInput } from './character.ts';
 import { tuckLegs } from './figure/humanoid.ts';
 import { Figure } from './figure/load.ts';
@@ -42,16 +38,6 @@ export class Driving {
   readonly left: Vehicle[] = [];
   /** True when a car is within reach on foot, or the car is slow enough to get out of. */
   canToggle = false;
-  /**
-   * Set by the game (step 8.7): is a car of the traffic standing within `reach` of the point `p`? With `make` it is
-   * taken out of the traffic and handed over as a real car, its driver getting out.
-   */
-  traffic: ((p: THREE.Vector3, reach: number, make: boolean) => Vehicle | boolean) | null = null;
-  /** Set by the game (step 12.5): the player is getting in at the wheel of this car; whoever sits there must make room. */
-  boarding: ((car: Vehicle) => void) | null = null;
-  /** Set by the game (step 13.1): the player is getting into a car they have not driven before; `jacked` when its driver was in it. */
-  taken: ((car: Vehicle, jacked: boolean) => void) | null = null;
-  private jacked = false;
   private readonly scene: THREE.Scene;
   private readonly physics: Physics;
   private readonly world: World;
@@ -98,41 +84,26 @@ export class Driving {
     else if (this.stage === 'driving') this.getOut();
   }
 
-  /** The car to take from where the player stands: one left earlier, or a parked one made real. Null when none is in reach. */
-  private pick(make: boolean): Vehicle | true | null {
+  /** The player's own car within reach of where they stand (nobody else's can be taken), or null. */
+  private pick(): Vehicle | null {
     const p = this.character.position;
     let best: Vehicle | null = null, bestGap = REACH;
     for (const car of this.left) {
+      if (!car.owned) continue;
       const o = car.object.position, g = gap(p.x, p.z, o.x, o.z, car.heading, car.shape.halfWidth, car.shape.halfLength);
       if (g < bestGap && Math.abs(o.y - p.y) < 2 && car.upright > 0.5) { best = car; bestGap = g; }
     }
-    if (best) return best;
-    const stopped = this.traffic?.(p, REACH, make);
-    if (stopped) { this.jacked = make; return stopped; }
-    const cars = this.world.life.cars, parked = cars.nearest(p.x, p.z, REACH + 2.4);
-    if (!parked || Math.abs(parked.ground - p.y) > 2) return null;
-    const shape = CAR_SHAPES[parked.body] ?? CAR_SHAPES[0];
-    if (gap(p.x, p.z, parked.x, -parked.y, parked.heading, shape.halfWidth, shape.halfLength) > REACH) return null;
-    if (!make) return true;
-    this.world.life.takeCar(parked);
-    const car = new Vehicle(this.physics, cars.makeLive(parked.body, parked.paint, parked.plate), shape, parked.body,
-      parked.x, parked.ground + 0.02, -parked.y, parked.heading, parked.pitch);
-    this.scene.add(car.object);
-    return car;
+    return best;
   }
 
   private getIn(): void {
-    this.jacked = false;
-    const car = this.pick(true);
-    if (!(car instanceof Vehicle)) return;
-    if (!car.owned) this.taken?.(car, this.jacked);
-    car.owned = true;
+    const car = this.pick();
+    if (!car) return;
     const i = this.left.indexOf(car);
     if (i >= 0) this.left.splice(i, 1);
     this.car = car;
     car.parked = true;
     car.abandoned = false;
-    this.boarding?.(car);
     car.setMoving(true);
     const c = this.character, p = c.position;
     c.setCarried(true);
@@ -208,7 +179,6 @@ export class Driving {
     car.owned = true;
     car.abandoned = false;
     this.car = car;
-    this.boarding?.(car);
     car.setMoving(true);
     car.parked = false;
     this.character.setCarried(true);
@@ -268,7 +238,7 @@ export class Driving {
       // Looking for a car within reach is not needed every frame.
       if ((this.lookIn -= dt) <= 0) {
         this.lookIn = 0.2;
-        this.canToggle = this.pick(false) !== null;
+        this.canToggle = this.pick() !== null;
       }
     } else if (car && this.stage === 'in') {
       this.canToggle = false;
