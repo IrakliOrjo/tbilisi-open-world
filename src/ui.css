@@ -177,3 +177,9 @@ body.scene #sound-panel { visibility: hidden; }
 #bigmap-hint { position: absolute; right: 14px; bottom: 12px; padding: 5px 9px; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12px; pointer-events: none; }
 body.scene #bigmap { visibility: hidden; }
 #bigmap-hint kbd { color: #1c2733; }
+
+/* The picture's quality: the row under the sound sliders, and the note when the game lowers it by itself. */
+#sound-panel .quality-row { display: block; margin-top: 8px; font-size: 13px; }
+#sound-panel .quality-row select { margin-left: 6px; font: inherit; }
+#quality-note { top: 14px; left: 50%; transform: translateX(-50%); font-size: 14px; white-space: nowrap; }
+body.scene #quality-note { visibility: hidden; }

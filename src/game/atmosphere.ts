@@ -6,7 +6,6 @@ import { facadeLight } from './facade.ts';
 import { nightAmount } from './light.ts';
 
 const RAD = Math.PI / 180;
-const SHADOW_DISTANCE = 320; // metres from the camera that get shadows
 
 export class Atmosphere {
   readonly sun = new THREE.DirectionalLight(0xffffff, 3);
@@ -17,10 +16,11 @@ export class Atmosphere {
   private readonly sky = new SkyMesh();
   private readonly scene: THREE.Scene;
   private readonly latitude: number;
-  private readonly csm: CSMShadowNode;
+  private readonly csm: CSMShadowNode | null = null;
   private readonly fog = new THREE.Fog(0xc9d6e2, 300, 9000);
 
-  constructor(scene: THREE.Scene, latitude: number) {
+  /** `shadows`: the size of each shadow picture, how many of them at growing distance, and how many metres from the camera get shadows; null for no shadows (see quality.ts). */
+  constructor(scene: THREE.Scene, latitude: number, shadows: { size: number; cascades: number; distance: number } | null = { size: 2048, cascades: 3, distance: 320 }) {
     this.scene = scene;
     this.latitude = latitude;
     this.sky.scale.setScalar(9000);
@@ -32,16 +32,18 @@ export class Atmosphere {
     scene.fog = this.fog;
 
     const sun = this.sun;
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 1600;
-    sun.shadow.bias = -0.00015;
-    sun.shadow.normalBias = 0.04;
-    // Three shadow maps at increasing distance, so shadows are sharp near the player.
-    this.csm = new CSMShadowNode(sun, { cascades: 3, maxFar: SHADOW_DISTANCE, mode: 'practical', lightMargin: 500 });
-    this.csm.fade = true;
-    sun.shadow.shadowNode = this.csm;
+    if (shadows) {
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(shadows.size, shadows.size);
+      sun.shadow.camera.near = 1;
+      sun.shadow.camera.far = 1600;
+      sun.shadow.bias = -0.00015;
+      sun.shadow.normalBias = 0.04;
+      // Shadow maps at increasing distance, so shadows are sharp near the player.
+      this.csm = new CSMShadowNode(sun, { cascades: shadows.cascades, maxFar: shadows.distance, mode: 'practical', lightMargin: 500 });
+      this.csm.fade = true;
+      sun.shadow.shadowNode = this.csm;
+    }
     this.setTime(this.hours);
   }
 
@@ -94,7 +96,7 @@ export class Atmosphere {
 
   /** Call when the view changes shape. */
   resize(): void {
-    if (this.csm.camera) this.csm.updateFrustums();
+    if (this.csm?.camera) this.csm.updateFrustums();
   }
 
   dispose(): void {
