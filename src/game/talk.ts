@@ -19,7 +19,7 @@ const PACE = { first: 5, least: 1.6, most: 5, answer: 10, turn: 0.4 };
 const CHANCE = 1;
 /** Remarks: braking harder than this (m/s²) for this long (s); this many km/h over the limit for this long; a knock taking this much off the car; and the rest between two remarks, s. */
 const REMARK = { brake: 7.5, brakeFor: 0.2, over: 20, overFor: 3, knock: 0.01, rest: 14 };
-/** The tip: a lari for each point of good mood, up to this many. */
+/** The tip: a lari for each point of good mood, up to this many (times what the driver's standing makes of it: rides.tipRate). */
 const TIP_MOST = 3;
 /**
  * The rating a passenger gives at the end, out of five stars. A ride or the wait for the taxi counts as too long when
@@ -335,7 +335,8 @@ export class Talk {
     this.keep();
     const last = story ? (this.finished ? story.end : story.cut) : undefined;
     if (last) void this.line(who.first, last, this.finished ? story?.endVoice : story?.cutVoice); else this.say('bye');
-    const tip = Math.min(TIP_MOST, Math.max(0, this.mood));
+    // (Step S3.3: a top driver's tips are bigger. To the half lari.)
+    const tip = Math.round(Math.min(TIP_MOST, Math.max(0, this.mood)) * this.rides.tipRate * 2) / 2;
     if (tip > 0) this.rides.tip(tip, `${who.name} left a tip of ${lari(tip)}.`);
     this.rate();
     this.who = null;

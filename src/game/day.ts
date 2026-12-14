@@ -10,7 +10,7 @@
 // row the owner takes the car back and the driver starts again from day 1.
 import { lari } from './money.ts';
 import type { Money } from './money.ts';
-import { COMMISSION } from './rides.ts';
+import { COMMISSION, STANDING } from './rides.ts';
 import type { Rides, Trip } from './rides.ts';
 import type { Words } from './words.ts';
 
@@ -92,6 +92,7 @@ export class Day {
     this.words = words;
     this.money = money;
     this.from = this.now();
+    rides.onBlocked = () => this.block();
     this.screen = Object.assign(document.createElement('div'), { id: 'day', className: 'panel', hidden: true });
     document.body.append(this.screen);
   }
@@ -194,6 +195,13 @@ export class Day {
     if ((this.pause -= dt) <= 0) this.end();
   }
 
+  /** Step S3.3: the app has blocked the account for the rest of the day: the shift is over now (the day's screen follows as after any shift). */
+  block(): void {
+    if (this.showing || this.left <= 0) return;
+    this.left = 0;
+    this.rides.closed = true;
+  }
+
   /** Ends the day now and shows its screen (also for the checks). */
   end(): void {
     if (this.showing) return;
@@ -218,6 +226,7 @@ export class Day {
       this.onRestart?.();
       // (The rides of the days before are no longer "today's".)
       for (const t of this.rides.history) delete t.day;
+      this.rides.reinstate();
       this.restore(undefined);
       this.words.message('Taxi', 'A new lease, a new start. Day 1: your shift has begun.');
       this.onChange?.();
@@ -231,6 +240,8 @@ export class Day {
     this.screen.hidden = true;
     this.rides.closed = false;
     this.rides.day = this.number;
+    // (Step S3.3: an account blocked yesterday is open again, and the day's rating is counted from there.)
+    this.rides.reinstate();
     this.from = this.now();
     this.costs = {};
     this.times = {};
@@ -278,6 +289,7 @@ export class Day {
       d.append(el('label', `${label} · ${t.name}`), el('stars', `${'★'.repeat(t.stars!)}${'☆'.repeat(5 - t.stars!)}${t.review ? ` “${t.review}”` : ''}`));
       return d;
     };
+    if (R.blocked) rows.push(el('warn', `The app blocked your account for the rest of the day: your rating fell under ★ ${STANDING.block.toFixed(1)}. Tomorrow you drive on probation, from ★ ${STANDING.probation.toFixed(1)}.`));
     const { best, worst } = this.reviews;
     if (best) rows.push(review(worst ? 'Best review' : 'Review of the day', best));
     if (worst) rows.push(review('Worst review', worst));

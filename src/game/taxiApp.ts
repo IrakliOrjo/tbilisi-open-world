@@ -4,7 +4,7 @@
 import { clock } from './day.ts';
 import type { Day } from './day.ts';
 import { lari } from './money.ts';
-import { COMMISSION } from './rides.ts';
+import { ACCEPT, COMMISSION, STANDING } from './rides.ts';
 import type { Rides } from './rides.ts';
 
 /** The app has no name yet (the user will choose one). */
@@ -43,23 +43,25 @@ export class TaxiApp {
   /** Call every frame. `visible`: in play, with the screen's panels showing. */
   update(visible: boolean): void {
     const R = this.rides, D = this.day, shift = !D ? '' : D.over ? `Day ${D.number} · shift over` : `Day ${D.number} · ${clock(D.left)} left`;
-    const mark = !visible ? '' : `${R.online && !R.closed ? 'on' : 'off'} ${R.rating.toFixed(1)} ${shift}`;
+    const paused = R.paused > 0 && !R.closed && R.online ? clock(R.paused) : '';
+    const mark = !visible ? '' : `${R.online && !R.closed && !paused ? 'on' : 'off'} ${R.rating.toFixed(1)} ${shift} ${R.blocked ? 'b' : ''}${paused}`;
     if (mark !== this.markShown) {
       this.markShown = mark;
       this.mark.hidden = !mark;
       this.mark.className = `panel ${mark.split(' ')[0]}`;
-      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), R.closed ? 'Closed ' : R.online ? 'Online ' : 'Offline ', Object.assign(document.createElement('span'), { className: 'rating', textContent: `★ ${R.rating.toFixed(1)} ` }), ...(shift ? [Object.assign(document.createElement('span'), { className: 'shift', textContent: `· ${shift} ` })] : []), Object.assign(document.createElement('kbd'), { textContent: 'O' }));
+      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), R.blocked ? 'Blocked ' : R.closed ? 'Closed ' : !R.online ? 'Offline ' : paused ? `Paused ${paused} ` : 'Online ', Object.assign(document.createElement('span'), { className: 'rating', textContent: `★ ${R.rating.toFixed(1)} ` }), ...(shift ? [Object.assign(document.createElement('span'), { className: 'shift', textContent: `· ${shift} ` })] : []), Object.assign(document.createElement('kbd'), { textContent: 'O' }));
     }
     // A request needs the room.
     if (!visible || R.stage === 'request') { if (!this.screen.hidden) this.screen.hidden = true; return; }
     // (The time left is part of what the screen shows: it is written again each second.)
     const G = D?.goal ?? null;
-    const stamp = R.changed * 1000 + (D ? Math.ceil(D.left) : 0) + (G ? Math.floor(G.have) * 1e7 + (G.owned ? 5e6 : 0) : 0);
+    const stamp = R.changed * 1000 + (D ? Math.ceil(D.left) : 0) + Math.ceil(R.paused) * 7919 + (G ? Math.floor(G.have) * 1e7 + (G.owned ? 5e6 : 0) : 0);
     if (this.screen.hidden || this.shown === stamp) return;
     this.shown = stamp;
     const el = (tag: string, cls: string, text = ''): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
     const line = (label: string, value: string): HTMLElement => { const d = el('div', 'line', label); d.append(el('span', 'side', value)); return d; };
-    const T = R.totals, asked = R.taken + R.declined + R.missed;
+    const T = R.totals, share = R.acceptance, standing = R.standing;
+    const stands = { top: 'Top driver: Comfort requests, bigger tips', good: R.ratings.length < STANDING.topAfter ? `Good · top driver from ★ ${STANDING.top.toFixed(1)}, after ${STANDING.topAfter} ratings` : share !== null && share < ACCEPT.warn ? `Good · top driver takes ${Math.round(ACCEPT.warn * 100)}% of requests` : `Good · top driver from ★ ${STANDING.top.toFixed(1)}`, warned: `Warning · blocked under ★ ${STANDING.block.toFixed(1)}`, blocked: 'Blocked until tomorrow' }[standing];
     const list = el('div', 'list');
     for (const t of R.history.slice(0, 8)) {
       const what = t.end === 'paid' ? `+${lari(t.net + (t.tip ?? 0))}` : t.end === 'no-show' ? `no-show +${lari(t.net)}` : t.end === 'cancelled' ? 'cancelled' : 'left unpaid';
@@ -89,13 +91,15 @@ export class TaxiApp {
       el('div', 'head', APP_NAME),
       ...(D ? [line(`Day ${D.number}`, D.over ? 'shift over' : `${clock(D.left)} of the shift left`)] : []),
       line('Your rating', R.ratings.length ? `★ ${R.rating.toFixed(2)} · ${R.ratings.length} rating${R.ratings.length > 1 ? 's' : ''}` : '★ 5.00 · no ratings yet'),
+      Object.assign(el('div', `standing ${standing}`, stands)),
       line('Rides finished', String(T.rides)),
       line('Passengers paid', lari(T.gross)),
       line(`The app kept (${Math.round(COMMISSION * 100)}%)`, lari(T.commission)),
       line('Tips', lari(T.tips ?? 0)),
       line('You earned', lari(T.net)),
       ...goal,
-      line('Requests taken', asked ? `${Math.round((R.taken / asked) * 100)}% of ${asked}` : 'none yet'),
+      line('Requests taken', R.answers.length ? `${Math.round((R.answers.filter(Boolean).length / R.answers.length) * 100)}% of the last ${R.answers.length}` : 'none yet'),
+      ...(R.paused > 0 ? [line('Requests paused', clock(R.paused))] : []),
       line('Cancelled by you', String(R.cancelled)),
       el('div', 'sub', 'Last rides'),
       list,
