@@ -263,6 +263,29 @@ async function start(): Promise<void> {
     walkers: () => population?.people?.walkers ?? [],
     player: () => ({ x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' }),
   }, markers, words, money, driving, () => taxi) : null;
+  if (rides) rides.heard = (what) => { sound.play(what === 'request' ? 'phone-ring' : 'click'); };
+  /**
+   * The driver stays with the taxi: on foot they can go no further than this from it (metres). Walking on is not
+   * stopped dead: the part of each step that leads away is taken off, so they slide along the edge.
+   */
+  const LEASH = 20;
+  const leashNote = Object.assign(document.createElement('div'), { id: 'leash-note', className: 'panel', textContent: 'Stay with your taxi', hidden: true });
+  document.body.append(leashNote);
+  const leash = (): void => {
+    let near = true;
+    if (taxi && driving.stage === 'foot') {
+      const p = character.position, o = taxi.object.position, ox = p.x - o.x, oz = p.z - o.z, d = Math.hypot(ox, oz);
+      near = d < LEASH - 2;
+      if (d > LEASH) {
+        // The step the keys ask for, in the world (as character.ts works it out), less what leads away from the taxi.
+        const sin = Math.sin(follow.heading), cos = Math.cos(follow.heading);
+        let wx = sin * input.forward + cos * input.right, wz = -cos * input.forward + sin * input.right;
+        const out = (wx * ox + wz * oz) / d;
+        if (out > 0) { wx -= (out * ox) / d; wz -= (out * oz) / d; input.forward = sin * wx - cos * wz; input.right = cos * wx + sin * wz; }
+      }
+    }
+    if (leashNote.hidden !== near) leashNote.hidden = near;
+  };
 
   // ---------------------------------------------------------------- the taxi
   /** The player's own car: the only one they can drive. */
@@ -468,6 +491,7 @@ async function start(): Promise<void> {
       if (a && (driving.stage === 'foot' || (a.inCar && driving.stage === 'driving'))) { shopAt.copy(character.position); a.act(); }
       else void identify();
     }
+    if (rides?.key(e)) return;
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
     if (e.code === 'KeyP' && !e.repeat) words.togglePhone();
     if (e.code === 'Enter' && !e.repeat) words.skip();
@@ -584,6 +608,7 @@ async function start(): Promise<void> {
     population?.update(dt, camera);
     kiosks.update();
     sculptures.update();
+    leash();
     rides?.update(dt);
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);

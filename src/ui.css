@@ -187,3 +187,14 @@ body.scene #quality-note { visibility: hidden; }
 /* Step T2: the taxi's meter, under the money. */
 #fare { top: 64px; right: 12px; font-size: 15px; white-space: nowrap; }
 body.scene #fare { visibility: hidden; }
+
+/* Step T3.2: a request for a ride, at the right above the middle, and the note at the end of the driver's leash. */
+#request { right: 12px; top: 110px; width: 270px; font-size: 14px; line-height: 1.5; }
+#request .side { float: right; opacity: 0.75; margin-left: 10px; }
+#request .head { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.75; }
+#request .who { font-size: 17px; font-weight: 700; margin: 2px 0 4px; }
+#request .who .side { font-size: 13px; font-weight: 400; color: #f2c14e; opacity: 1; margin-top: 4px; }
+#request .pay { font-weight: 700; margin-top: 4px; }
+#request .keys { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(128, 128, 128, 0.35); }
+#leash-note { bottom: 60px; left: 50%; transform: translateX(-50%); font-size: 14px; white-space: nowrap; }
+body.scene #request, body.scene #leash-note { visibility: hidden; }
