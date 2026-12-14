@@ -43,7 +43,7 @@ export const COMMISSION = 0.2;
  * never come; how long the driver is asked to wait (s, counted while the taxi stands within `near` metres of the
  * mark); what the app pays for a wait that ends with nobody (lari, no commission); and when a late one comes out (s).
  */
-const LATE = { comes: 0.1, never: 0.05, wait: 45, near: 40, fee: 2, after: [8, 28] };
+const LATE = { comes: 0.1, never: 0.05, wait: 20, near: 40, fee: 2, after: [4, 12] };
 /** Cancelling a ride already taken: X twice within this many seconds. */
 const CONFIRM = 3;
 const KEPT = 'taxi.app';
