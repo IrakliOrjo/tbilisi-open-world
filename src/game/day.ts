@@ -14,6 +14,9 @@
 //
 // Step S4.3: on some days it rains for a few hours (decided in the morning, and said then): more people ask, and
 // the road is slippery.
+//
+// Step S4.4: each day has an earnings goal: what the rides bring (after the app's share, with tips) reaching it, the
+// app pays a small bonus at once.
 import type { Career } from './career.ts';
 import { SHIFT, WEEKDAYS, demandAt, hhmm, nextChange, weekdayOf } from './demand.ts';
 import type { Demand } from './demand.ts';
@@ -43,6 +46,12 @@ export const LEASE = { fee: 40, unpaidDays: 2 };
  */
 export const CAR_PRICE = 1200;
 /**
+ * Step S4.4: the day's goal: what the driver must earn in the day, lari (the fares after the app's share, tips, and
+ * what the app pays for a wait), and the bonus the app pays when it is reached. A day is meant to earn 100 to 150 ₾,
+ * so the goal is a good day, not an ordinary one. (A first guess.)
+ */
+export const GOAL = { earn: 120, bonus: 15 };
+/**
  * Step S4.3: the weather: the share of days on which it rains, from which day on (the first is dry), how many hours
  * of the town's clock the rain lasts (between the two), and the hours between which it may begin. (A first guess.)
  */
@@ -65,6 +74,8 @@ export interface DayState {
   owned?: boolean;
   /** Step S4.3: the hours of the town's clock between which it rains today (after midnight counted on from 24); none on a dry day. */
   rain?: { from: number; to: number } | null;
+  /** Step S4.4: the bonus paid today for reaching the day's goal, lari (none yet: 0). */
+  bonus?: number;
 }
 
 interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number; xp?: number }
@@ -108,6 +119,8 @@ export class Day {
   /** Step S4.3: when it rains today (hours of the town's clock, on from 24 after midnight), if it does; and whether it was raining a moment ago. */
   rain: { from: number; to: number } | null = null;
   private wet = false;
+  /** Step S4.4: the bonus paid today for reaching the day's goal, lari (0: not reached yet). */
+  bonus = 0;
 
   constructor(rides: Rides, words: Words, money: Money, career: Career | null = null) {
     this.career = career;
@@ -191,7 +204,7 @@ export class Day {
   }
 
   get state(): DayState {
-    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, times: this.times, unpaid: this.unpaid, settled: this.showing, owned: this.owned, rain: this.rain };
+    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, times: this.times, unpaid: this.unpaid, settled: this.showing, owned: this.owned, rain: this.rain, bonus: this.bonus };
   }
 
   /** The app's sums and the rating at this moment. */
@@ -211,11 +224,26 @@ export class Day {
    * The day's sums so far, lari: what passengers paid, the app's share, tips, anything else the app paid (a fee for
    * a passenger who never came), what the driver earned in all, the costs in all, and what is left.
    */
-  get sums(): { rides: number; gross: number; commission: number; tips: number; fees: number; earned: number; costs: number; left: number } {
+  get sums(): { rides: number; gross: number; commission: number; tips: number; fees: number; earned: number; bonus: number; costs: number; left: number } {
     const a = this.from, b = this.now(), r = (n: number): number => Math.round(n * 100) / 100;
     const gross = r(b.gross - a.gross), commission = r(b.commission - a.commission), tips = r(b.tips - a.tips), earned = r(b.net - a.net);
     const costs = r(Object.values(this.costs).reduce((s, c) => s + c, 0));
-    return { rides: b.rides - a.rides, gross, commission, tips, fees: r(earned - (gross - commission) - tips), earned, costs, left: r(earned - costs) };
+    return { rides: b.rides - a.rides, gross, commission, tips, fees: r(earned - (gross - commission) - tips), earned, bonus: this.bonus, costs, left: r(earned + this.bonus - costs) };
+  }
+
+  /** Step S4.4: the day's goal: what has been earned towards it, what it is, the bonus, and whether it has been reached. */
+  get target(): { have: number; of: number; bonus: number; done: boolean } {
+    return { have: Math.min(GOAL.earn, Math.max(0, this.sums.earned)), of: GOAL.earn, bonus: GOAL.bonus, done: this.bonus > 0 };
+  }
+
+  /** The goal reached: the app pays the bonus, once a day. */
+  private reward(): void {
+    if (this.bonus > 0 || this.sums.earned < GOAL.earn) return;
+    this.bonus = GOAL.bonus;
+    this.money.pay(GOAL.bonus, 'Daily goal bonus');
+    this.words.message('Taxi', `Daily goal reached: you have earned ${lari(GOAL.earn)} today. The app pays you a bonus of ${lari(GOAL.bonus)}.`);
+    this.rides.changed++;
+    this.onChange?.();
   }
 
   /** Step S1.6: the savings goal: what the driver has towards the car's price, and whether it can be bought now (not while something is owed). */
@@ -251,6 +279,7 @@ export class Day {
     this.called = '';
     this.rain = s?.rain && typeof s.rain.from === 'number' && typeof s.rain.to === 'number' ? { from: s.rain.from, to: s.rain.to } : null;
     this.wet = this.raining;
+    this.bonus = Math.max(0, s?.bonus ?? 0);
     this.pause = PAUSE;
     this.showing = false;
     this.screen.hidden = true;
@@ -269,6 +298,7 @@ export class Day {
   /** Call every frame of play. */
   update(dt: number): void {
     if (this.showing) return;
+    this.reward();
     const R = this.rides, busy = R.stage !== 'free' && R.stage !== 'request';
     if (this.left > 0) {
       this.left = Math.max(0, this.left - dt);
@@ -300,6 +330,7 @@ export class Day {
     this.left = 0;
     this.rides.closed = true;
     this.showing = true;
+    this.reward();
     // Old debt first, then today's fee; what the money does not cover is owed.
     this.money.settle('Debt paid');
     if (!this.owned) this.money.charge(LEASE.fee, 'Lease');
@@ -337,6 +368,7 @@ export class Day {
     this.from = this.now();
     this.costs = {};
     this.times = {};
+    this.bonus = 0;
     this.called = '';
     this.forecast();
     this.wet = this.raining;
@@ -360,6 +392,8 @@ export class Day {
     if (S.tips) rows.push(line('Tips', `+${lari(S.tips)}`));
     if (S.fees > 0.005) rows.push(line('Paid by the app for waiting', `+${lari(S.fees)}`));
     rows.push(line('You earned', lari(S.earned)));
+    // Step S4.4: the day's goal: the bonus, or how far off it was.
+    rows.push(S.bonus ? line(`Daily goal of ${lari(GOAL.earn)} reached: bonus`, `+${lari(S.bonus)}`) : line(`Daily goal of ${lari(GOAL.earn)}`, `${lari(Math.max(0, Math.round((GOAL.earn - S.earned) * 100) / 100))} short`, 'line cost'));
     const costs = Object.entries(this.costs);
     rows.push(el('sub', 'Costs'));
     // (Step S2.4: the fines are costs like the others, each kind on its line with how many there were.)

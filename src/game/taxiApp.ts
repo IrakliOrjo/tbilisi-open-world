@@ -98,6 +98,14 @@ export class TaxiApp {
       }
       goal.push(box);
     }
+    // Step S4.4: the day's goal: how far today's earnings have got, and the bonus for reaching it.
+    const today: HTMLElement[] = [];
+    if (D && !D.over) {
+      const t = D.target, box = el('div', 'goal today'), bar = el('div', 'bar');
+      bar.append(Object.assign(el('div', ''), { style: `width: ${Math.round((t.have / t.of) * 100)}%` }));
+      box.append(line("Today's goal", `${lari(Math.floor(t.have))} of ${lari(t.of)}`), bar, el('div', 'how', t.done ? `Reached: the app paid a bonus of ${lari(t.bonus)}.` : `Earn it today and the app pays a bonus of ${lari(t.bonus)}.`));
+      today.push(box);
+    }
     // Step S3.4: the level, and how far it is to the next.
     const level: HTMLElement[] = [];
     const C = this.career;
@@ -143,6 +151,7 @@ export class TaxiApp {
       line(`The app kept (now ${Math.round(R.terms.commission * 100)}%)`, lari(T.commission)),
       line('Tips', lari(T.tips ?? 0)),
       line('You earned', lari(T.net)),
+      ...today,
       ...goal,
       line('Requests taken', R.answers.length ? `${Math.round((R.answers.filter(Boolean).length / R.answers.length) * 100)}% of the last ${R.answers.length}` : 'none yet'),
       ...(R.paused > 0 ? [line('Requests paused', clock(R.paused))] : []),

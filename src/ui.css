@@ -293,6 +293,9 @@ body.scene #battery { visibility: hidden; }
 #app .goal .bar { height: 7px; margin: 4px 0; border-radius: 4px; background: rgba(0, 0, 0, 0.12); overflow: hidden; }
 #app .goal .bar div { height: 100%; background: #3ecf6a; }
 #app .goal .how { font-size: 12px; opacity: 0.8; }
+/* Step S4.4: the day's goal, above the car's. */
+#app .goal.today { margin-bottom: 0; border-bottom: 0; }
+#app .goal.today .bar div { background: #e0a84f; }
 
 /* Phase S2: the flash of a camera that has caught the taxi. */
 #flash { position: fixed; inset: 0; z-index: 5; background: #fff; opacity: 0; pointer-events: none; }
