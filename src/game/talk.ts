@@ -2,6 +2,7 @@
 // conversation in which the driver can answer with the number keys), remarks on hard braking, speeding and knocks,
 // and says goodbye. What they made of it all (their mood) becomes a small tip. Subtitles only: no voices yet.
 import { lari } from './money.ts';
+import { TOWN_SPEED } from './rides.ts';
 import type { Rides } from './rides.ts';
 import { MANNER, REACTIONS, STORIES } from './stories/index.ts';
 import type { Manner, Moment } from './stories/index.ts';
@@ -19,6 +20,22 @@ const CHANCE = 1;
 const REMARK = { brake: 7.5, brakeFor: 0.2, over: 20, overFor: 3, knock: 0.01, rest: 14 };
 /** The tip: a lari for each point of good mood, up to this many. */
 const TIP_MOST = 3;
+/**
+ * The rating a passenger gives at the end, out of five stars. A ride or the wait for the taxi counts as too long when
+ * it took more than `slow` times what the way should take in town, and `grace` seconds more. What they write: one or
+ * two of the worst things, in their order here; or, after a faultless ride, a kind word from a few of them.
+ */
+const RATING = { slow: 1.7, grace: 40, late: 2, lateGrace: 45, kind: 0.4 };
+const REVIEWS = {
+  knock: ['Hit another car with me inside.', 'We crashed. Never again.', 'Bumped into something on the way.'],
+  fast: ['Drives far too fast.', 'Speeding the whole way.', 'Felt unsafe, too fast.'],
+  brake: ['Brakes hard, not a smooth ride.', 'Jerky driving.'],
+  slow: ['Took far too long.', 'Slow. I was late.'],
+  late: ['Waited a long time for the car.', 'The driver was slow to arrive.'],
+  kind: ['Smooth ride.', 'Polite driver, clean car.', 'Quick and calm.', 'Would ride again.'],
+  chat: ['Good conversation.', 'Nice driver, good to talk to.'],
+};
+
 /** Where what passengers were told and answered is kept in the browser, and how often a regular who could ask for this driver does. */
 const KEPT = 'taxi.talk', REGULAR = 0.6;
 
@@ -61,6 +78,12 @@ export class Talk {
   private before = 0;
   private hooked: Vehicle | null = null;
   private knocked = false;
+  /** This ride, for the rating: what the passenger remarked on and how often, how long the taxi took to come, and what the ride and the wait should take, s. */
+  private seen = { brake: 0, fast: 0, knock: 0 };
+  private came = 0;
+  private fair = { ride: 0, wait: 0 };
+  /** For the checks: the last rating given, and why. */
+  last: { stars: number; review: string; why: string[] } | null = null;
 
   constructor(rides: Rides, words: Words, taxi: () => Vehicle | null, limit: () => number) {
     this.rides = rides;
@@ -105,8 +128,10 @@ export class Talk {
       taxi.onDamage = (amount, cause) => { was?.(amount, cause); if (cause === 'crash' && amount > REMARK.knock) this.knocked = true; };
       this.hooked = taxi;
     }
+    if (R.stage === 'pickup' && R.waitLeft <= 0) this.came += dt;
     if (R.stage !== this.stage) {
       const from = this.stage;
+      if (R.stage === 'pickup') this.came = 0;
       this.stage = R.stage;
       if (R.stage === 'riding' && R.request) this.begin(R.request.id, R.request.name, R.request.ka);
       else if (from === 'riding') this.stop();
@@ -165,6 +190,9 @@ export class Talk {
     this.manner = MANNER[id] ?? 'adult';
     this.mood = 0;
     this.finished = false;
+    this.seen = { brake: 0, fast: 0, knock: 0 };
+    const q = this.rides.request;
+    this.fair = { ride: (q?.trip ?? 0) / TOWN_SPEED, wait: (q?.away ?? 0) / TOWN_SPEED };
     this.rest = 6;
     this.say('hello');
     // A story that goes on from an earlier one is for the passenger who told that one, and comes before any other.
@@ -275,6 +303,7 @@ export class Talk {
     this.rest = REMARK.rest;
     this.braking = this.over = 0;
     this.mood--;
+    this.seen[what]++;
     this.say(what);
   }
 
@@ -288,7 +317,28 @@ export class Talk {
     if (last) void this.line(who.first, last, this.finished ? story?.endVoice : story?.cutVoice); else this.say('bye');
     const tip = Math.min(TIP_MOST, Math.max(0, this.mood));
     if (tip > 0) this.rides.tip(tip, `${who.name} left a tip of ${lari(tip)}.`);
+    this.rate();
     this.who = null;
     this.story = null;
+  }
+
+  /** The stars and the words the passenger leaves on the app. */
+  private rate(): void {
+    const S = this.seen, why: string[] = [];
+    let stars = 5;
+    if (S.knock) { stars -= S.knock > 1 ? 3 : 2; why.push('knock'); }
+    if (S.fast) { stars -= S.fast > 2 ? 2 : 1; why.push('fast'); }
+    // (One hard stop can be anybody's fault.)
+    if (S.brake > 1) { stars -= S.brake > 3 ? 2 : 1; why.push('brake'); }
+    if (this.fair.ride > 0 && this.rides.seconds > this.fair.ride * RATING.slow + RATING.grace) { stars--; why.push('slow'); }
+    if (this.came > this.fair.wait * RATING.late + RATING.lateGrace) { stars--; why.push('late'); }
+    // Somebody who enjoyed the talk forgives one thing.
+    if (stars < 5 && this.mood + S.brake + S.fast + S.knock > 0) stars++;
+    stars = Math.max(1, Math.min(5, stars));
+    const pick = (list: string[]): string => list[Math.floor(Math.random() * list.length)];
+    const liked = this.mood > 0 && this.story;
+    const review = why.length ? why.slice(0, 2).map((w) => pick(REVIEWS[w as keyof typeof REVIEWS])).join(' ') : Math.random() < RATING.kind || liked ? pick(liked ? REVIEWS.chat : REVIEWS.kind) : '';
+    this.last = { stars, review, why };
+    this.rides.rate(stars, review);
   }
 }

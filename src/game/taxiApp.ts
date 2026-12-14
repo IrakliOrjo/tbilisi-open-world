@@ -36,12 +36,12 @@ export class TaxiApp {
 
   /** Call every frame. `visible`: in play, with the screen's panels showing. */
   update(visible: boolean): void {
-    const R = this.rides, mark = !visible ? '' : R.online ? 'on' : 'off';
+    const R = this.rides, mark = !visible ? '' : `${R.online ? 'on' : 'off'} ${R.rating.toFixed(1)}`;
     if (mark !== this.markShown) {
       this.markShown = mark;
       this.mark.hidden = !mark;
-      this.mark.className = `panel ${mark}`;
-      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), mark === 'on' ? 'Online ' : 'Offline ', Object.assign(document.createElement('kbd'), { textContent: 'O' }));
+      this.mark.className = `panel ${mark.split(' ')[0]}`;
+      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), R.online ? 'Online ' : 'Offline ', Object.assign(document.createElement('span'), { className: 'rating', textContent: `★ ${R.rating.toFixed(1)} ` }), Object.assign(document.createElement('kbd'), { textContent: 'O' }));
     }
     // A request needs the room.
     if (!visible || R.stage === 'request') { if (!this.screen.hidden) this.screen.hidden = true; return; }
@@ -55,11 +55,13 @@ export class TaxiApp {
       const what = t.end === 'paid' ? `+${lari(t.net + (t.tip ?? 0))}` : t.end === 'no-show' ? `no-show +${lari(t.net)}` : t.end === 'cancelled' ? 'cancelled' : 'left unpaid';
       const row = el('div', `trip ${t.end}`, t.name);
       row.append(el('span', 'side', what), el('div', 'way', `${t.from} → ${t.to}${t.metres ? ` · ${(t.metres / 1000).toFixed(1)} km` : ''}`));
+      if (t.stars) row.append(el('div', `stars${t.stars < 4 ? ' low' : ''}`, `${'★'.repeat(t.stars)}${'☆'.repeat(5 - t.stars)}${t.review ? ` “${t.review}”` : ''}`));
       list.append(row);
     }
     if (!R.history.length) list.append(el('div', 'empty', 'No rides yet.'));
     this.screen.replaceChildren(
       el('div', 'head', APP_NAME),
+      line('Your rating', R.ratings.length ? `★ ${R.rating.toFixed(2)} · ${R.ratings.length} rating${R.ratings.length > 1 ? 's' : ''}` : '★ 5.00 · no ratings yet'),
       line('Rides finished', String(T.rides)),
       line('Passengers paid', lari(T.gross)),
       line(`The app kept (${Math.round(COMMISSION * 100)}%)`, lari(T.commission)),

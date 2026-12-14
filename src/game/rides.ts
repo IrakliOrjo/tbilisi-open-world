@@ -60,14 +60,19 @@ export interface Trip {
   net: number;
   /** A tip on top, lari. */
   tip?: number;
+  /** What the passenger gave the driver, 1 to 5 stars, and what they wrote, if anything. */
+  stars?: number;
+  review?: string;
   /** How it ended: paid in full; the passenger never came (the app's fee); the driver cancelled; the passenger gave up or was left. */
   end: 'paid' | 'no-show' | 'cancelled' | 'lost';
 }
 
+/** The driver's rating is the mean of this many ratings, the newest. */
+const RATED = 40;
 /** A request stays on the screen this long, s. */
 const ANSWER = 15;
 /** What the fare is guessed from before the ride: the speed a ride through town averages, m/s. */
-const TOWN_SPEED = 6;
+export const TOWN_SPEED = 6;
 
 /** First names for each of the people of the street (passersby.ts), as the app writes them and as the talk does (talk.ts); and the letters a surname is cut to. */
 const NAMES: Record<string, [string, string][]> = {
@@ -403,6 +408,24 @@ export class Rides {
   /** Set by the talk: the regular passenger who would ask for this driver now, if there is one (and the dice say so). */
   regular: (() => { id: string; name: string; ka: string; rating: number; rides: number } | null) | null = null;
 
+  /** The stars passengers have given, newest first (the last RATED of them), and the driver's rating: their mean (5 before anybody has rated). */
+  ratings: number[] = [];
+  get rating(): number {
+    return this.ratings.length ? this.ratings.reduce((a, b) => a + b, 0) / this.ratings.length : 5;
+  }
+
+  /** The passenger of the last ride rates the driver (talk.ts decides what for). */
+  rate(stars: number, review: string): void {
+    const last = this.history[0];
+    if (last?.end !== 'paid') return;
+    last.stars = stars;
+    if (review) last.review = review;
+    this.ratings.unshift(stars);
+    this.ratings.length = Math.min(this.ratings.length, RATED);
+    this.words.message('Taxi', `${last.name} rated you ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}${review ? `: “${review}”` : '.'}`);
+    this.keep();
+  }
+
   /** Step T8.2: a tip on top of the last ride's fare (the app takes nothing of it). */
   tip(amount: number, why: string): void {
     this.money.pay(amount, 'Tip');
@@ -473,16 +496,17 @@ export class Rides {
   private keep(): void {
     this.changed++;
     try {
-      localStorage.setItem(KEPT, JSON.stringify({ online: this.online, history: this.history, totals: this.totals, taken: this.taken, declined: this.declined, missed: this.missed, cancelled: this.cancelled, paid: this.paid, lost: this.lost }));
+      localStorage.setItem(KEPT, JSON.stringify({ online: this.online, history: this.history, totals: this.totals, ratings: this.ratings, taken: this.taken, declined: this.declined, missed: this.missed, cancelled: this.cancelled, paid: this.paid, lost: this.lost }));
     } catch { /* private browsing: it lasts for this visit */ }
   }
 
   private restore(): void {
     try {
-      const k = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as Partial<Pick<Rides, 'online' | 'history' | 'totals' | 'taken' | 'declined' | 'missed' | 'cancelled' | 'paid' | 'lost'>> | null;
+      const k = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as Partial<Pick<Rides, 'online' | 'history' | 'totals' | 'ratings' | 'taken' | 'declined' | 'missed' | 'cancelled' | 'paid' | 'lost'>> | null;
       if (!k || !Array.isArray(k.history) || !k.totals) return;
       this.online = k.online !== false;
       this.history = k.history;
+      if (Array.isArray(k.ratings)) this.ratings = k.ratings;
       this.totals = { ...this.totals, ...k.totals };
       this.taken = k.taken ?? 0; this.declined = k.declined ?? 0; this.missed = k.missed ?? 0; this.cancelled = k.cancelled ?? 0; this.paid = k.paid ?? 0; this.lost = k.lost ?? 0;
     } catch { /* nothing kept, or it cannot be read */ }
@@ -492,6 +516,7 @@ export class Rides {
   reset(): void {
     this.online = true;
     this.history = [];
+    this.ratings = [];
     this.totals = { rides: 0, gross: 0, commission: 0, net: 0, metres: 0 };
     this.taken = this.declined = this.missed = this.cancelled = this.paid = this.lost = 0;
     this.keep();

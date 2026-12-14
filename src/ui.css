@@ -213,6 +213,9 @@ body.scene #request, body.scene #leash-note { visibility: hidden; }
 #app .trip .side { color: #2e9e52; }
 #app .trip.cancelled .side, #app .trip.lost .side { color: #c0483c; }
 #app .trip .way { font-size: 12px; font-weight: 400; opacity: 0.75; line-height: 1.3; }
+#app .trip .stars { font-size: 12px; font-weight: 400; color: #c58a00; line-height: 1.35; }
+#app .trip .stars.low { color: #c0483c; }
+#app-mark .rating { opacity: 0.85; }
 #app .empty { opacity: 0.7; margin-top: 6px; }
 body.scene #app, body.scene #app-mark { visibility: hidden; }
 
