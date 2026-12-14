@@ -13,6 +13,7 @@ import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
 import { DOG_FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
 import { Sculptures } from './game/sculptures.ts';
+import { Ropeways } from './game/ropeway.ts';
 import { Money } from './game/money.ts';
 import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
@@ -437,6 +438,8 @@ async function start(): Promise<void> {
   const kiosks = new Kiosks(scene, physics, world);
   // Sculptures made in Meshy that the world file stands in the street (the Mziuri entrance).
   const sculptures = new Sculptures(scene, world, physics, streetEnvironment?.texture ?? null);
+  // The cable car from Vake Park up to Turtle Lake: its ropes, its tower and two cabins going to and fro.
+  const ropeways = new Ropeways(scene, world);
   for (const k of KIOSKS) {
     const at = counter(k);
     markers.add({ x: at.x, y: at.y, colour: '#ff8a3d', letter: 'F', low: true, flat: true });
@@ -595,7 +598,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -625,6 +628,7 @@ async function start(): Promise<void> {
     population?.update(dt, camera);
     kiosks.update();
     sculptures.update();
+    ropeways.update(dt);
     leash();
     rides?.update(dt);
     taxiApp?.update(playing && hudVisible);

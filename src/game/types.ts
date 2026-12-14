@@ -33,6 +33,11 @@ export interface Manifest {
    * stands, `width` and `depth` the solid box round it (none when 0).
    */
   models?: { model: string; x: number; y: number; heading: number; size: number; lift: number; width: number; depth: number }[];
+  /**
+   * Aerial tramways: two track ropes (flat x, y, height lists from the upper station down), the towers between the
+   * stations (ground height g, height h, heading along the line) and the seconds one trip takes.
+   */
+  ropeways?: { name: string; duration: number; tracks: number[][]; towers: { x: number; y: number; g: number; h: number; heading: number }[] }[];
   tiles: { ix: number; iy: number; triangles: number; minH: number; maxH: number }[];
 }
 

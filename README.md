@@ -117,6 +117,10 @@ copies that as one line of text. The top-left panel always shows your position.
 - `detailZones` in `districts/<id>/district.json` – places outside the district boundary that are still built at full
   detail: everything within `margin` metres of the listed OSM ways (Turtle Lake, its road and its cable car). A lake or big
   pond gets its shore levelled to one water height, a few metres below any road that runs beside it
+- Piers (`man_made=pier`) on a lake are built as timber decks on posts, railed where they stand over the water, and
+  an aerial tramway (`aerialway=cable_car`) whose line is built in detail gets its ropes, its towers (as tall as the
+  ropes need to clear the slope) and two cabins that shuttle to and fro in the game (`src/game/ropeway.ts`,
+  `game.ropeways.cabins`); trees under the ropes are cleared
 - `districts/<id>/overrides/buildings.json` – per OSM id (press `E` in the game to read it off a building):
   `material` (plaster, weathered, brick, panel, stone, ribbed, cladding), `facade: "glass"` for a glass
   office tower (its `color` is then the tint of the glass), `height` or `levels`, `archetype` (the kind of

@@ -33,6 +33,8 @@ import { bakeFurniture } from './lib/furniture.ts';
 import { findIslands } from './lib/islands.ts';
 import { loadLandmarks } from './lib/landmarks.ts';
 import { loadCafes } from './lib/cafes.ts';
+import { bakePier, lineOutline } from './lib/piers.ts';
+import { findRopeways } from './lib/ropeways.ts';
 import { buildNav } from './lib/nav.ts';
 import type { Solid } from './lib/furniture.ts';
 import type { Footprint } from './lib/features.ts';
@@ -42,6 +44,8 @@ import type { Pt, Ring } from '../src/shared/geom.ts';
 const CURB = 0.15; // kerb height, metres
 const CURB_WIDTH = 0.18;
 const CORNER_RADIUS = 2.5; // kerb radius at street corners
+/** Under a tramway's ropes: how far to each side a cabin swings, and how far below the rope its floor hangs (with room to spare). */
+const CABIN_ROOM = 6, CABIN_DROP = 7;
 const NEAR_MARGIN = 130; // detailed tiles extend this far beyond the district boundary
 const FAR_CELL = 16;
 const CHUNK = 4; // buildings are grouped into blocks of this many tiles a side
@@ -562,6 +566,24 @@ const underDeck = (x: number, y: number): boolean => decks.some((s) => {
   life.lamps = life.lamps.filter((l) => !underDeck(l.x, l.y));
   console.log(`under bridges: ${trees - life.trees.length} trees and ${lamps - life.lamps.length} lamps left out`);
 }
+// Aerial tramways whose whole line is built in detail (the one from Vake Park up to Turtle Lake). No tree stands
+// tall enough under the ropes to touch a passing cabin: the line runs through a cleared strip, as the real one does.
+const { ropeways, report: ropeReport } = findRopeways(osm, H, (p) => nearKeys.has(key(tileOf(p[0]), tileOf(p[1]))));
+for (const r of ropeReport) console.log(`aerial tramway ${r}`);
+{
+  const before = life.trees.length;
+  for (const r of ropeways) {
+    const pts: number[] = r.tracks.flat();
+    life.trees = life.trees.filter((t) => {
+      for (let i = 0; i < pts.length; i += 3) {
+        if (Math.abs(pts[i] - t.x) > CABIN_ROOM || Math.abs(pts[i + 1] - t.y) > CABIN_ROOM) continue;
+        if (Math.hypot(pts[i] - t.x, pts[i + 1] - t.y) < CABIN_ROOM && pts[i + 2] - CABIN_DROP < t.g + t.h) return false;
+      }
+      return true;
+    });
+  }
+  if (ropeways.length) console.log(`under the tramway ropes: ${before - life.trees.length} trees cleared`);
+}
 for (const c of cafes.signs) signClaims.push({ ...c, h: c.h + H(c.x, c.y) });
 if (cafes.report.length) console.log(`cafés: ${cafes.report.join('; ')}`);
 const keyAt = (x: number, y: number): string => key(tileOf(x), tileOf(y));
@@ -589,6 +611,23 @@ for (const item of life.furniture) {
   for (const s of solids) propsOf(k).solids.push(r2(s[0]), r2(s[1]), r2(s[2]), r2(s[3]), r2(s[4]), r2(s[5]), r3(s[6]));
   furnitureCount++;
 }
+// Timber piers on the lakes, from the map (an outline, or a line given a width).
+let pierCount = 0;
+for (const way of osm.ways.values()) {
+  if (way.tags?.man_made !== 'pier') continue;
+  const ring = osm.ring(way), line = ring ? null : osm.line(way);
+  const pts = ring ?? line!;
+  const lake = pts.length >= 2 ? lakes.find((l) => pts.some((q) => pointInRing(q, l.ring))) : undefined;
+  if (!lake) continue;
+  const outline = ring ?? lineOutline(line!, Number(way.tags.width) || 2.4);
+  const [cx, cy] = centroid(outline), k = keyAt(cx, cy);
+  if (!nearKeys.has(k)) continue;
+  const solids: Solid[] = [];
+  bakePier({ id: way.id, outline, water: lake.level, lake: lake.ring }, detailOf(k).detail, solids);
+  for (const s of solids) propsOf(k).solids.push(r2(s[0]), r2(s[1]), r2(s[2]), r2(s[3]), r2(s[4]), r2(s[5]), r3(s[6]));
+  pierCount++;
+}
+if (pierCount) console.log(`piers: ${pierCount}`);
 for (const s of landmarkSolids) {
   const k = keyAt(s[0], s[1]);
   if (nearKeys.has(k)) propsOf(k).solids.push(r2(s[0]), r2(s[1]), r2(s[2]), r2(s[3]), r2(s[4]), r2(s[5]), r3(s[6]));
@@ -1007,6 +1046,7 @@ const manifest = {
   models: life.furniture.filter((f) => f.kind === 'model' && f.model).map((f) => ({
     model: f.model!, x: r2(f.x), y: r2(f.y), heading: r3(f.heading), size: f.height ?? 2, lift: f.lift ?? 0, width: f.width ?? 0, depth: f.depth ?? 0,
   })),
+  ropeways: ropeways.length ? ropeways : undefined,
   tiles: manifestTiles,
 };
 writeFileSync(resolve(outDir, 'manifest.json'), JSON.stringify(manifest));
