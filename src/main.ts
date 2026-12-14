@@ -28,6 +28,7 @@ import { TaxiApp } from './game/taxiApp.ts';
 import { Day } from './game/day.ts';
 import { Battery } from './game/battery.ts';
 import { Rules } from './game/rules.ts';
+import { drawSpeedCameras } from './game/speedCameras.ts';
 import { Talk } from './game/talk.ts';
 import { STORIES } from './game/stories/index.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
@@ -323,7 +324,9 @@ async function start(): Promise<void> {
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
   if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
   // Phase S2: the rules of the road: red lights are watched, and the fine comes by message.
-  const rules = world.nav && population?.traffic ? new Rules(world.nav, words, money, () => population.traffic?.time ?? null, (x, y) => world.streets.nearest(x, y)?.nameEn ?? '') : null;
+  const rules = world.nav && population?.traffic ? new Rules(world.nav, words, money, () => population.traffic?.time ?? null, (x, y) => world.streets.nearest(x, y)?.nameEn ?? '', (x, y) => world.groundState(x, -y) !== 'none') : null;
+  // Step S2.2: the speed cameras: a pole each, and a red mark with the limit on the map.
+  if (rules) { drawSpeedCameras(scene, rules.cameras); for (const c of rules.cameras) minimap.blips.push({ x: c.x, y: c.y, colour: '#d8362b', letter: String(c.limit) }); }
   if (rules) rules.onCaught = () => { sound.play('camera-flash'); };
   /**
    * The driver stays with the taxi: on foot they can go no further than this from it (metres). Walking on is not
