@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu';
 import { texture, uv } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { lit } from './light.ts';
+import { fitPictures } from './pictures.ts';
 import type { Physics } from './physics.ts';
 import type { World } from './world.ts';
 
@@ -45,7 +46,7 @@ export class Sculptures {
   }
 
   private load(name: string): void {
-    new GLTFLoader().loadAsync(`/props/${name}/${name}.glb`).then((gltf) => {
+    new GLTFLoader().loadAsync(`/props/${name}/${name}.glb`).then(async (gltf) => {
       const body = gltf.scene;
       body.traverse((o) => {
         const mesh = o as THREE.Mesh;
@@ -63,6 +64,8 @@ export class Sculptures {
         mesh.material = colour ? lit(m, colour) : m;
         mesh.castShadow = mesh.receiveShadow = true;
       });
+      // Smaller pictures at the lower levels, and none kept unpacked in the page once the graphics card has them.
+      await fitPictures(body);
       this.files.set(name, body);
     }, (e) => { console.warn(`The model ${name} could not be loaded.`, e); this.files.set(name, null); });
   }
