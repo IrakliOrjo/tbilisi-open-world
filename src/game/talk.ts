@@ -23,17 +23,18 @@ const TIP_MOST = 3;
 /**
  * The rating a passenger gives at the end, out of five stars. A ride or the wait for the taxi counts as too long when
  * it took more than `slow` times what the way should take in town, and `grace` seconds more. What they write: one or
- * two of the worst things, in their order here; or, after a faultless ride, a kind word from a few of them.
+ * two of the worst things, in their order here; or, after a faultless ride, a kind word from a few of them. In
+ * Georgian, as passengers write (my draft, for the user to refine).
  */
 const RATING = { slow: 1.7, grace: 40, late: 2, lateGrace: 45, kind: 0.4 };
 const REVIEWS = {
-  knock: ['Hit another car with me inside.', 'We crashed. Never again.', 'Bumped into something on the way.'],
-  fast: ['Drives far too fast.', 'Speeding the whole way.', 'Felt unsafe, too fast.'],
-  brake: ['Brakes hard, not a smooth ride.', 'Jerky driving.'],
-  slow: ['Took far too long.', 'Slow. I was late.'],
-  late: ['Waited a long time for the car.', 'The driver was slow to arrive.'],
-  kind: ['Smooth ride.', 'Polite driver, clean car.', 'Quick and calm.', 'Would ride again.'],
-  chat: ['Good conversation.', 'Nice driver, good to talk to.'],
+  knock: ['მანქანას დაეჯახა, როცა შიგ ვიჯექი.', 'ავარიაში მოვყევით. მეორედ აღარ ჩავჯდები.', 'გზაში რაღაცას დაეჯახა.'],
+  fast: ['ძალიან სწრაფად დადის.', 'მთელი გზა სიჩქარეს აჭარბებდა.', 'ძალიან ჩქარობდა, თავს უსაფრთხოდ ვერ ვგრძნობდი.'],
+  brake: ['მკვეთრად ამუხრუჭებს, მშვიდი მგზავრობა არ იყო.', 'ბიძგებით ატარებს.'],
+  slow: ['ძალიან დიდხანს ვიარეთ.', 'ნელა მიდიოდა. დამაგვიანდა.'],
+  late: ['მანქანას დიდხანს ველოდე.', 'მძღოლმა მოსვლა დააგვიანა.'],
+  kind: ['მშვიდი მგზავრობა იყო.', 'ზრდილობიანი მძღოლი, სუფთა მანქანა.', 'სწრაფად და მშვიდად მიმიყვანა.', 'კიდევ ვიმგზავრებდი.'],
+  chat: ['კარგი მოსაუბრეა.', 'სასიამოვნო მძღოლია, სიამოვნებით ვისაუბრეთ.'],
 };
 
 /** Where what passengers were told and answered is kept in the browser, and how often a regular who could ask for this driver does. */
