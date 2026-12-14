@@ -74,6 +74,8 @@ export interface Trip {
 
 /** The driver's rating is the mean of this many ratings, the newest. */
 const RATED = 40;
+/** Step S3.2: what the comfort bar calls each thing a passenger marks a ride down for (talk.ts). */
+const FAULTS: Record<string, string> = { knock: 'a knock', red: 'red light', fast: 'speeding', brake: 'hard braking', slow: 'slow ride', late: 'late pickup' };
 /** A request stays on the screen this long, s. */
 const ANSWER = 15;
 /** What the fare is guessed from before the ride: the speed a ride through town averages, m/s. */
@@ -447,6 +449,9 @@ export class Rides {
   /** Set by the talk: the regular passenger who would ask for this driver now, if there is one (and the dice say so). */
   regular: (() => { id: string; name: string; ka: string; rating: number; rides: number } | null) | null = null;
 
+  /** Step S3.2: set by the talk: what the ride under way stands at, the stars it would get now and what it is marked down for. */
+  comfort: (() => { stars: number; why: string[] } | null) | null = null;
+
   /** The stars passengers have given, newest first (the last RATED of them), and the driver's rating: their mean (5 before anybody has rated). */
   ratings: number[] = [];
   get rating(): number {
@@ -672,9 +677,19 @@ export class Rides {
         );
       }
     }
-    if (text === this.shown) return;
-    this.shown = text;
+    // Step S3.2: beside the meter, the comfort of the ride: five marks for the stars it stands at, and what took any away.
+    const comfort = this.stage === 'riding' && this.alone <= 0 ? this.comfort?.() ?? null : null;
+    const stamp = comfort ? `${text}|${comfort.stars}|${comfort.why.join()}` : text;
+    if (stamp === this.shown) return;
+    this.shown = stamp;
     this.meter.hidden = !text;
     this.meter.textContent = text;
+    if (comfort) {
+      const bar = Object.assign(document.createElement('span'), { className: `comfort s${comfort.stars}`, title: 'Comfort' });
+      for (let i = 0; i < 5; i++) bar.append(Object.assign(document.createElement('i'), { className: i < comfort.stars ? '' : 'off' }));
+      this.meter.append(bar);
+      const why = comfort.why.slice(0, 2).map((w) => FAULTS[w] ?? w).join(', ');
+      if (why) this.meter.append(Object.assign(document.createElement('span'), { className: 'why', textContent: why }));
+    }
   }
 }

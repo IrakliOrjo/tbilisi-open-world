@@ -187,6 +187,13 @@ body.scene #quality-note { visibility: hidden; }
 /* Step T2: the taxi's meter, under the money. */
 #fare { top: 100px; right: 12px; font-size: 15px; white-space: nowrap; }
 body.scene #fare { visibility: hidden; }
+/* Step S3.2: the comfort of the ride, beside the meter: a mark for each star it stands at, and what took any away. */
+#fare .comfort { display: inline-flex; gap: 2px; margin-left: 12px; vertical-align: 1px; }
+#fare .comfort i { width: 13px; height: 8px; border-radius: 2px; background: #3ecf6a; }
+#fare .comfort.s4 i, #fare .comfort.s3 i { background: #e0a84f; }
+#fare .comfort.s2 i, #fare .comfort.s1 i { background: #c62828; }
+#fare .comfort i.off { background: rgba(128, 128, 128, 0.3); }
+#fare .why { margin-left: 8px; font-size: 12px; color: #a33a30; }
 
 /* Step T3.2: a request for a ride, at the right above the middle, and the note at the end of the driver's leash. */
 #request { right: 12px; top: 140px; width: 270px; font-size: 14px; line-height: 1.5; }

@@ -39,6 +39,9 @@ const REVIEWS = {
   chat: ['კარგი მოსაუბრეა.', 'სასიამოვნო მძღოლია, სიამოვნებით ვისაუბრეთ.'],
 };
 
+/** What a passenger marks a ride down for. */
+export type Fault = 'knock' | 'red' | 'fast' | 'brake' | 'slow' | 'late';
+
 /** Where what passengers were told and answered is kept in the browser, and how often a regular who could ask for this driver does. */
 const KEPT = 'taxi.talk', REGULAR = 0.6;
 
@@ -96,6 +99,7 @@ export class Talk {
     this.paid = rides.paid;
     this.restore();
     rides.regular = () => this.regular();
+    rides.comfort = () => (this.who && rides.stage === 'riding' ? this.judge() : null);
     this.replyEl = Object.assign(document.createElement('div'), { id: 'reply', className: 'panel', hidden: true });
     document.body.append(this.replyEl);
   }
@@ -338,9 +342,12 @@ export class Talk {
     this.story = null;
   }
 
-  /** The stars and the words the passenger leaves on the app. */
-  private rate(): void {
-    const S = this.seen, why: string[] = [];
+  /**
+   * Step S3.2: what the ride stands at now: the stars it would get if it ended here, and what for (the worst first).
+   * The bar by the meter shows this all the way, so the rating at the end is no surprise.
+   */
+  judge(): { stars: number; why: Fault[] } {
+    const S = this.seen, why: Fault[] = [];
     let stars = 5;
     if (S.knock) { stars -= S.knock > 1 ? 3 : 2; why.push('knock'); }
     if (S.red) { stars -= S.red > 1 ? 3 : 2; why.push('red'); }
@@ -351,10 +358,15 @@ export class Talk {
     if (this.came > this.fair.wait * RATING.late + RATING.lateGrace) { stars--; why.push('late'); }
     // Somebody who enjoyed the talk forgives one thing.
     if (stars < 5 && this.mood + S.brake + S.fast + S.knock + S.red * 2 > 0) stars++;
-    stars = Math.max(1, Math.min(5, stars));
+    return { stars: Math.max(1, Math.min(5, stars)), why };
+  }
+
+  /** The stars and the words the passenger leaves on the app. */
+  private rate(): void {
+    const { stars, why } = this.judge();
     const pick = (list: string[]): string => list[Math.floor(Math.random() * list.length)];
     const liked = this.mood > 0 && this.story;
-    const review = why.length ? why.slice(0, 2).map((w) => pick(REVIEWS[w as keyof typeof REVIEWS])).join(' ') : Math.random() < RATING.kind || liked ? pick(liked ? REVIEWS.chat : REVIEWS.kind) : '';
+    const review = why.length ? why.slice(0, 2).map((w) => pick(REVIEWS[w])).join(' ') : Math.random() < RATING.kind || liked ? pick(liked ? REVIEWS.chat : REVIEWS.kind) : '';
     this.last = { stars, review, why };
     this.rides.rate(stars, review);
   }
