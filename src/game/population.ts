@@ -59,6 +59,8 @@ const SOLID = 10, SOLID_RANGE = 45;
 const GROUNDED = 60;
 /** The player's car makes a car of the traffic real when it is closing on it faster than this, m/s (a nudge in a queue does not). */
 const RAM = 1.5;
+/** A meeting of two cars is foreseen this far ahead, s, tried every so many metres of the way; they meet when their outlines would come this near, m. */
+const FORESEE = { ahead: 0.12, step: 0.4, near: 0.15 };
 /** A car that was run into drives on after standing this long, s; one that cannot (off its lane, across it) is given up on after this long. */
 const STRUCK = { stand: 4, giveUp: 45 };
 /** A traffic car slower than this can be taken, m/s. */
@@ -406,12 +408,17 @@ export class Population {
       if (far > halfLength + m.shape.halfLength + 4 || far < 1e-3) return false;
       const closing = ((lv.x - vx) * dx + (lv.z - vz) * dz) / far;
       if (closing < RAM) return false;
-      // How far apart the two outlines are: the nearest any corner of one comes to the other.
-      const h = m.heading;
-      let apart = Infinity;
-      for (const [cx, cz] of corners(x, z, heading, halfLength, halfWidth)) apart = Math.min(apart, gap(cx, cz, o.x, o.z, h, m.shape.halfWidth, m.shape.halfLength));
-      for (const [cx, cz] of corners(o.x, o.z, h, m.shape.halfLength, m.shape.halfWidth)) apart = Math.min(apart, gap(cx, cz, x, z, heading, halfWidth, halfLength));
-      return apart <= 0.25 + closing * 0.12;
+      // Where the two outlines will be over the next moment, each car going on as it goes now: do they touch (a
+      // corner of one on the other)? A car passed close by at speed is near and closing, and is not met.
+      const h = m.heading, rx = lv.x - vx, rz = lv.z - vz;
+      const theirs = corners(x, z, heading, halfLength, halfWidth), own = corners(0, 0, h, m.shape.halfLength, m.shape.halfWidth);
+      const steps = Math.max(1, Math.ceil((Math.hypot(rx, rz) * FORESEE.ahead) / FORESEE.step));
+      for (let i = 0; i <= steps; i++) {
+        const t = (FORESEE.ahead * i) / steps, ox = o.x + rx * t, oz = o.z + rz * t;
+        for (const [cx, cz] of theirs) if (gap(cx, cz, ox, oz, h, m.shape.halfWidth, m.shape.halfLength) <= FORESEE.near) return true;
+        for (const [cx, cz] of own) if (gap(ox + cx, oz + cz, x, z, heading, halfWidth, halfLength) <= FORESEE.near) return true;
+      }
+      return false;
     };
     for (const s of this.solids) {
       const car = s.car;
