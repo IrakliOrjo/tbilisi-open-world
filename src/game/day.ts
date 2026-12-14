@@ -8,9 +8,10 @@
 // Step S1.3: the taxi is leased. Each day's fee is taken at the summary, after any debt from earlier is paid off as
 // far as the money goes. What cannot be paid is debt, and a day that ends in debt is an unpaid day: after two in a
 // row the owner takes the car back and the driver starts again from day 1.
+import type { Career } from './career.ts';
 import { lari } from './money.ts';
 import type { Money } from './money.ts';
-import { COMMISSION } from './rides.ts';
+import { STANDING } from './rides.ts';
 import type { Rides, Trip } from './rides.ts';
 import type { Words } from './words.ts';
 
@@ -51,7 +52,7 @@ export interface DayState {
   owned?: boolean;
 }
 
-interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number }
+interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number; xp?: number }
 
 /** 754 → "12:34". */
 export const clock = (seconds: number): string => {
@@ -83,15 +84,18 @@ export class Day {
   private readonly rides: Rides;
   private readonly words: Words;
   private readonly money: Money;
+  private readonly career: Career | null;
   private readonly screen: HTMLElement;
   private pause = PAUSE;
   private warned = false;
 
-  constructor(rides: Rides, words: Words, money: Money) {
+  constructor(rides: Rides, words: Words, money: Money, career: Career | null = null) {
+    this.career = career;
     this.rides = rides;
     this.words = words;
     this.money = money;
     this.from = this.now();
+    rides.onBlocked = () => this.block();
     this.screen = Object.assign(document.createElement('div'), { id: 'day', className: 'panel', hidden: true });
     document.body.append(this.screen);
   }
@@ -108,7 +112,7 @@ export class Day {
   /** The app's sums and the rating at this moment. */
   private now(): Start {
     const T = this.rides.totals;
-    return { rides: T.rides, gross: T.gross, commission: T.commission, net: T.net, tips: T.tips ?? 0, rating: this.rides.rating };
+    return { rides: T.rides, gross: T.gross, commission: T.commission, net: T.net, tips: T.tips ?? 0, rating: this.rides.rating, xp: this.career?.xp ?? 0 };
   }
 
   /** Told of every payment the player makes: it is one of the day's costs. */
@@ -194,6 +198,13 @@ export class Day {
     if ((this.pause -= dt) <= 0) this.end();
   }
 
+  /** Step S3.3: the app has blocked the account for the rest of the day: the shift is over now (the day's screen follows as after any shift). */
+  block(): void {
+    if (this.showing || this.left <= 0) return;
+    this.left = 0;
+    this.rides.closed = true;
+  }
+
   /** Ends the day now and shows its screen (also for the checks). */
   end(): void {
     if (this.showing) return;
@@ -218,6 +229,7 @@ export class Day {
       this.onRestart?.();
       // (The rides of the days before are no longer "today's".)
       for (const t of this.rides.history) delete t.day;
+      this.rides.reinstate();
       this.restore(undefined);
       this.words.message('Taxi', 'A new lease, a new start. Day 1: your shift has begun.');
       this.onChange?.();
@@ -231,6 +243,8 @@ export class Day {
     this.screen.hidden = true;
     this.rides.closed = false;
     this.rides.day = this.number;
+    // (Step S3.3: an account blocked yesterday is open again, and the day's rating is counted from there.)
+    this.rides.reinstate();
     this.from = this.now();
     this.costs = {};
     this.times = {};
@@ -250,7 +264,7 @@ export class Day {
     const el = (cls: string, text: string, tag = 'div'): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
     const line = (label: string, value: string, cls = 'line'): HTMLElement => { const d = el(cls, label); d.append(el('side', value, 'span')); return d; };
     const S = this.sums, R = this.rides, rows: HTMLElement[] = [el('head', `Day ${this.number} is over`)];
-    rows.push(line('Rides finished', String(S.rides)), line('Passengers paid', lari(S.gross)), line(`The app kept (${Math.round(COMMISSION * 100)}%)`, `−${lari(S.commission)}`));
+    rows.push(line('Rides finished', String(S.rides)), line('Passengers paid', lari(S.gross)), line(`The app kept (${S.gross > 0 ? Math.round((S.commission / S.gross) * 100) : Math.round(R.terms.commission * 100)}%)`, `−${lari(S.commission)}`));
     if (S.tips) rows.push(line('Tips', `+${lari(S.tips)}`));
     if (S.fees > 0.005) rows.push(line('Paid by the app for waiting', `+${lari(S.fees)}`));
     rows.push(line('You earned', lari(S.earned)));
@@ -278,6 +292,9 @@ export class Day {
       d.append(el('label', `${label} · ${t.name}`), el('stars', `${'★'.repeat(t.stars!)}${'☆'.repeat(5 - t.stars!)}${t.review ? ` “${t.review}”` : ''}`));
       return d;
     };
+    // Step S3.4: the level, and the experience the day brought.
+    if (this.career) rows.push(line(`Level ${this.career.level}`, `+${this.career.xp - (this.from.xp ?? this.career.xp)} XP today`));
+    if (R.blocked) rows.push(el('warn', `The app blocked your account for the rest of the day: your rating fell under ★ ${STANDING.block.toFixed(1)}. Tomorrow you drive on probation, from ★ ${STANDING.probation.toFixed(1)}.`));
     const { best, worst } = this.reviews;
     if (best) rows.push(review(worst ? 'Best review' : 'Review of the day', best));
     if (worst) rows.push(review('Worst review', worst));

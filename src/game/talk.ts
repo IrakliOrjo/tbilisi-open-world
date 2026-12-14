@@ -19,7 +19,7 @@ const PACE = { first: 5, least: 1.6, most: 5, answer: 10, turn: 0.4 };
 const CHANCE = 1;
 /** Remarks: braking harder than this (m/s²) for this long (s); this many km/h over the limit for this long; a knock taking this much off the car; and the rest between two remarks, s. */
 const REMARK = { brake: 7.5, brakeFor: 0.2, over: 20, overFor: 3, knock: 0.01, rest: 14 };
-/** The tip: a lari for each point of good mood, up to this many. */
+/** The tip: a lari for each point of good mood, up to this many (times what the driver's standing makes of it: rides.tipRate). */
 const TIP_MOST = 3;
 /**
  * The rating a passenger gives at the end, out of five stars. A ride or the wait for the taxi counts as too long when
@@ -38,6 +38,9 @@ const REVIEWS = {
   kind: ['მშვიდი მგზავრობა იყო.', 'ზრდილობიანი მძღოლი, სუფთა მანქანა.', 'სწრაფად და მშვიდად მიმიყვანა.', 'კიდევ ვიმგზავრებდი.'],
   chat: ['კარგი მოსაუბრეა.', 'სასიამოვნო მძღოლია, სიამოვნებით ვისაუბრეთ.'],
 };
+
+/** What a passenger marks a ride down for. */
+export type Fault = 'knock' | 'red' | 'fast' | 'brake' | 'slow' | 'late';
 
 /** Where what passengers were told and answered is kept in the browser, and how often a regular who could ask for this driver does. */
 const KEPT = 'taxi.talk', REGULAR = 0.6;
@@ -96,6 +99,7 @@ export class Talk {
     this.paid = rides.paid;
     this.restore();
     rides.regular = () => this.regular();
+    rides.comfort = () => (this.who && rides.stage === 'riding' ? this.judge() : null);
     this.replyEl = Object.assign(document.createElement('div'), { id: 'reply', className: 'panel', hidden: true });
     document.body.append(this.replyEl);
   }
@@ -331,16 +335,20 @@ export class Talk {
     this.keep();
     const last = story ? (this.finished ? story.end : story.cut) : undefined;
     if (last) void this.line(who.first, last, this.finished ? story?.endVoice : story?.cutVoice); else this.say('bye');
-    const tip = Math.min(TIP_MOST, Math.max(0, this.mood));
+    // (Step S3.3: a top driver's tips are bigger. To the half lari.)
+    const tip = Math.round(Math.min(TIP_MOST, Math.max(0, this.mood)) * this.rides.tipRate * 2) / 2;
     if (tip > 0) this.rides.tip(tip, `${who.name} left a tip of ${lari(tip)}.`);
     this.rate();
     this.who = null;
     this.story = null;
   }
 
-  /** The stars and the words the passenger leaves on the app. */
-  private rate(): void {
-    const S = this.seen, why: string[] = [];
+  /**
+   * Step S3.2: what the ride stands at now: the stars it would get if it ended here, and what for (the worst first).
+   * The bar by the meter shows this all the way, so the rating at the end is no surprise.
+   */
+  judge(): { stars: number; why: Fault[] } {
+    const S = this.seen, why: Fault[] = [];
     let stars = 5;
     if (S.knock) { stars -= S.knock > 1 ? 3 : 2; why.push('knock'); }
     if (S.red) { stars -= S.red > 1 ? 3 : 2; why.push('red'); }
@@ -351,10 +359,15 @@ export class Talk {
     if (this.came > this.fair.wait * RATING.late + RATING.lateGrace) { stars--; why.push('late'); }
     // Somebody who enjoyed the talk forgives one thing.
     if (stars < 5 && this.mood + S.brake + S.fast + S.knock + S.red * 2 > 0) stars++;
-    stars = Math.max(1, Math.min(5, stars));
+    return { stars: Math.max(1, Math.min(5, stars)), why };
+  }
+
+  /** The stars and the words the passenger leaves on the app. */
+  private rate(): void {
+    const { stars, why } = this.judge();
     const pick = (list: string[]): string => list[Math.floor(Math.random() * list.length)];
     const liked = this.mood > 0 && this.story;
-    const review = why.length ? why.slice(0, 2).map((w) => pick(REVIEWS[w as keyof typeof REVIEWS])).join(' ') : Math.random() < RATING.kind || liked ? pick(liked ? REVIEWS.chat : REVIEWS.kind) : '';
+    const review = why.length ? why.slice(0, 2).map((w) => pick(REVIEWS[w])).join(' ') : Math.random() < RATING.kind || liked ? pick(liked ? REVIEWS.chat : REVIEWS.kind) : '';
     this.last = { stars, review, why };
     this.rides.rate(stars, review);
   }

@@ -2,9 +2,11 @@
 // T opens the app's screen: the sums of all rides (what passengers paid, what the app kept, what is left), how
 // many requests were taken, and the last rides one by one.
 import { clock } from './day.ts';
+import type { Career } from './career.ts';
 import type { Day } from './day.ts';
 import { lari } from './money.ts';
-import { COMMISSION } from './rides.ts';
+import { PERKS } from './career.ts';
+import { ACCEPT, STANDING } from './rides.ts';
 import type { Rides } from './rides.ts';
 
 /** The app has no name yet (the user will choose one). */
@@ -13,6 +15,8 @@ export const APP_NAME = 'Taxi app';
 export class TaxiApp {
   /** Step S1.1: the working day, for the time left in the shift. */
   day: Day | null = null;
+  /** Step S3.4: the driver's level. */
+  career: Career | null = null;
   private readonly rides: Rides;
   private readonly mark: HTMLElement;
   private readonly screen: HTMLElement;
@@ -34,6 +38,9 @@ export class TaxiApp {
   key(e: KeyboardEvent): boolean {
     // Step S1.6: with the screen open and the money there, B buys the car.
     if (e.code === 'KeyB' && !e.repeat && this.open && this.day?.goal.can) { this.day.buy(); this.shown = -1; return true; }
+    // Step S3.5: with the screen open and a point to spend, the number keys choose a perk.
+    const n = /^Digit([1-9])$/.exec(e.code), choice = n && this.open && !e.repeat ? this.career?.choices[Number(n[1]) - 1] : undefined;
+    if (choice) { this.career!.choose(choice.id); this.shown = -1; return true; }
     if (e.code !== 'KeyT' || e.repeat) return false;
     this.screen.hidden = !this.screen.hidden;
     this.shown = -1;
@@ -43,23 +50,25 @@ export class TaxiApp {
   /** Call every frame. `visible`: in play, with the screen's panels showing. */
   update(visible: boolean): void {
     const R = this.rides, D = this.day, shift = !D ? '' : D.over ? `Day ${D.number} · shift over` : `Day ${D.number} · ${clock(D.left)} left`;
-    const mark = !visible ? '' : `${R.online && !R.closed ? 'on' : 'off'} ${R.rating.toFixed(1)} ${shift}`;
+    const paused = R.paused > 0 && !R.closed && R.online ? clock(R.paused) : '';
+    const mark = !visible ? '' : `${R.online && !R.closed && !paused ? 'on' : 'off'} ${R.rating.toFixed(1)} ${shift} ${R.blocked ? 'b' : ''}${paused}`;
     if (mark !== this.markShown) {
       this.markShown = mark;
       this.mark.hidden = !mark;
       this.mark.className = `panel ${mark.split(' ')[0]}`;
-      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), R.closed ? 'Closed ' : R.online ? 'Online ' : 'Offline ', Object.assign(document.createElement('span'), { className: 'rating', textContent: `★ ${R.rating.toFixed(1)} ` }), ...(shift ? [Object.assign(document.createElement('span'), { className: 'shift', textContent: `· ${shift} ` })] : []), Object.assign(document.createElement('kbd'), { textContent: 'O' }));
+      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), R.blocked ? 'Blocked ' : R.closed ? 'Closed ' : !R.online ? 'Offline ' : paused ? `Paused ${paused} ` : 'Online ', Object.assign(document.createElement('span'), { className: 'rating', textContent: `★ ${R.rating.toFixed(1)} ` }), ...(shift ? [Object.assign(document.createElement('span'), { className: 'shift', textContent: `· ${shift} ` })] : []), Object.assign(document.createElement('kbd'), { textContent: 'O' }));
     }
     // A request needs the room.
     if (!visible || R.stage === 'request') { if (!this.screen.hidden) this.screen.hidden = true; return; }
     // (The time left is part of what the screen shows: it is written again each second.)
     const G = D?.goal ?? null;
-    const stamp = R.changed * 1000 + (D ? Math.ceil(D.left) : 0) + (G ? Math.floor(G.have) * 1e7 + (G.owned ? 5e6 : 0) : 0);
+    const stamp = R.changed * 1000 + (D ? Math.ceil(D.left) : 0) + Math.ceil(R.paused) * 7919 + (G ? Math.floor(G.have) * 1e7 + (G.owned ? 5e6 : 0) : 0);
     if (this.screen.hidden || this.shown === stamp) return;
     this.shown = stamp;
     const el = (tag: string, cls: string, text = ''): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
     const line = (label: string, value: string): HTMLElement => { const d = el('div', 'line', label); d.append(el('span', 'side', value)); return d; };
-    const T = R.totals, asked = R.taken + R.declined + R.missed;
+    const T = R.totals, share = R.acceptance, standing = R.standing;
+    const stands = { top: 'Top driver: Comfort requests, bigger tips', good: R.ratings.length < STANDING.topAfter ? `Good · top driver from ★ ${STANDING.top.toFixed(1)}, after ${STANDING.topAfter} ratings` : share !== null && share < ACCEPT.warn ? `Good · top driver takes ${Math.round(ACCEPT.warn * 100)}% of requests` : `Good · top driver from ★ ${STANDING.top.toFixed(1)}`, warned: `Warning · blocked under ★ ${STANDING.block.toFixed(1)}`, blocked: 'Blocked until tomorrow' }[standing];
     const list = el('div', 'list');
     for (const t of R.history.slice(0, 8)) {
       const what = t.end === 'paid' ? `+${lari(t.net + (t.tip ?? 0))}` : t.end === 'no-show' ? `no-show +${lari(t.net)}` : t.end === 'cancelled' ? 'cancelled' : 'left unpaid';
@@ -85,17 +94,42 @@ export class TaxiApp {
       }
       goal.push(box);
     }
+    // Step S3.4: the level, and how far it is to the next.
+    const level: HTMLElement[] = [];
+    const C = this.career;
+    if (C) {
+      const P = C.progress, box = el('div', 'level'), bar = el('div', 'bar');
+      bar.append(Object.assign(el('div', ''), { style: `width: ${Math.round((P.have / P.of) * 100)}%` }));
+      box.append(line(`Level ${C.level}`, `${P.have} of ${P.of} XP`), bar);
+      // Step S3.5: the perks taken, and those to choose from while there is a point to spend.
+      const have = PERKS.filter((p) => C.perks[p.id] > 0);
+      if (have.length) box.append(el('div', 'perks', `Perks: ${have.map((p) => p.what(C.perks[p.id])).join('; ')}.`));
+      const choices = C.choices;
+      if (choices.length) {
+        box.append(el('div', 'choose', `Choose a perk (${C.points} to choose)`));
+        choices.forEach((p, i) => {
+          const row = el('div', 'perk', ` ${p.name}`);
+          row.prepend(el('kbd', '', String(i + 1)));
+          row.append(el('div', 'what', p.what(C.perks[p.id] + 1)));
+          box.append(row);
+        });
+      }
+      level.push(box);
+    }
     this.screen.replaceChildren(
       el('div', 'head', APP_NAME),
       ...(D ? [line(`Day ${D.number}`, D.over ? 'shift over' : `${clock(D.left)} of the shift left`)] : []),
       line('Your rating', R.ratings.length ? `★ ${R.rating.toFixed(2)} · ${R.ratings.length} rating${R.ratings.length > 1 ? 's' : ''}` : '★ 5.00 · no ratings yet'),
+      Object.assign(el('div', `standing ${standing}`, stands)),
+      ...level,
       line('Rides finished', String(T.rides)),
       line('Passengers paid', lari(T.gross)),
-      line(`The app kept (${Math.round(COMMISSION * 100)}%)`, lari(T.commission)),
+      line(`The app kept (now ${Math.round(R.terms.commission * 100)}%)`, lari(T.commission)),
       line('Tips', lari(T.tips ?? 0)),
       line('You earned', lari(T.net)),
       ...goal,
-      line('Requests taken', asked ? `${Math.round((R.taken / asked) * 100)}% of ${asked}` : 'none yet'),
+      line('Requests taken', R.answers.length ? `${Math.round((R.answers.filter(Boolean).length / R.answers.length) * 100)}% of the last ${R.answers.length}` : 'none yet'),
+      ...(R.paused > 0 ? [line('Requests paused', clock(R.paused))] : []),
       line('Cancelled by you', String(R.cancelled)),
       el('div', 'sub', 'Last rides'),
       list,
