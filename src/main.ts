@@ -278,7 +278,7 @@ async function start(): Promise<void> {
   const taxiApp = rides ? new TaxiApp(rides) : null;
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
-  if (rides && params.has('story')) rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null;
+  if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
   /**
    * The driver stays with the taxi: on foot they can go no further than this from it (metres). Walking on is not
    * stopped dead: the part of each step that leads away is taken off, so they slide along the edge.
@@ -394,6 +394,7 @@ async function start(): Promise<void> {
       if (saved && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Start over? Press again'; return; }
       clearSave();
       rides?.reset();
+      talk?.reset();
       begin(freshGame(newGame(spawn, params.has('t') ? atmosphere.hours : 15)), true);
     };
     startEl.hidden = false;
@@ -403,7 +404,7 @@ async function start(): Promise<void> {
   // The key help opens by itself the first time, for a new game.
   const freshGame = (d: SaveData): SaveData => { $('help').hidden = false; return d; };
   const startParam = params.get('start');
-  if (startParam === 'new') { clearSave(); rides?.reset(); begin(newGame(spawn, atmosphere.hours), true); }
+  if (startParam === 'new') { clearSave(); rides?.reset(); talk?.reset(); begin(newGame(spawn, atmosphere.hours), true); }
   else if (startParam === 'continue') { const saved = readSave(); begin(saved ?? newGame(spawn, atmosphere.hours), !saved); }
   else offerStart();
   // The time of day and where the taxi stands change without a payment: looked at every two seconds.

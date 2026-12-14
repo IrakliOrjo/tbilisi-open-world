@@ -19,14 +19,27 @@ const CHANCE = 1;
 const REMARK = { brake: 7.5, brakeFor: 0.2, over: 20, overFor: 3, knock: 0.01, rest: 14 };
 /** The tip: a lari for each point of good mood, up to this many. */
 const TIP_MOST = 3;
+/** Where what passengers were told and answered is kept in the browser, and how often a regular who could ask for this driver does. */
+const KEPT = 'taxi.talk', REGULAR = 0.6;
+
+/** A passenger who has told this driver a story: who they are on the app. */
+interface Person { id: string; name: string; ka: string; rating: number; rides: number }
 
 export class Talk {
   /** The story being told, whether it was told to its end, and the mood of the passenger so far. */
   story: Story | null = null;
   finished = false;
   mood = 0;
-  /** Stories told since the page was opened: none is told twice. */
+  /**
+   * What is remembered between rides and visits: the stories told (none is told twice), the answers given
+   * ('<story>.<fact>'), who told each story, and how many rides have been paid since the last one.
+   */
   readonly told = new Set<string>();
+  readonly facts = new Set<string>();
+  people: Record<string, Person> = {};
+  since = 0;
+  /** For the checks (?story=<id>): the story the next passenger who can tell it tells, told before or not. */
+  force: string | null = null;
   /** For the checks: every line said, newest last. */
   readonly log: string[] = [];
 
@@ -55,6 +68,8 @@ export class Talk {
     this.taxi = taxi;
     this.limit = limit;
     this.paid = rides.paid;
+    this.restore();
+    rides.regular = () => this.regular();
     this.replyEl = Object.assign(document.createElement('div'), { id: 'reply', className: 'panel', hidden: true });
     document.body.append(this.replyEl);
   }
@@ -106,6 +121,45 @@ export class Talk {
     this.before = taxi?.speed ?? 0;
   }
 
+  /** A new game: nobody has been met. */
+  reset(): void {
+    this.told.clear();
+    this.facts.clear();
+    this.people = {};
+    this.since = 0;
+    this.keep();
+  }
+
+  private keep(): void {
+    try { localStorage.setItem(KEPT, JSON.stringify({ told: [...this.told], facts: [...this.facts], people: this.people, since: this.since })); } catch { /* no room, or not allowed: it is only forgotten */ }
+  }
+
+  private restore(): void {
+    try {
+      const k = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as { told?: string[]; facts?: string[]; people?: Record<string, Person>; since?: number } | null;
+      if (!k) return;
+      for (const t of k.told ?? []) this.told.add(t);
+      for (const f of k.facts ?? []) this.facts.add(f);
+      this.people = k.people ?? {};
+      this.since = k.since ?? 0;
+    } catch { /* unreadable: start afresh */ }
+  }
+
+  /** The story that goes on from one already told, by the passenger who told it, once enough rides have passed. */
+  private due(): { story: Story; person: Person } | null {
+    for (const s of STORIES) {
+      const person = s.after ? this.people[s.after] : undefined;
+      if (person && !this.told.has(s.id) && this.told.has(s.after!) && this.since >= (s.gap ?? 2)) return { story: s, person };
+    }
+    return null;
+  }
+
+  /** For the rides: the regular who asks for this driver now, if one is due and the dice say so. */
+  private regular(): Person | null {
+    const d = this.due();
+    return d && Math.random() < REGULAR ? d.person : null;
+  }
+
   private begin(id: string, name: string, first: string): void {
     this.who = { id, name, first };
     this.manner = MANNER[id] ?? 'adult';
@@ -113,10 +167,24 @@ export class Talk {
     this.finished = false;
     this.rest = 6;
     this.say('hello');
-    const mine = STORIES.filter((s) => s.who.includes(id) && !this.told.has(s.id));
-    this.story = mine.length && Math.random() < CHANCE ? mine[Math.floor(Math.random() * mine.length)] : null;
+    // A story that goes on from an earlier one is for the passenger who told that one, and comes before any other.
+    const forced = STORIES.find((s) => s.id === this.force && s.who.includes(id));
+    const mine = STORIES.filter((s) => s.who.includes(id) && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && this.people[s.after]?.name === name)));
+    const next = mine.filter((s) => s.after), pool = next.length ? next : mine;
+    this.story = forced ?? (pool.length && Math.random() < CHANCE ? pool[Math.floor(Math.random() * pool.length)] : null);
+    // (Asked for once in the address, a story is told once: after it the requests come as they would.)
+    if (forced) { this.force = null; this.rides.forceId = null; }
+    // (Somebody who knows the driver already is glad to see them.)
+    if (this.story?.after) this.mood = 1;
     const my = ++this.run;
-    if (this.story) { this.told.add(this.story.id); void this.tell(this.story, my); }
+    if (this.story) {
+      this.told.add(this.story.id);
+      const R = this.rides.request;
+      this.people[this.story.id] = { id, name, ka: first, rating: R?.rating ?? 5, rides: R?.rides ?? 1 };
+      this.since = -1;
+      this.keep();
+      void this.tell(this.story, my);
+    }
   }
 
   /** The ride is over, however it ended: no more of the story. */
@@ -130,7 +198,7 @@ export class Talk {
   private async tell(story: Story, my: number): Promise<void> {
     const alive = (): boolean => my === this.run;
     // The lines are spread over the ride as it is expected to go.
-    const count = (beats: Beat[]): number => beats.reduce((n, b) => n + 1 + ('ask' in b ? 1 + Math.max(0, ...b.replies.map((r) => count(r.then ?? []))) : 0), 0);
+    const count = (beats: Beat[]): number => beats.reduce((n, b) => n + ('when' in b ? Math.max(count(b.then), count(b.else ?? [])) : 1 + ('ask' in b ? 1 + Math.max(0, ...b.replies.map((r) => count(r.then ?? []))) : 0)), 0);
     const lines = count(story.beats), ride = (this.rides.request?.trip ?? 900) / 6;
     const gap = Math.min(PACE.most, Math.max(PACE.least, (ride * 0.8 - PACE.first - lines * 4) / lines));
     // An answer follows its question at once, and so does what is said back to it; the rest is spread out.
@@ -138,6 +206,7 @@ export class Talk {
       for (let i = 0; i < beats.length; i++) {
         const b = beats[i];
         if (!alive()) return;
+        if ('when' in b) { await play(this.facts.has(b.when) ? b.then : b.else ?? [], answering && i === 0); continue; }
         await this.sleep((answering && i === 0) || 'you' in b || (i > 0 && 'you' in beats[i - 1]) ? PACE.turn : gap);
         if (!alive()) return;
         if ('say' in b) await this.line(this.who!.first, b.say, b.voice);
@@ -148,6 +217,8 @@ export class Talk {
           const n = await this.ask(b.ask, b.replies);
           if (!alive()) return;
           const r = b.replies[n];
+          const fact = r ? r.fact : b.silentFact;
+          if (fact) { this.facts.add(`${story.id}.${fact}`); this.keep(); }
           if (r) {
             this.mood += r.mood ?? 0;
             await this.line(YOU, r.text, r.voice);
@@ -211,6 +282,8 @@ export class Talk {
   private farewell(): void {
     const who = this.who, story = this.story;
     if (!who) return;
+    this.since++;
+    this.keep();
     const last = story ? (this.finished ? story.end : story.cut) : undefined;
     if (last) void this.line(who.first, last, this.finished ? story?.endVoice : story?.cutVoice); else this.say('bye');
     const tip = Math.min(TIP_MOST, Math.max(0, this.mood));

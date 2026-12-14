@@ -9,9 +9,10 @@ export const marriage: Story = {
     {
       ask: 'შვილო, ცოლი გყავს?', voice: 'marriage/wife-1',
       replies: [
-        { text: 'არა, ჯერ არა.', voice: 'marriage/wife-2', mood: 1, then: [{ say: 'ვიცოდი. სახეზე გეტყობა.', voice: 'marriage/wife-3' }] },
-        { text: 'მყავს.', voice: 'marriage/wife-yes-2', then: [{ say: 'აბა ბეჭედი სად არის? ნუ მატყუებ, ბებო.', voice: 'marriage/wife-yes-3' }] },
+        { text: 'არა, ჯერ არა.', voice: 'marriage/wife-2', mood: 1, fact: 'single', then: [{ say: 'ვიცოდი. სახეზე გეტყობა.', voice: 'marriage/wife-3' }] },
+        { text: 'მყავს.', voice: 'marriage/wife-yes-2', fact: 'married', then: [{ say: 'აბა ბეჭედი სად არის? ნუ მატყუებ, ბებო.', voice: 'marriage/wife-yes-3' }] },
       ],
+      silentFact: 'quiet',
       silent: [{ say: 'ჩუმად ხარ. ესე იგი, არ გყავს.', voice: 'marriage/wife-silent-1' }],
     },
     { say: 'ჩემს მეზობელს ჰყავს გოგო. ნინო. კბილის ექიმია.', voice: 'marriage/nino-1' },
@@ -21,8 +22,8 @@ export const marriage: Story = {
     {
       ask: 'ხაჭაპური გიყვარს?', voice: 'marriage/food-1',
       replies: [
-        { text: 'ძალიან.', voice: 'marriage/food-2', mood: 1, then: [{ say: 'აი, ხედავ? ნინო ხაჭაპურს არ აცხობს. მაგრამ მე ვაცხობ. ესეც საკმარისია.', voice: 'marriage/food-3' }] },
-        { text: 'დიეტაზე ვარ.', voice: 'marriage/food-no-2', then: [{ say: 'დიეტაზე? ეგ ნინოს მოეწონება. მე არა.', voice: 'marriage/food-no-3' }] },
+        { text: 'ძალიან.', voice: 'marriage/food-2', mood: 1, fact: 'khachapuri', then: [{ say: 'აი, ხედავ? ნინო ხაჭაპურს არ აცხობს. მაგრამ მე ვაცხობ. ესეც საკმარისია.', voice: 'marriage/food-3' }] },
+        { text: 'დიეტაზე ვარ.', voice: 'marriage/food-no-2', fact: 'diet', then: [{ say: 'დიეტაზე? ეგ ნინოს მოეწონება. მე არა.', voice: 'marriage/food-no-3' }] },
       ],
     },
     { say: 'კვირას სადილზე მოდი. უბრალოდ ისე. ნინოც შემთხვევით იქ იქნება.', voice: 'marriage/sunday-1' },

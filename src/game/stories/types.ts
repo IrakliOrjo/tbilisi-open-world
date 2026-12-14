@@ -12,13 +12,20 @@ export type Beat =
    * the passenger takes it (`mood`: 1 pleased, -1 put out; left out, neither), and what follows. With no answer in
    * time, `silent` follows (or nothing).
    */
-  | { ask: string; voice?: string; replies: Reply[]; silent?: Beat[] };
+  | { ask: string; voice?: string; replies: Reply[]; silent?: Beat[]; silentFact?: string }
+  /**
+   * What follows depends on what the driver answered before, in this story or in an earlier one with the same
+   * passenger: `when` names a fact as '<story>.<fact>' (a reply's `fact`, or a question's `silentFact`).
+   */
+  | { when: string; then: Beat[]; else?: Beat[] };
 
 export interface Reply {
   text: string;
   /** The recording of a line, as npm run voice names it ('<story>/<scene>-<n>'); the same on any line above. */
   voice?: string;
   mood?: number;
+  /** Remembered when this is the answer given, for later lines and later rides (a short word: 'single'). */
+  fact?: string;
   then?: Beat[];
 }
 
@@ -28,6 +35,12 @@ export interface Story {
   title: string;
   /** The people of the street who can tell it (folders of public/characters). */
   who: string[];
+  /**
+   * A later ride with the same passenger: the story (its id) they must have told this driver first. They are then
+   * a regular, who asks for this driver by the app once `gap` other rides have been paid since (2 when left out).
+   */
+  after?: string;
+  gap?: number;
   beats: Beat[];
   /** Said on arriving when the story was told to its end, and when the ride ended before it was. */
   end?: string;

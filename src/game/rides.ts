@@ -89,6 +89,8 @@ export interface Request {
   name: string;
   /** Their first name in Georgian, for what they say. */
   ka: string;
+  /** Somebody who has ridden with this driver before and asked for them (talk.ts). */
+  known?: boolean;
   /** Their rating as a passenger, 1 to 5, and how many rides they have taken. */
   rating: number;
   rides: number;
@@ -334,10 +336,13 @@ export class Rides {
     const id = this.forceId && NAMES[this.forceId] ? this.forceId : ids[Math.floor(Math.random() * ids.length)] ?? PASSERSBY[0].id;
     const names = NAMES[id] ?? [['Nika', 'ნიკა'] as [string, string]], pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
     const called = pick(names);
+    // A regular asking for this driver again comes as who they were the first time.
+    const known = this.forceId ? null : this.regular?.() ?? null;
     // Most passengers are rated well; a few are not.
     const rating = Math.round((5 - 0.9 * Math.random() ** 2.2) * 10) / 10;
     this.request = {
       id, name: `${called[0]} ${pick(SURNAMES)}.`, ka: called[1], rating, rides: 3 + Math.floor(Math.random() ** 2 * 600),
+      ...(known ? { ...known, known: true } : {}),
       pickup, destination, away: toThem, trip,
       estimate: Math.max(FARE.least, Math.round((FARE.base + (trip / 1000) * FARE.perKm + (trip / TOWN_SPEED / 60) * FARE.perMinute) * 2) / 2),
       left: ANSWER,
@@ -345,7 +350,7 @@ export class Rides {
     this.stage = 'request';
     this.heard?.('request');
     // They are fetched from the files while the card is up, so that they stand there at once when taken.
-    void this.actor(id);
+    void this.actor(this.request.id);
   }
 
   private actor(id: string): Promise<Actor | null> {
@@ -395,6 +400,8 @@ export class Rides {
 
   /** For the checks: who the next request comes from (a folder of public/characters). */
   forceId: string | null = null;
+  /** Set by the talk: the regular passenger who would ask for this driver now, if there is one (and the dice say so). */
+  regular: (() => { id: string; name: string; ka: string; rating: number; rides: number } | null) | null = null;
 
   /** Step T8.2: a tip on top of the last ride's fare (the app takes nothing of it). */
   tip(amount: number, why: string): void {
@@ -593,7 +600,7 @@ export class Rides {
         const side = (text: string): HTMLElement => Object.assign(document.createElement('span'), { className: 'side', textContent: text });
         this.card.replaceChildren(
           row('head', 'Ride request', side(`${left} s`)),
-          row('who', q.name, side(`★ ${q.rating.toFixed(1)} · ${q.rides} rides`)),
+          row('who', q.name, side(`★ ${q.rating.toFixed(1)} · ${q.known ? 'rode with you before' : `${q.rides} rides`}`)),
           row('from', `From ${q.pickup.street}`, side(far(q.away))),
           row('to', `To ${q.destination.street}`, side(far(q.trip))),
           row('pay', `About ${lari(q.estimate)}`),
