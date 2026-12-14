@@ -1,0 +1,184 @@
+{
+  "voices": {
+    "marriage/cut-1": {
+      "seconds": 5.46,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "cut-1.mp3"
+    },
+    "marriage/food-1": {
+      "seconds": 1.37,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "food-1.mp3"
+    },
+    "marriage/food-2": {
+      "seconds": 0.98,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "food-1.mp3"
+    },
+    "marriage/food-3": {
+      "seconds": 5.2,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "food-1.mp3"
+    },
+    "marriage/food-no-1": {
+      "seconds": 1.38,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "food-no-1.mp3"
+    },
+    "marriage/food-no-2": {
+      "seconds": 1.25,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "food-no-1.mp3"
+    },
+    "marriage/food-no-3": {
+      "seconds": 3.47,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "food-no-1.mp3"
+    },
+    "marriage/nino-1": {
+      "seconds": 4.04,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "nino-1.mp3"
+    },
+    "marriage/nino-2": {
+      "seconds": 3.28,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "nino-1.mp3"
+    },
+    "marriage/nino-3": {
+      "seconds": 1.64,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "nino-1.mp3"
+    },
+    "marriage/nino-4": {
+      "seconds": 4.59,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "nino-1.mp3"
+    },
+    "marriage/sunday-1": {
+      "seconds": 4.49,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "sunday-1.mp3"
+    },
+    "marriage/sunday-2": {
+      "seconds": 5.14,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "sunday-1.mp3"
+    },
+    "marriage/wife-1": {
+      "seconds": 2.04,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "wife-1.mp3"
+    },
+    "marriage/wife-2": {
+      "seconds": 1.73,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "wife-1.mp3"
+    },
+    "marriage/wife-3": {
+      "seconds": 2.33,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "wife-1.mp3"
+    },
+    "marriage/wife-silent-1": {
+      "seconds": 2.99,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "wife-silent-1.mp3"
+    },
+    "marriage/wife-yes-1": {
+      "seconds": 1.97,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "wife-yes-1.mp3"
+    },
+    "marriage/wife-yes-2": {
+      "seconds": 0.51,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "wife-yes-1.mp3"
+    },
+    "marriage/wife-yes-3": {
+      "seconds": 3.22,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "wife-yes-1.mp3"
+    },
+    "talk/grandma-brake-1": {
+      "seconds": 2.31,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-brake-1.mp3"
+    },
+    "talk/grandma-brake-2": {
+      "seconds": 2.85,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-brake-1.mp3"
+    },
+    "talk/grandma-bye-1": {
+      "seconds": 1.35,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-bye-1.mp3"
+    },
+    "talk/grandma-bye-2": {
+      "seconds": 1.94,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-bye-1.mp3"
+    },
+    "talk/grandma-fast-1": {
+      "seconds": 3.65,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-fast-1.mp3"
+    },
+    "talk/grandma-fast-2": {
+      "seconds": 2.33,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-fast-1.mp3"
+    },
+    "talk/grandma-hello-1": {
+      "seconds": 1.41,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-hello-1.mp3"
+    },
+    "talk/grandma-hello-2": {
+      "seconds": 1.4,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-hello-1.mp3"
+    },
+    "talk/grandma-knock-1": {
+      "seconds": 1.88,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-knock-1.mp3"
+    },
+    "talk/grandma-knock-2": {
+      "seconds": 1.64,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "grandma-knock-1.mp3"
+    }
+  }
+}

@@ -12,7 +12,7 @@ import type { Words } from './words.ts';
 /** What the driver is called under a line of their own. */
 const YOU = 'შენ';
 /** Seconds before the story begins, between its lines at the least and at the most, and how long an answer may take. */
-const PACE = { first: 5, least: 1.6, most: 5, answer: 10 };
+const PACE = { first: 5, least: 1.6, most: 5, answer: 10, turn: 0.4 };
 /** The share of rides (of somebody who has a story untold) that get it. All of them while there are only a few to judge. */
 const CHANCE = 1;
 /** Remarks: braking harder than this (m/s²) for this long (s); this many km/h over the limit for this long; a knock taking this much off the car; and the rest between two remarks, s. */
@@ -133,24 +133,26 @@ export class Talk {
     const count = (beats: Beat[]): number => beats.reduce((n, b) => n + 1 + ('ask' in b ? 1 + Math.max(0, ...b.replies.map((r) => count(r.then ?? []))) : 0), 0);
     const lines = count(story.beats), ride = (this.rides.request?.trip ?? 900) / 6;
     const gap = Math.min(PACE.most, Math.max(PACE.least, (ride * 0.8 - PACE.first - lines * 4) / lines));
-    const play = async (beats: Beat[]): Promise<void> => {
-      for (const b of beats) {
+    // An answer follows its question at once, and so does what is said back to it; the rest is spread out.
+    const play = async (beats: Beat[], answering = false): Promise<void> => {
+      for (let i = 0; i < beats.length; i++) {
+        const b = beats[i];
         if (!alive()) return;
-        await this.sleep(gap);
+        await this.sleep((answering && i === 0) || 'you' in b || (i > 0 && 'you' in beats[i - 1]) ? PACE.turn : gap);
         if (!alive()) return;
-        if ('say' in b) await this.line(this.who!.first, b.say);
-        else if ('you' in b) await this.line(YOU, b.you);
+        if ('say' in b) await this.line(this.who!.first, b.say, b.voice);
+        else if ('you' in b) await this.line(YOU, b.you, b.voice);
         else {
-          await this.line(this.who!.first, b.ask);
+          await this.line(this.who!.first, b.ask, b.voice);
           if (!alive()) return;
           const n = await this.ask(b.ask, b.replies);
           if (!alive()) return;
           const r = b.replies[n];
           if (r) {
             this.mood += r.mood ?? 0;
-            await this.line(YOU, r.text);
-            await play(r.then ?? []);
-          } else await play(b.silent ?? []);
+            await this.line(YOU, r.text, r.voice);
+            await play(r.then ?? [], true);
+          } else await play(b.silent ?? [], true);
         }
       }
     };
@@ -159,9 +161,9 @@ export class Talk {
     if (alive()) this.finished = true;
   }
 
-  private line(speaker: string, text: string): Promise<void> {
+  private line(speaker: string, text: string, voice?: string): Promise<void> {
     this.log.push(`${speaker}: ${text}`);
-    return this.words.say(speaker, text);
+    return this.words.say(speaker, text, undefined, voice);
   }
 
   private sleep(seconds: number): Promise<void> {
@@ -183,7 +185,10 @@ export class Talk {
   /** One of the passenger's ready remarks. */
   private say(moment: Moment): void {
     const list = REACTIONS[moment][this.manner];
-    if (this.who && list.length) void this.line(this.who.first, list[Math.floor(Math.random() * list.length)]);
+    if (!this.who || !list.length) return;
+    // (Its recording, if this person's remarks have been voiced: 'talk/<person>-<moment>-<n>'.)
+    const i = Math.floor(Math.random() * list.length);
+    void this.line(this.who.first, list[i], `talk/${this.who.id}-${moment}-${i + 1}`);
   }
 
   /** What the driving draws from them: each remark costs a point of mood. */
@@ -207,7 +212,7 @@ export class Talk {
     const who = this.who, story = this.story;
     if (!who) return;
     const last = story ? (this.finished ? story.end : story.cut) : undefined;
-    if (last) void this.line(who.first, last); else this.say('bye');
+    if (last) void this.line(who.first, last, this.finished ? story?.endVoice : story?.cutVoice); else this.say('bye');
     const tip = Math.min(TIP_MOST, Math.max(0, this.mood));
     if (tip > 0) this.rides.tip(tip, `${who.name} left a tip of ${lari(tip)}.`);
     this.who = null;

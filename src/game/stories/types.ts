@@ -4,18 +4,20 @@
 /** One step of a story. */
 export type Beat =
   /** The passenger says something. */
-  | { say: string }
+  | { say: string; voice?: string }
   /** The driver says something (nobody chooses it). */
-  | { you: string }
+  | { you: string; voice?: string }
   /**
    * The passenger asks, and the driver may answer with a number key. Each answer has the words the driver says, how
    * the passenger takes it (`mood`: 1 pleased, -1 put out; left out, neither), and what follows. With no answer in
    * time, `silent` follows (or nothing).
    */
-  | { ask: string; replies: Reply[]; silent?: Beat[] };
+  | { ask: string; voice?: string; replies: Reply[]; silent?: Beat[] };
 
 export interface Reply {
   text: string;
+  /** The recording of a line, as npm run voice names it ('<story>/<scene>-<n>'); the same on any line above. */
+  voice?: string;
   mood?: number;
   then?: Beat[];
 }
@@ -30,4 +32,6 @@ export interface Story {
   /** Said on arriving when the story was told to its end, and when the ride ended before it was. */
   end?: string;
   cut?: string;
+  endVoice?: string;
+  cutVoice?: string;
 }
