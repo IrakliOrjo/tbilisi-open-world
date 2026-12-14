@@ -14,21 +14,25 @@ import { COMMISSION } from './rides.ts';
 import type { Rides, Trip } from './rides.ts';
 import type { Words } from './words.ts';
 
-/** A working day: how long the shift lasts, s of play (the user's word: 15 minutes), and when the driver is told it is nearly over. */
-export const DAY = { seconds: 15 * 60, warn: 120 };
+/**
+ * A working day: how long the shift lasts, s of play, and when the driver is told it is nearly over. Two hours, so
+ * that a day earns the 100 to 150 ₾ the user asked for at real fares (it was 15 minutes): about ten rides an hour at
+ * some 5.60 ₾ each after the app's share. The time left is saved, so a day can be played over several sittings.
+ */
+export const DAY = { seconds: 120 * 60, warn: 300 };
 /** After the last ride ends the screen waits this long, s, so that the fare and the rating are seen first. */
 const PAUSE = 3;
 /**
  * Step S1.3: the lease, lari a day, and how many days in a row may end in debt before the car is taken back.
- * (Measured on 2026-12-14: a request is on average 510 m away and 1.6 km long and pays 4.50 ₾, so a 15 minute day
- * is two or three rides, some 8 to 10 ₾ after the app's share. The fee is about a third of that.)
+ * (Measured on 2026-12-14: a request is on average 510 m away and 1.6 km long, two or three rides in 15 minutes; a
+ * two hour day at about 7 ₾ a ride is some 110 ₾ after the app's share. The fee is about a third of that.)
  */
-export const LEASE = { fee: 3, unpaidDays: 2 };
+export const LEASE = { fee: 40, unpaidDays: 2 };
 /**
  * Step S1.6: the first big goal: what it costs to buy the car from its owner, lari. A careful day leaves about
- * 5 ₾ after the lease and the charging, so this is some thirty days: seven or eight hours of play.
+ * 60 ₾ after the lease and the charging, so this is some twenty days. A guess: the user has not set it.
  */
-export const CAR_PRICE = 150;
+export const CAR_PRICE = 1200;
 
 /** What the save keeps of the day. */
 export interface DayState {
@@ -48,7 +52,10 @@ export interface DayState {
 interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number }
 
 /** 754 → "12:34". */
-export const clock = (seconds: number): string => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.floor(Math.max(0, seconds) % 60)).padStart(2, '0')}`;
+export const clock = (seconds: number): string => {
+  const s = Math.floor(Math.max(0, seconds)), two = (n: number): string => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+};
 
 export class Day {
   number = 1;

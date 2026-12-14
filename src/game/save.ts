@@ -25,8 +25,8 @@ export interface SaveData {
   flat?: boolean[];
 }
 
-/** Step S1.3: what the driver has in their pocket on the first day, lari: a few days of the lease, not more. */
-export const START_MONEY = 20;
+/** Step S1.3: what the driver has in their pocket on the first day, lari: a day of the lease and a charge, not more. */
+export const START_MONEY = 50;
 
 /** What a new game starts with: a little money and no debt. */
 export function newGame(at: SaveData['at'], hours: number): SaveData {

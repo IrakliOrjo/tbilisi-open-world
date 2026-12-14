@@ -23,8 +23,11 @@ import type { World } from './world.ts';
 /** Nobody; a request is on the screen; somebody waits at a kerb; they are getting in; they are being driven; they are getting out. */
 export type RideStage = 'free' | 'request' | 'pickup' | 'boarding' | 'riding' | 'alighting';
 
-/** The fare, lari: to start, a kilometre, a minute; and the least a ride costs. A first guess at Tbilisi's prices. */
-export const FARE = { base: 2, perKm: 0.8, perMinute: 0.2, least: 4 };
+/**
+ * The fare, lari: to start, a kilometre, a minute; and the least a ride costs. Tbilisi's prices, with the start raised
+ * by 2.50 ₾ on the user's word (2026-12-14): the usual ride of 1.6 km now pays about 7 ₾.
+ */
+export const FARE = { base: 4.5, perKm: 0.8, perMinute: 0.2, least: 6.5 };
 /** Seconds free at the wheel before the next passenger turns up (between the two). */
 const NEXT = [8, 20];
 /** How far off a passenger waits, metres in a straight line (within the streets that are loaded, so the parked cars there are known); how long a ride is along the streets, metres. */
