@@ -1,7 +1,13 @@
 // Phase S1: the working day. A day is one shift of so many minutes of play. The app shows the time left; when it
 // runs out no new requests come, a ride under way is finished, and then the day's screen comes up. Enter begins
 // the next day.
-import type { Rides } from './rides.ts';
+//
+// Step S1.2: the day's screen is its summary: what passengers paid, what the app kept, tips, each cost of the day,
+// what is left of it, the rides, how the rating moved, and the best and the worst review.
+import { lari } from './money.ts';
+import type { Money } from './money.ts';
+import { COMMISSION } from './rides.ts';
+import type { Rides, Trip } from './rides.ts';
 import type { Words } from './words.ts';
 
 /** A working day: how long the shift lasts, s of play (the user's word: 15 minutes), and when the driver is told it is nearly over. */
@@ -15,7 +21,12 @@ export interface DayState {
   number: number;
   /** Seconds of the shift left. */
   left: number;
+  /** Step S1.2: the app's sums and the rating as they stood when the day began; and what was spent since, by what on. */
+  from?: Start;
+  costs?: Record<string, number>;
 }
+
+interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number }
 
 /** 754 → "12:34". */
 export const clock = (seconds: number): string => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.floor(Math.max(0, seconds) % 60)).padStart(2, '0')}`;
@@ -28,15 +39,21 @@ export class Day {
   /** Called when the day's number or its screen changes, e.g. to save. */
   onChange: (() => void) | null = null;
 
-  protected readonly rides: Rides;
-  protected readonly words: Words;
-  protected readonly screen: HTMLElement;
+  /** What the day has cost so far, lari, by what it was spent on (the words the payment was noted with). */
+  costs: Record<string, number> = {};
+  private from: Start;
+  private readonly rides: Rides;
+  private readonly words: Words;
+  private readonly money: Money;
+  private readonly screen: HTMLElement;
   private pause = PAUSE;
   private warned = false;
 
-  constructor(rides: Rides, words: Words) {
+  constructor(rides: Rides, words: Words, money: Money) {
     this.rides = rides;
     this.words = words;
+    this.money = money;
+    this.from = this.now();
     this.screen = Object.assign(document.createElement('div'), { id: 'day', className: 'panel', hidden: true });
     document.body.append(this.screen);
   }
@@ -47,7 +64,40 @@ export class Day {
   }
 
   get state(): DayState {
-    return { number: this.number, left: Math.ceil(this.left) };
+    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs };
+  }
+
+  /** The app's sums and the rating at this moment. */
+  private now(): Start {
+    const T = this.rides.totals;
+    return { rides: T.rides, gross: T.gross, commission: T.commission, net: T.net, tips: T.tips ?? 0, rating: this.rides.rating };
+  }
+
+  /** Told of every payment the player makes: it is one of the day's costs. */
+  spent(why: string, amount: number): void {
+    this.costs[why] = Math.round(((this.costs[why] ?? 0) + amount) * 100) / 100;
+    this.onChange?.();
+  }
+
+  /**
+   * The day's sums so far, lari: what passengers paid, the app's share, tips, anything else the app paid (a fee for
+   * a passenger who never came), what the driver earned in all, the costs in all, and what is left.
+   */
+  get sums(): { rides: number; gross: number; commission: number; tips: number; fees: number; earned: number; costs: number; left: number } {
+    const a = this.from, b = this.now(), r = (n: number): number => Math.round(n * 100) / 100;
+    const gross = r(b.gross - a.gross), commission = r(b.commission - a.commission), tips = r(b.tips - a.tips), earned = r(b.net - a.net);
+    const costs = r(Object.values(this.costs).reduce((s, c) => s + c, 0));
+    return { rides: b.rides - a.rides, gross, commission, tips, fees: r(earned - (gross - commission) - tips), earned, costs, left: r(earned - costs) };
+  }
+
+  /** The day's rated rides: the best and the worst of them (the worst only when it is another ride and no better). */
+  get reviews(): { best: Trip | null; worst: Trip | null } {
+    const rated = this.rides.history.filter((t) => t.day === this.number && t.stars);
+    if (!rated.length) return { best: null, worst: null };
+    // Of equal stars, the one with words; then the newer.
+    const score = (t: Trip): number => t.stars! * 2 + (t.review ? 1 : 0);
+    const best = rated.reduce((a, t) => (score(t) > score(a) ? t : a)), worst = rated.reduce((a, t) => (t.stars! * 2 - (t.review ? 1 : 0) < a.stars! * 2 - (a.review ? 1 : 0) ? t : a));
+    return { best, worst: worst !== best && worst.stars! < 5 ? worst : null };
   }
 
   /** Puts the day back as it was saved; with nothing saved, the first day begins. */
@@ -59,6 +109,9 @@ export class Day {
     this.showing = false;
     this.screen.hidden = true;
     this.rides.closed = this.left <= 0;
+    this.rides.day = this.number;
+    this.from = s?.from ?? this.now();
+    this.costs = { ...(s?.costs ?? {}) };
   }
 
   /** Call every frame of play. */
@@ -102,6 +155,9 @@ export class Day {
     this.showing = false;
     this.screen.hidden = true;
     this.rides.closed = false;
+    this.rides.day = this.number;
+    this.from = this.now();
+    this.costs = {};
     this.words.message('Taxi', `Day ${this.number}. Your shift has begun.`);
     this.onChange?.();
   }
@@ -115,9 +171,36 @@ export class Day {
 
   /** What the day's screen says. */
   protected fill(): void {
-    const el = (cls: string, text: string): HTMLElement => Object.assign(document.createElement('div'), { className: cls, textContent: text });
+    const el = (cls: string, text: string, tag = 'div'): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+    const line = (label: string, value: string, cls = 'line'): HTMLElement => { const d = el(cls, label); d.append(el('side', value, 'span')); return d; };
+    const S = this.sums, R = this.rides, rows: HTMLElement[] = [el('head', `Day ${this.number} is over`)];
+    rows.push(line('Rides finished', String(S.rides)), line('Passengers paid', lari(S.gross)), line(`The app kept (${Math.round(COMMISSION * 100)}%)`, `−${lari(S.commission)}`));
+    if (S.tips) rows.push(line('Tips', `+${lari(S.tips)}`));
+    if (S.fees > 0.005) rows.push(line('Paid by the app for waiting', `+${lari(S.fees)}`));
+    rows.push(line('You earned', lari(S.earned)));
+    const costs = Object.entries(this.costs);
+    rows.push(el('sub', 'Costs'));
+    for (const [why, sum] of costs) rows.push(line(why, `−${lari(sum)}`, 'line cost'));
+    if (!costs.length) rows.push(line('Nothing spent', '', 'line cost'));
+    const total = line('Left of the day', `${S.left < 0 ? '−' : '+'}${lari(Math.abs(S.left))}`, 'total');
+    total.lastElementChild!.classList.add(S.left < 0 ? 'minus' : 'plus');
+    rows.push(total, line('In hand', lari(this.money.value)));
+    if (this.money.debt > 0) rows.push(line('You owe', lari(this.money.debt), 'line cost'));
+    // The rating: where it stood in the morning and where it stands now.
+    const was = this.from.rating, is = R.rating, moved = Math.round((is - was) * 100) / 100;
+    rows.push(el('sub', 'Rating'), line('Your rating', `★ ${was.toFixed(2)} → ★ ${is.toFixed(2)}${moved ? ` (${moved > 0 ? '+' : '−'}${Math.abs(moved).toFixed(2)})` : ''}`));
+    const review = (label: string, t: Trip): HTMLElement => {
+      const d = el(`review${t.stars! < 4 ? ' low' : ''}`, '');
+      d.append(el('label', `${label} · ${t.name}`), el('stars', `${'★'.repeat(t.stars!)}${'☆'.repeat(5 - t.stars!)}${t.review ? ` “${t.review}”` : ''}`));
+      return d;
+    };
+    const { best, worst } = this.reviews;
+    if (best) rows.push(review(worst ? 'Best review' : 'Review of the day', best));
+    if (worst) rows.push(review('Worst review', worst));
+    if (!best) rows.push(el('review', 'Nobody rated you today.'));
     const keys = el('keys', ' begin the next day');
-    keys.prepend(Object.assign(document.createElement('kbd'), { textContent: 'Enter' }));
-    this.screen.replaceChildren(el('head', `Day ${this.number} is over`), keys);
+    keys.prepend(el('', 'Enter', 'kbd'));
+    rows.push(keys);
+    this.screen.replaceChildren(...rows);
   }
 }

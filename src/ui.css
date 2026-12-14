@@ -225,8 +225,21 @@ body.scene #app, body.scene #app-mark { visibility: hidden; }
 #reply .question { font-weight: 700; margin-bottom: 2px; }
 body.scene #reply { visibility: hidden; }
 /* Step S1.1: the day's screen, in the middle; and the shift's time in the app's mark. */
-#day { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 360px; max-width: 90vw; z-index: 7; font-size: 14px; line-height: 1.6; padding: 16px 18px; }
+#day { top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(255, 255, 255, 0.96); width: 360px; max-width: 90vw; z-index: 7; font-size: 14px; line-height: 1.6; padding: 16px 18px; }
 #day .head { font-size: 19px; font-weight: 700; margin-bottom: 8px; }
 #day .keys { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(128, 128, 128, 0.35); }
 #app-mark .shift { font-variant-numeric: tabular-nums; }
 body.scene #day { visibility: hidden; }
+/* Step S1.2: the day's sums. */
+#day .side { float: right; margin-left: 10px; font-variant-numeric: tabular-nums; }
+#day .line .side { font-weight: 600; }
+#day .line.cost { padding-left: 12px; }
+#day .line.cost .side { color: #c0483c; }
+#day .sub { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(128, 128, 128, 0.35); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.75; }
+#day .total { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(128, 128, 128, 0.35); font-size: 16px; font-weight: 700; }
+#day .total .side.plus { color: #2e9e52; }
+#day .total .side.minus { color: #c0483c; }
+#day .review { margin-top: 4px; font-size: 13px; line-height: 1.4; }
+#day .review .stars { color: #c58a00; }
+#day .review.low .stars { color: #c0483c; }
+#day .review .label { font-size: 12px; opacity: 0.75; }

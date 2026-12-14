@@ -65,6 +65,8 @@ export interface Trip {
   review?: string;
   /** How it ended: paid in full; the passenger never came (the app's fee); the driver cancelled; the passenger gave up or was left. */
   end: 'paid' | 'no-show' | 'cancelled' | 'lost';
+  /** Step S1.2: the working day it was on. */
+  day?: number;
 }
 
 /** The driver's rating is the mean of this many ratings, the newest. */
@@ -138,6 +140,8 @@ export class Rides {
   online = true;
   /** Step S1.1: the shift is over (day.ts): no requests come, whatever the switch says. A ride under way still goes on. */
   closed = false;
+  /** Which working day it is (set by day.ts), written on each ride. */
+  day = 1;
   /** Rides the driver cancelled after taking them. */
   cancelled = 0;
   /** Step T3.4: the last rides, newest first, and the sums of all of them, lari and metres. */
@@ -489,7 +493,7 @@ export class Rides {
   /** Writes a ride into the history and the sums, and keeps them. */
   private record(end: Trip['end'], fare: number, net: number, commission: number): void {
     const q = this.request;
-    this.history.unshift({ name: q?.name ?? '?', from: q?.pickup.street ?? '', to: q?.destination.street ?? '', metres: end === 'paid' ? Math.round(this.metres) : 0, fare, commission, net, end });
+    this.history.unshift({ name: q?.name ?? '?', from: q?.pickup.street ?? '', to: q?.destination.street ?? '', metres: end === 'paid' ? Math.round(this.metres) : 0, fare, commission, net, end, day: this.day });
     this.history.length = Math.min(this.history.length, 30);
     const T = this.totals;
     if (end === 'paid') { T.rides++; T.metres += this.metres; }

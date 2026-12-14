@@ -206,7 +206,7 @@ async function start(): Promise<void> {
   };
   if (population) population.onPasserby = (_id, figure) => { if (figure.report.credit) peopleCredits([figure.report.credit]); };
   const money = new Money($('money'));
-  money.onMoved = (amount) => sound.play(amount > 0 ? 'money-in' : 'money-out');
+  money.onMoved = (amount, why) => { sound.play(amount > 0 ? 'money-in' : 'money-out'); if (amount < 0) day?.spent(why, -amount); };
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -278,7 +278,7 @@ async function start(): Promise<void> {
   if (rides) rides.heard = (what) => { sound.play(what === 'request' ? 'phone-ring' : 'click'); };
   const taxiApp = rides ? new TaxiApp(rides) : null;
   // Step S1.1: the working day: a shift with an end.
-  const day = rides ? new Day(rides, words) : null;
+  const day = rides ? new Day(rides, words, money) : null;
   if (taxiApp) taxiApp.day = day;
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
