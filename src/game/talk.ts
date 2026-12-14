@@ -1,5 +1,6 @@
 // Step T8.2: passengers talk. During a ride the passenger greets the driver, may tell a story (stories/: a short
-// conversation in which the driver can answer with the number keys), remarks on hard braking, speeding and knocks,
+// conversation in which the driver can answer with the number keys), remarks on hard braking, speeding, knocks, red
+// lights and speed cameras (step S2.3),
 // and says goodbye. What they made of it all (their mood) becomes a small tip. Subtitles only: no voices yet.
 import { lari } from './money.ts';
 import { TOWN_SPEED } from './rides.ts';
@@ -29,6 +30,7 @@ const TIP_MOST = 3;
 const RATING = { slow: 1.7, grace: 40, late: 2, lateGrace: 45, kind: 0.4 };
 const REVIEWS = {
   knock: ['მანქანას დაეჯახა, როცა შიგ ვიჯექი.', 'ავარიაში მოვყევით. მეორედ აღარ ჩავჯდები.', 'გზაში რაღაცას დაეჯახა.'],
+  red: ['წითელზე გაიარა.', 'შუქნიშანს ყურადღებას არ აქცევს. საშიშია.', 'წითელ შუქზე გავიდა, როცა მანქანაში ვიჯექი.'],
   fast: ['ძალიან სწრაფად დადის.', 'მთელი გზა სიჩქარეს აჭარბებდა.', 'ძალიან ჩქარობდა, თავს უსაფრთხოდ ვერ ვგრძნობდი.'],
   brake: ['მკვეთრად ამუხრუჭებს, მშვიდი მგზავრობა არ იყო.', 'ბიძგებით ატარებს.'],
   slow: ['ძალიან დიდხანს ვიარეთ.', 'ნელა მიდიოდა. დამაგვიანდა.'],
@@ -80,7 +82,7 @@ export class Talk {
   private hooked: Vehicle | null = null;
   private knocked = false;
   /** This ride, for the rating: what the passenger remarked on and how often, how long the taxi took to come, and what the ride and the wait should take, s. */
-  private seen = { brake: 0, fast: 0, knock: 0 };
+  private seen = { brake: 0, fast: 0, knock: 0, red: 0 };
   private came = 0;
   private fair = { ride: 0, wait: 0 };
   /** For the checks: the last rating given, and why. */
@@ -191,7 +193,7 @@ export class Talk {
     this.manner = MANNER[id] ?? 'adult';
     this.mood = 0;
     this.finished = false;
-    this.seen = { brake: 0, fast: 0, knock: 0 };
+    this.seen = { brake: 0, fast: 0, knock: 0, red: 0 };
     const q = this.rides.request;
     this.fair = { ride: (q?.trip ?? 0) / TOWN_SPEED, wait: (q?.away ?? 0) / TOWN_SPEED };
     this.rest = 6;
@@ -308,6 +310,19 @@ export class Talk {
     this.say(what);
   }
 
+  /**
+   * Step S2.3: the taxi was caught at a red light or by a speed camera. A passenger on board says so at once and
+   * remembers it for the rating: a red light weighs as much as a knock, a camera as much as a remark on the speed.
+   */
+  caught(kind: 'red' | 'speed'): void {
+    if (this.rides.stage !== 'riding' || !this.who) return;
+    this.mood -= kind === 'red' ? 2 : 1;
+    this.seen[kind === 'red' ? 'red' : 'fast']++;
+    this.rest = REMARK.rest;
+    this.over = 0;
+    this.say(kind === 'red' ? 'red' : 'flash');
+  }
+
   /** At the end of a paid ride: the story's last line, or its cut, or a plain goodbye; and the tip. */
   private farewell(): void {
     const who = this.who, story = this.story;
@@ -328,13 +343,14 @@ export class Talk {
     const S = this.seen, why: string[] = [];
     let stars = 5;
     if (S.knock) { stars -= S.knock > 1 ? 3 : 2; why.push('knock'); }
+    if (S.red) { stars -= S.red > 1 ? 3 : 2; why.push('red'); }
     if (S.fast) { stars -= S.fast > 2 ? 2 : 1; why.push('fast'); }
     // (One hard stop can be anybody's fault.)
     if (S.brake > 1) { stars -= S.brake > 3 ? 2 : 1; why.push('brake'); }
     if (this.fair.ride > 0 && this.rides.seconds > this.fair.ride * RATING.slow + RATING.grace) { stars--; why.push('slow'); }
     if (this.came > this.fair.wait * RATING.late + RATING.lateGrace) { stars--; why.push('late'); }
     // Somebody who enjoyed the talk forgives one thing.
-    if (stars < 5 && this.mood + S.brake + S.fast + S.knock > 0) stars++;
+    if (stars < 5 && this.mood + S.brake + S.fast + S.knock + S.red * 2 > 0) stars++;
     stars = Math.max(1, Math.min(5, stars));
     const pick = (list: string[]): string => list[Math.floor(Math.random() * list.length)];
     const liked = this.mood > 0 && this.story;

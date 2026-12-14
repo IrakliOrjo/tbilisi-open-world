@@ -38,6 +38,8 @@ export const SOUNDS = {
   'money-in': { bus: 'phone', make: one(synth.moneyIn), volume: 0.45, priority: 8 },
   'money-out': { bus: 'phone', make: one(synth.moneyOut), volume: 0.35, priority: 8 },
   'click': { bus: 'phone', make: one(synth.click), volume: 0.3, pitch: 0.04, priority: 8 },
+  /** Phase S2: a camera has caught the taxi. */
+  'camera-flash': { bus: 'phone', make: one(synth.shutter), volume: 0.5, priority: 8 },
   'refuse': { bus: 'phone', make: one(synth.refuse), volume: 0.25, priority: 8 },
   'objective': { bus: 'phone', make: one(synth.objective), volume: 0.3, priority: 7 },
 

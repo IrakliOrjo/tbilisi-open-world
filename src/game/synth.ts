@@ -187,6 +187,14 @@ export function click(): Float32Array {
     .level();
 }
 
+/** Phase S2: caught by a camera: a shutter, two quick clicks. */
+export function shutter(): Float32Array {
+  return new Track(0.16)
+    .noise(0, { length: 0.012, centre: 4200, q: 1.5, decay: 0.006, gain: 2.5 })
+    .noise(0.07, { length: 0.016, centre: 2600, q: 1.5, decay: 0.008, gain: 2 })
+    .level();
+}
+
 /** Refused (not enough money, not allowed): two short low buzzes. */
 export function refuse(): Float32Array {
   return new Track(0.25)
