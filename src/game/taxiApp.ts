@@ -1,0 +1,73 @@
+// Step T3: what the taxi app shows. A small mark under the money says whether the driver is online (O switches);
+// T opens the app's screen: the sums of all rides (what passengers paid, what the app kept, what is left), how
+// many requests were taken, and the last rides one by one.
+import { lari } from './money.ts';
+import { COMMISSION } from './rides.ts';
+import type { Rides } from './rides.ts';
+
+/** The app has no name yet (the user will choose one). */
+export const APP_NAME = 'Taxi app';
+
+export class TaxiApp {
+  private readonly rides: Rides;
+  private readonly mark: HTMLElement;
+  private readonly screen: HTMLElement;
+  private shown = -1;
+  private markShown = '';
+
+  constructor(rides: Rides) {
+    this.rides = rides;
+    this.mark = Object.assign(document.createElement('div'), { id: 'app-mark', className: 'panel', hidden: true });
+    this.screen = Object.assign(document.createElement('div'), { id: 'app', className: 'panel', hidden: true });
+    document.body.append(this.mark, this.screen);
+  }
+
+  get open(): boolean {
+    return !this.screen.hidden;
+  }
+
+  /** T opens and shuts the screen. True when the key was that. */
+  key(e: KeyboardEvent): boolean {
+    if (e.code !== 'KeyT' || e.repeat) return false;
+    this.screen.hidden = !this.screen.hidden;
+    this.shown = -1;
+    return true;
+  }
+
+  /** Call every frame. `visible`: in play, with the screen's panels showing. */
+  update(visible: boolean): void {
+    const R = this.rides, mark = !visible ? '' : R.online ? 'on' : 'off';
+    if (mark !== this.markShown) {
+      this.markShown = mark;
+      this.mark.hidden = !mark;
+      this.mark.className = `panel ${mark}`;
+      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), mark === 'on' ? 'Online ' : 'Offline ', Object.assign(document.createElement('kbd'), { textContent: 'O' }));
+    }
+    // A request needs the room.
+    if (!visible || R.stage === 'request') { if (!this.screen.hidden) this.screen.hidden = true; return; }
+    if (this.screen.hidden || this.shown === R.changed) return;
+    this.shown = R.changed;
+    const el = (tag: string, cls: string, text = ''): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+    const line = (label: string, value: string): HTMLElement => { const d = el('div', 'line', label); d.append(el('span', 'side', value)); return d; };
+    const T = R.totals, asked = R.taken + R.declined + R.missed;
+    const list = el('div', 'list');
+    for (const t of R.history.slice(0, 8)) {
+      const what = t.end === 'paid' ? `+${lari(t.net)}` : t.end === 'no-show' ? `no-show +${lari(t.net)}` : t.end === 'cancelled' ? 'cancelled' : 'left unpaid';
+      const row = el('div', `trip ${t.end}`, t.name);
+      row.append(el('span', 'side', what), el('div', 'way', `${t.from} → ${t.to}${t.metres ? ` · ${(t.metres / 1000).toFixed(1)} km` : ''}`));
+      list.append(row);
+    }
+    if (!R.history.length) list.append(el('div', 'empty', 'No rides yet.'));
+    this.screen.replaceChildren(
+      el('div', 'head', APP_NAME),
+      line('Rides finished', String(T.rides)),
+      line('Passengers paid', lari(T.gross)),
+      line(`The app kept (${Math.round(COMMISSION * 100)}%)`, lari(T.commission)),
+      line('You earned', lari(T.net)),
+      line('Requests taken', asked ? `${Math.round((R.taken / asked) * 100)}% of ${asked}` : 'none yet'),
+      line('Cancelled by you', String(R.cancelled)),
+      el('div', 'sub', 'Last rides'),
+      list,
+    );
+  }
+}

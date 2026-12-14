@@ -24,6 +24,7 @@ import { QUALITIES, QUALITY, guessQuality, keepQuality, readQuality } from './ga
 import { pictures } from './game/pictures.ts';
 import type { Quality } from './game/quality.ts';
 import { Rides } from './game/rides.ts';
+import { TaxiApp } from './game/taxiApp.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
 import { CAR_PAINTS, CAR_SHAPES } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
@@ -264,6 +265,7 @@ async function start(): Promise<void> {
     player: () => ({ x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' }),
   }, markers, words, money, driving, () => taxi) : null;
   if (rides) rides.heard = (what) => { sound.play(what === 'request' ? 'phone-ring' : 'click'); };
+  const taxiApp = rides ? new TaxiApp(rides) : null;
   /**
    * The driver stays with the taxi: on foot they can go no further than this from it (metres). Walking on is not
    * stopped dead: the part of each step that leads away is taken off, so they slide along the edge.
@@ -378,6 +380,7 @@ async function start(): Promise<void> {
       sound.play('click');
       if (saved && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Start over? Press again'; return; }
       clearSave();
+      rides?.reset();
       begin(freshGame(newGame(spawn, params.has('t') ? atmosphere.hours : 15)), true);
     };
     startEl.hidden = false;
@@ -387,7 +390,7 @@ async function start(): Promise<void> {
   // The key help opens by itself the first time, for a new game.
   const freshGame = (d: SaveData): SaveData => { $('help').hidden = false; return d; };
   const startParam = params.get('start');
-  if (startParam === 'new') { clearSave(); begin(newGame(spawn, atmosphere.hours), true); }
+  if (startParam === 'new') { clearSave(); rides?.reset(); begin(newGame(spawn, atmosphere.hours), true); }
   else if (startParam === 'continue') { const saved = readSave(); begin(saved ?? newGame(spawn, atmosphere.hours), !saved); }
   else offerStart();
   // The time of day and where the taxi stands change without a payment: looked at every two seconds.
@@ -491,7 +494,7 @@ async function start(): Promise<void> {
       if (a && (driving.stage === 'foot' || (a.inCar && driving.stage === 'driving'))) { shopAt.copy(character.position); a.act(); }
       else void identify();
     }
-    if (rides?.key(e)) return;
+    if (playing && (rides?.key(e) || taxiApp?.key(e))) return;
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
     if (e.code === 'KeyP' && !e.repeat) words.togglePhone();
     if (e.code === 'Enter' && !e.repeat) words.skip();
@@ -578,7 +581,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -610,6 +613,7 @@ async function start(): Promise<void> {
     sculptures.update();
     leash();
     rides?.update(dt);
+    taxiApp?.update(playing && hudVisible);
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';

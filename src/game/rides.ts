@@ -36,6 +36,32 @@ const PATIENCE = 30, KERB_PATIENCE = 300;
 /** Who has got out is seen walking off for this long, or until this far from the player. */
 const GONE = { seconds: 45, metres: 90 };
 
+/** Step T3.4: the share of each fare the app keeps. */
+export const COMMISSION = 0.2;
+/**
+ * Step T3.3: passengers who are not at the kerb when the taxi arrives: the share who come out late, the share who
+ * never come; how long the driver is asked to wait (s, counted while the taxi stands within `near` metres of the
+ * mark); what the app pays for a wait that ends with nobody (lari, no commission); and when a late one comes out (s).
+ */
+const LATE = { comes: 0.1, never: 0.05, wait: 45, near: 40, fee: 2, after: [8, 28] };
+/** Cancelling a ride already taken: X twice within this many seconds. */
+const CONFIRM = 3;
+const KEPT = 'taxi.app';
+
+/** A ride as the app's history keeps it. */
+export interface Trip {
+  name: string;
+  from: string;
+  to: string;
+  metres: number;
+  /** What the passenger paid, what the app kept, and what the driver got, lari. */
+  fare: number;
+  commission: number;
+  net: number;
+  /** How it ended: paid in full; the passenger never came (the app's fee); the driver cancelled; the passenger gave up or was left. */
+  end: 'paid' | 'no-show' | 'cancelled' | 'lost';
+}
+
 /** A request stays on the screen this long, s. */
 const ANSWER = 15;
 /** What the fare is guessed from before the ride: the speed a ride through town averages, m/s. */
@@ -84,7 +110,7 @@ export class Rides {
   declined = 0;
   missed = 0;
   /** Told of what should be heard: a request coming in, and its answer. */
-  heard: ((what: 'request' | 'taken' | 'declined') => void) | null = null;
+  heard: ((what: 'request' | 'taken' | 'declined' | 'switch') => void) | null = null;
   /** Who is waiting or riding, where they wait and where they want to go. */
   passenger: Actor | null = null;
   pickup: Kerb | null = null;
@@ -97,14 +123,32 @@ export class Rides {
   lost = 0;
   /** Seconds until somebody turns up (counted while free at the wheel). */
   wait = NEXT[0];
-  /** False: nobody new turns up (a ride under way still goes on). */
-  on = true;
+  /** Step T3.1: online, requests come in; offline, none do (a ride under way still goes on). O switches. */
+  online = true;
+  /** Rides the driver cancelled after taking them. */
+  cancelled = 0;
+  /** Step T3.4: the last rides, newest first, and the sums of all of them, lari and metres. */
+  history: Trip[] = [];
+  totals = { rides: 0, gross: 0, commission: 0, net: 0, metres: 0 };
+  /** Goes up whenever anything the app shows has changed. */
+  changed = 0;
+  /** With a request taken: seconds the driver is still asked to wait for somebody who is not at the kerb (0: nobody is waited for). */
+  waitLeft = 0;
 
   private marker: Marker | null = null;
   private readonly actors = new Map<string, Promise<Actor | null>>();
   /** Those who have got out and are walking off: how long ago. */
   private readonly leaving = new Map<Actor, number>();
   private looking = false;
+  /** Step T3.3: whoever asked is not at the kerb: who it is, whether they will come at all, in how many seconds, and whether the taxi has got there. */
+  private guest: Actor | null = null;
+  private comes = false;
+  private comesIn = 0;
+  private arrived = false;
+  /** They have come out and are walking up to the kerb. */
+  private coming = false;
+  /** Seconds left to press X again. */
+  private confirm = 0;
   private alone = 0;
   private waited = 0;
   private readonly last = { x: 0, z: 0, set: false };
@@ -142,6 +186,7 @@ export class Rides {
     this.meter = Object.assign(document.createElement('div'), { id: 'fare', className: 'panel mono', hidden: true });
     this.card = Object.assign(document.createElement('div'), { id: 'request', className: 'panel', hidden: true });
     document.body.append(this.meter, this.card);
+    this.restore();
   }
 
   /** What the ride costs so far, lari. */
@@ -163,22 +208,63 @@ export class Rides {
     this.driving.hold = false;
     const o = taxi.object.position;
     if (this.stage === 'free') {
-      if (this.on && atWheel && !this.looking && (this.wait -= dt) <= 0) this.offer(o.x, -o.z, taxi.heading);
+      if (this.online && atWheel && !this.looking && (this.wait -= dt) <= 0) this.offer(o.x, -o.z, taxi.heading);
     } else if (this.stage === 'request' && this.request) {
       // Unanswered, or the driver has got out: it goes to somebody else.
-      if ((this.request.left -= dt) <= 0 || !atWheel) { this.missed++; this.dismiss(); }
-    } else if (this.stage === 'pickup' && who && this.pickup) {
-      this.waited += dt;
-      // Stopped beside them, or at the mark in the lane they stand by.
-      if (atWheel && Math.abs(taxi.speed) < STOP.speed && (Math.hypot(who.x - o.x, who.y + o.z) < STOP.reach || Math.hypot(this.pickup.laneX - o.x, this.pickup.laneY + o.z) < STOP.mark)) {
-        // Into the back, by the door on their side of the car.
-        const side = taxi.object.worldToLocal(who.object.position.clone()).x > 0 ? 3 : 2;
-        who.face(null);
-        who.board(taxi, side as Seat);
-        this.clearMarker();
-        this.words.objective(null);
-        this.stage = 'boarding';
-      } else if (this.waited > KERB_PATIENCE) this.lose(`${this.first} stopped waiting and went another way.`);
+      if ((this.request.left -= dt) <= 0 || !atWheel) { this.missed++; this.dismiss(); this.keep(); }
+    } else if (this.stage === 'pickup' && this.pickup) {
+      const P = this.pickup, stopped = atWheel && Math.abs(taxi.speed) < STOP.speed, fromMark = Math.hypot(P.laneX - o.x, P.laneY + o.z);
+      if (this.confirm > 0) this.confirm -= dt;
+      if (who && !this.coming) {
+        this.waited += dt;
+        // Stopped beside them, or at the mark in the lane they stand by.
+        if (stopped && (Math.hypot(who.x - o.x, who.y + o.z) < STOP.reach || fromMark < STOP.mark)) {
+          // Into the back, by the door on their side of the car.
+          const side = taxi.object.worldToLocal(who.object.position.clone()).x > 0 ? 3 : 2;
+          who.face(null);
+          who.board(taxi, side as Seat);
+          this.clearMarker();
+          this.words.objective(null);
+          this.waitLeft = this.confirm = 0;
+          this.stage = 'boarding';
+        } else if (this.waited > KERB_PATIENCE) this.lose(`${this.first} stopped waiting and went another way.`);
+      } else if (who) {
+        // Coming out late: once at the kerb they are an ordinary passenger.
+        if (!who.walking) { this.coming = false; this.waitLeft = 0; who.face(() => this.streets.player()); }
+      } else if (!this.arrived) {
+        // Nobody at the kerb: it shows once the taxi is there.
+        if (stopped && fromMark < STOP.mark + 6) {
+          this.arrived = true;
+          this.waitLeft = LATE.wait;
+          this.words.message('Taxi', `${this.first} is not at the pickup. Wait a little: if nobody comes, the app pays ${lari(LATE.fee)}.`);
+        }
+      } else if (fromMark < LATE.near) {
+        this.waitLeft -= dt;
+        const guest = this.guest;
+        if (this.comes && guest && (this.comesIn -= dt) <= 0) {
+          // From some way along the same pavement, hurrying to the kerb.
+          let from = { x: P.x, y: P.y };
+          const on = this.nav.nearestPath(P.x, P.y, 6, this.kerb);
+          if (on) {
+            const length = this.nav.paths.length[on.line], s = on.s + 24 <= length ? on.s + 24 : Math.max(0, on.s - 24);
+            this.nav.paths.at(on.line, s, this.kerb);
+            from = { x: this.kerb.x, y: this.kerb.y };
+          }
+          guest.place(from.x, from.y, Math.atan2(P.x - from.x, P.y - from.y));
+          this.passenger = guest;
+          this.guest = null;
+          // (Should the pavements lead them a long way round, they are simply there.)
+          this.coming = guest.walkTo(P.x, P.y, HURRY) && guest.toGo < 60;
+          if (!this.coming) guest.place(P.x, P.y, Math.atan2(P.laneX - P.x, P.laneY - P.y));
+          this.words.message('Taxi', `${this.first} is coming out now.`);
+        } else if (this.waitLeft <= 0) {
+          // Nobody came: the app pays for the wait.
+          this.money.pay(LATE.fee, 'No-show fee');
+          this.record('no-show', 0, LATE.fee, 0);
+          this.words.message('Taxi', `${this.first} did not show up. The app paid you ${lari(LATE.fee)} for the wait.`);
+          this.release();
+        }
+      }
     } else if (this.stage === 'boarding' && who) {
       // The car stands while they get in.
       this.driving.hold = true;
@@ -202,10 +288,12 @@ export class Rides {
       this.driving.hold = atWheel;
       if (!who.riding) {
         if (this.paying) {
-          const fare = this.fare;
-          this.money.pay(fare, 'Fare');
+          // The app keeps its share of the fare.
+          const fare = this.fare, commission = Math.round(fare * COMMISSION * 10) / 10, net = Math.round((fare - commission) * 10) / 10;
+          this.money.pay(net, 'Fare');
           this.paid++;
-          this.words.message('Taxi', `${this.first} paid ${lari(fare)} for ${(this.metres / 1000).toFixed(1)} km in ${Math.max(1, Math.round(this.seconds / 60))} min.`);
+          this.record('paid', fare, net, commission);
+          this.words.message('Taxi', `${this.first} paid ${lari(fare)} for ${(this.metres / 1000).toFixed(1)} km. The app keeps ${lari(commission)}; you get ${lari(net)}.`);
           this.finish(who);
         } else this.lose(`${this.first} got tired of waiting and left without paying.`);
       }
@@ -273,10 +361,24 @@ export class Rides {
     if (!who) { this.dismiss(); return; }
     const pickup = q.pickup, first = q.name.split(' ')[0];
     this.taken++;
-    who.place(pickup.x, pickup.y, Math.atan2(pickup.laneX - pickup.x, pickup.laneY - pickup.y));
-    // They watch for the taxi once it is near.
-    who.face(() => { const p = this.streets.player(); return Math.hypot(p.x - who.x, p.y - who.y) < 40 ? p : null; });
-    this.passenger = who;
+    // Most stand at the kerb at once; some are not there when the taxi arrives, and of those some never come (step T3.3).
+    const late = this.forceLate ?? (Math.random() < LATE.comes + LATE.never ? (Math.random() < LATE.comes / (LATE.comes + LATE.never) ? 'comes' : 'never') : 'no');
+    this.arrived = this.coming = false;
+    this.waitLeft = this.confirm = 0;
+    if (late === 'no') {
+      who.place(pickup.x, pickup.y, Math.atan2(pickup.laneX - pickup.x, pickup.laneY - pickup.y));
+      // They watch for the taxi once it is near.
+      who.face(() => { const p = this.streets.player(); return Math.hypot(p.x - who.x, p.y - who.y) < 40 ? p : null; });
+      this.passenger = who;
+      this.guest = null;
+    } else {
+      who.object.visible = false;
+      this.passenger = null;
+      this.guest = who;
+      this.comes = late === 'comes';
+      this.comesIn = LATE.after[0] + Math.random() * (LATE.after[1] - LATE.after[0]);
+    }
+    this.keep();
     this.pickup = pickup;
     this.destination = { x: q.destination.laneX, y: q.destination.laneY, street: q.destination.street };
     this.waited = 0;
@@ -286,12 +388,87 @@ export class Rides {
     this.words.objective(`Pick up ${first} on ${pickup.street}`);
   }
 
+  /** For the checks: the next request taken has its passenger standing at the kerb ('no'), coming out late, or never coming. */
+  forceLate: 'no' | 'comes' | 'never' | null = null;
+
   /** Turns the request on the screen down. */
   decline(): void {
     if (this.stage !== 'request' || this.looking) return;
     this.declined++;
     this.heard?.('declined');
     this.dismiss();
+    this.keep();
+  }
+
+  /** Step T3.1: goes online or offline. Offline, a request on the screen goes to somebody else. */
+  setOnline(online: boolean): void {
+    if (online === this.online) return;
+    this.online = online;
+    if (!online && this.stage === 'request' && !this.looking) this.dismiss();
+    if (online) this.wait = Math.min(this.wait, NEXT[0]);
+    this.heard?.('switch');
+    this.keep();
+  }
+
+  /** Step T3.3: the driver gives up a ride they took, before the passenger is in. */
+  cancel(): void {
+    if (this.stage !== 'pickup') return;
+    this.cancelled++;
+    this.record('cancelled', 0, 0, 0);
+    this.words.message('Taxi', `You cancelled ${this.first}'s ride.`);
+    this.release();
+  }
+
+  /** The ride is over before it began: whoever stands at the kerb goes their way, and the taxi is free. */
+  private release(): void {
+    this.guest = null;
+    this.waitLeft = this.confirm = 0;
+    this.arrived = this.coming = false;
+    if (this.passenger) { this.finish(this.passenger); return; }
+    this.clearMarker();
+    this.words.objective(null);
+    this.pickup = this.destination = this.request = null;
+    this.stage = 'free';
+    this.wait = NEXT[0] + Math.random() * (NEXT[1] - NEXT[0]);
+  }
+
+  /** Writes a ride into the history and the sums, and keeps them. */
+  private record(end: Trip['end'], fare: number, net: number, commission: number): void {
+    const q = this.request;
+    this.history.unshift({ name: q?.name ?? '?', from: q?.pickup.street ?? '', to: q?.destination.street ?? '', metres: end === 'paid' ? Math.round(this.metres) : 0, fare, commission, net, end });
+    this.history.length = Math.min(this.history.length, 30);
+    const T = this.totals;
+    if (end === 'paid') { T.rides++; T.metres += this.metres; }
+    T.gross += fare; T.commission += commission; T.net += net;
+    this.keep();
+  }
+
+  /** What the app remembers between visits (the browser keeps it beside the save). */
+  private keep(): void {
+    this.changed++;
+    try {
+      localStorage.setItem(KEPT, JSON.stringify({ online: this.online, history: this.history, totals: this.totals, taken: this.taken, declined: this.declined, missed: this.missed, cancelled: this.cancelled, paid: this.paid, lost: this.lost }));
+    } catch { /* private browsing: it lasts for this visit */ }
+  }
+
+  private restore(): void {
+    try {
+      const k = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as Partial<Pick<Rides, 'online' | 'history' | 'totals' | 'taken' | 'declined' | 'missed' | 'cancelled' | 'paid' | 'lost'>> | null;
+      if (!k || !Array.isArray(k.history) || !k.totals) return;
+      this.online = k.online !== false;
+      this.history = k.history;
+      this.totals = { ...this.totals, ...k.totals };
+      this.taken = k.taken ?? 0; this.declined = k.declined ?? 0; this.missed = k.missed ?? 0; this.cancelled = k.cancelled ?? 0; this.paid = k.paid ?? 0; this.lost = k.lost ?? 0;
+    } catch { /* nothing kept, or it cannot be read */ }
+  }
+
+  /** A new game: the app starts empty and online. */
+  reset(): void {
+    this.online = true;
+    this.history = [];
+    this.totals = { rides: 0, gross: 0, commission: 0, net: 0, metres: 0 };
+    this.taken = this.declined = this.missed = this.cancelled = this.paid = this.lost = 0;
+    this.keep();
   }
 
   /** The request is gone, taken by nobody here; the next comes in a while. */
@@ -301,11 +478,17 @@ export class Rides {
     this.wait = NEXT[0] + Math.random() * (NEXT[1] - NEXT[0]);
   }
 
-  /** The keys of a request: Y takes it, X turns it down. True when the key was one of them. */
+  /** The app's keys: O goes online or offline; with a request up Y takes it and X turns it down; with a ride taken, X twice cancels it. True when the key was one of them. */
   key(e: KeyboardEvent): boolean {
-    if (this.stage !== 'request' || e.repeat) return false;
-    if (e.code === 'KeyY') { void this.accept(); return true; }
-    if (e.code === 'KeyX') { this.decline(); return true; }
+    if (e.repeat) return false;
+    if (e.code === 'KeyO') { this.setOnline(!this.online); return true; }
+    if (this.stage === 'request') {
+      if (e.code === 'KeyY') { void this.accept(); return true; }
+      if (e.code === 'KeyX') { this.decline(); return true; }
+    } else if (this.stage === 'pickup' && e.code === 'KeyX') {
+      if (this.confirm > 0) this.cancel(); else this.confirm = CONFIRM;
+      return true;
+    }
     return false;
   }
 
@@ -346,6 +529,7 @@ export class Rides {
   /** The ride is lost: nothing is paid, and whoever it was goes their own way. */
   private lose(why: string): void {
     this.lost++;
+    this.record('lost', 0, 0, 0);
     this.words.message('Taxi', why);
     if (this.passenger) this.finish(this.passenger);
   }
@@ -376,7 +560,9 @@ export class Rides {
   /** The meter: what the ride costs so far, or how long the passenger will still wait alone. */
   private show(): void {
     let text = '';
-    if (this.stage === 'riding') text = this.alone > 0 ? `Passenger waiting: ${Math.max(0, Math.ceil(PATIENCE - this.alone))} s` : `${lari(this.fare)} · ${(this.metres / 1000).toFixed(1)} km · ${Math.floor(this.seconds / 60)}:${String(Math.floor(this.seconds % 60)).padStart(2, '0')}`;
+    if (this.stage === 'pickup' && this.confirm > 0) text = 'Press X again to cancel this ride';
+    else if (this.stage === 'pickup' && this.waitLeft > 0) text = `Waiting for ${this.first}: 0:${String(Math.ceil(this.waitLeft)).padStart(2, '0')}`;
+    else if (this.stage === 'riding') text = this.alone > 0 ? `Passenger waiting: ${Math.max(0, Math.ceil(PATIENCE - this.alone))} s` : `${lari(this.fare)} · ${(this.metres / 1000).toFixed(1)} km · ${Math.floor(this.seconds / 60)}:${String(Math.floor(this.seconds % 60)).padStart(2, '0')}`;
     const q = this.stage === 'request' ? this.request : null, left = q ? Math.ceil(q.left) : 0, key = q ? `${q.name}|${left}` : '';
     if (key !== this.cardShown) {
       this.cardShown = key;
