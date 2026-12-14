@@ -27,6 +27,7 @@ import { Rides } from './game/rides.ts';
 import { TaxiApp } from './game/taxiApp.ts';
 import { Day } from './game/day.ts';
 import { Battery } from './game/battery.ts';
+import { Rules } from './game/rules.ts';
 import { Talk } from './game/talk.ts';
 import { STORIES } from './game/stories/index.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
@@ -321,6 +322,9 @@ async function start(): Promise<void> {
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
   if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
+  // Phase S2: the rules of the road: red lights are watched, and the fine comes by message.
+  const rules = world.nav && population?.traffic ? new Rules(world.nav, words, money, () => population.traffic?.time ?? null, (x, y) => world.streets.nearest(x, y)?.nameEn ?? '') : null;
+  if (rules) rules.onCaught = () => { sound.play('camera-flash'); };
   /**
    * The driver stays with the taxi: on foot they can go no further than this from it (metres). Walking on is not
    * stopped dead: the part of each step that leads away is taken off, so they slide along the edge.
@@ -661,7 +665,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, battery, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, battery, rules, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -697,6 +701,8 @@ async function start(): Promise<void> {
     battery.update(dt, taxi, driving.stage === 'driving' && driving.car === taxi, playing && hudVisible);
     // The car stands while it charges.
     if (battery.charging) driving.hold = true;
+    // (Before the day: a fine still on its way when the shift ends comes at once, so that it is in the day's summary.)
+    if (playing) rules?.update(dt, driving.stage === 'driving' && driving.car === taxi ? taxi : null, !!day?.over);
     if (playing) day?.update(dt);
     // With the day's screen up the taxi stands.
     if (day?.showing) driving.hold = true;
