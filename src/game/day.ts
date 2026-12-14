@@ -43,6 +43,8 @@ export interface DayState {
   /** Step S1.2: the app's sums and the rating as they stood when the day began; and what was spent since, by what on. */
   from?: Start;
   costs?: Record<string, number>;
+  /** Step S2.4: how many times each of them was paid (two fines for red lights are one line, "×2"). */
+  times?: Record<string, number>;
   /** Step S1.3: days in a row that ended in debt; the day's fee has been taken (the summary is up); the car is the driver's own (no lease). */
   unpaid?: number;
   settled?: boolean;
@@ -75,6 +77,8 @@ export class Day {
 
   /** What the day has cost so far, lari, by what it was spent on (the words the payment was noted with). */
   costs: Record<string, number> = {};
+  /** Step S2.4: how many payments each of the costs is made of. */
+  times: Record<string, number> = {};
   private from: Start;
   private readonly rides: Rides;
   private readonly words: Words;
@@ -98,7 +102,7 @@ export class Day {
   }
 
   get state(): DayState {
-    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, unpaid: this.unpaid, settled: this.showing, owned: this.owned };
+    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, times: this.times, unpaid: this.unpaid, settled: this.showing, owned: this.owned };
   }
 
   /** The app's sums and the rating at this moment. */
@@ -110,6 +114,7 @@ export class Day {
   /** Told of every payment the player makes: it is one of the day's costs. */
   spent(why: string, amount: number): void {
     this.costs[why] = Math.round(((this.costs[why] ?? 0) + amount) * 100) / 100;
+    this.times[why] = (this.times[why] ?? 0) + 1;
     this.onChange?.();
   }
 
@@ -161,6 +166,7 @@ export class Day {
     this.rides.day = this.number;
     this.from = s?.from ?? this.now();
     this.costs = { ...(s?.costs ?? {}) };
+    this.times = { ...(s?.times ?? {}) };
     this.unpaid = s?.unpaid ?? 0;
     this.owned = !!s?.owned;
     this.taken = false;
@@ -227,6 +233,7 @@ export class Day {
     this.rides.day = this.number;
     this.from = this.now();
     this.costs = {};
+    this.times = {};
     this.words.message('Taxi', `Day ${this.number}. Your shift has begun.`);
     this.onChange?.();
   }
@@ -249,7 +256,8 @@ export class Day {
     rows.push(line('You earned', lari(S.earned)));
     const costs = Object.entries(this.costs);
     rows.push(el('sub', 'Costs'));
-    for (const [why, sum] of costs) rows.push(line(why, `−${lari(sum)}`, 'line cost'));
+    // (Step S2.4: the fines are costs like the others, each kind on its line with how many there were.)
+    for (const [why, sum] of costs) rows.push(line((this.times[why] ?? 1) > 1 ? `${why} ×${this.times[why]}` : why, `−${lari(sum)}`, 'line cost'));
     if (!costs.length) rows.push(line('Nothing spent', '', 'line cost'));
     const total = line('Left of the day', `${S.left < 0 ? '−' : '+'}${lari(Math.abs(S.left))}`, 'total');
     total.lastElementChild!.classList.add(S.left < 0 ? 'minus' : 'plus');
