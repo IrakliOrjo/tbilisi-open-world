@@ -122,11 +122,16 @@ async function start(): Promise<void> {
     if (strength >= 3) sound.play('car-crash', { at, volume: Math.min(1, 0.45 + strength / 12) });
   };
   /**
-   * Step S1.5: what running into another car costs, lari. It goes by how fast the two cars closed when they met
-   * (km/h over `per`, squared): a touch at 12 km/h is 1 ₾, 25 km/h 3 ₾, 45 km/h 10 ₾ (a day's earnings), and never
-   * more than `most`. Each car run into is paid for once.
+   * Step S1.5: what running into another car costs, lari, by how fast the two cars closed when they met. The user's
+   * figures: a little hit is 100 to 200 ₾, a hard one 400 to 600 ₾. Under `hard` km/h it is a little hit, growing from
+   * `gentle` km/h up; from `hard` on it is a hard one, growing up to `worst` km/h. Each car run into is paid for once.
    */
-  const DAMAGE = { per: 14, least: 1, most: 25 };
+  const DAMAGE = { gentle: 5, hard: 25, worst: 55, little: [100, 200], heavy: [400, 600] };
+  const damage = (kmh: number): number => {
+    const [from, to, low, high] = kmh < DAMAGE.hard ? [DAMAGE.gentle, DAMAGE.hard, ...DAMAGE.little] : [DAMAGE.hard, DAMAGE.worst, ...DAMAGE.heavy];
+    const t = Math.min(1, Math.max(0, (kmh - from) / (to - from)));
+    return Math.round((low + (high - low) * t) / 10) * 10;
+  };
   /** For the checks: what has been paid for other cars, how many, and the last time. */
   const damages: { paid: number; cars: number; last: { kmh: number; sum: number; parked: boolean } | null } = { paid: 0, cars: 0, last: null };
   Vehicle.heard.burst = (car) => sound.play('tyre-burst', { at: car.object.position });
@@ -208,7 +213,7 @@ async function start(): Promise<void> {
     if (!taxi || driving.stage !== 'driving' || driving.car !== taxi) return;
     // The taxi ran into it: its driver is paid by how fast the two met.
     const a = taxi.body.linvel(), b = car.body.linvel(), kmh = Math.hypot(a.x - b.x, a.z - b.z) * 3.6;
-    const sum = Math.min(DAMAGE.most, Math.max(DAMAGE.least, Math.round((kmh / DAMAGE.per) ** 2)));
+    const sum = damage(kmh);
     money.charge(sum, parked ? 'Damage to a parked car' : 'Damage to another car');
     damages.paid += sum;
     damages.cars++;
