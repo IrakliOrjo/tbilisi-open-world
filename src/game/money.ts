@@ -4,7 +4,9 @@
 
 /** 8000 → "8,000 ₾". */
 export function lari(amount: number): string {
-  return `${Math.round(amount).toLocaleString('en-US')} ₾`;
+  // Whole lari as they are; a fare with tetri shows them (7.4 → "7.40 ₾").
+  const whole = Math.abs(amount - Math.round(amount)) < 0.005;
+  return `${(whole ? Math.round(amount) : amount).toLocaleString('en-US', whole ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₾`;
 }
 
 /** How long a note of a payment stays on screen, s. */

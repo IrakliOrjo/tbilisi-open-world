@@ -23,6 +23,7 @@ import { Smoke } from './game/smoke.ts';
 import { QUALITIES, QUALITY, guessQuality, keepQuality, readQuality } from './game/quality.ts';
 import { pictures } from './game/pictures.ts';
 import type { Quality } from './game/quality.ts';
+import { Rides } from './game/rides.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
 import { CAR_PAINTS, CAR_SHAPES } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
@@ -252,6 +253,16 @@ async function start(): Promise<void> {
   let progress: SaveData = newGame(spawn, atmosphere.hours);
   let playing = false;
   let written = '';
+
+  // ---------------------------------------------------------------- rides (step T2)
+  // People of the street who want taking somewhere, one at a time. ?rides=0 turns them off.
+  const rides = router && world.nav && params.get('rides') !== '0' ? new Rides(scene, world, physics, world.nav, router, {
+    lanes: (x, y, tx, ty, heading) => router.find(x, y, tx, ty, true, heading)?.pts ?? null,
+    walkways: (x, y, tx, ty) => router.find(x, y, tx, ty, false)?.pts ?? null,
+    traffic: () => population?.traffic?.cars ?? [],
+    walkers: () => population?.people?.walkers ?? [],
+    player: () => ({ x: character.position.x, y: -character.position.z, onFoot: driving.stage === 'foot' }),
+  }, markers, words, money, driving, () => taxi) : null;
 
   // ---------------------------------------------------------------- the taxi
   /** The player's own car: the only one they can drive. */
@@ -543,7 +554,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -573,6 +584,7 @@ async function start(): Promise<void> {
     population?.update(dt, camera);
     kiosks.update();
     sculptures.update();
+    rides?.update(dt);
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';

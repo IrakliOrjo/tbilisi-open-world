@@ -183,3 +183,7 @@ body.scene #bigmap { visibility: hidden; }
 #sound-panel .quality-row select { margin-left: 6px; font: inherit; }
 #quality-note { top: 14px; left: 50%; transform: translateX(-50%); font-size: 14px; white-space: nowrap; }
 body.scene #quality-note { visibility: hidden; }
+
+/* Step T2: the taxi's meter, under the money. */
+#fare { top: 64px; right: 12px; font-size: 15px; white-space: nowrap; }
+body.scene #fare { visibility: hidden; }

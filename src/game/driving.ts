@@ -65,6 +65,8 @@ export class Driving {
   private readonly safe = [0, 0, 0, 0];
   private safeIn = 0;
   private lookIn = 0;
+  /** Step T2: while set, the driven car stands with its brakes on whatever the keys say (a passenger is getting in or out). */
+  hold = false;
   /** How far down the accelerator and the brake are, 0 to 1. */
   private gas = 0;
   private brakeFoot = 0;
@@ -366,7 +368,7 @@ export class Driving {
   /** Moves the physics world on, with every real car driven or held by its brakes. */
   step(dt: number, input: MoveInput): void {
     const car = this.car;
-    const pedals = car && !car.parked ? { throttle: this.feet(dt, input, car.speed), steer: input.right, handbrake: input.jump } : null;
+    const pedals = car && !car.parked ? (this.hold ? { throttle: 0, steer: 0, handbrake: true } : { throttle: this.feet(dt, input, car.speed), steer: input.right, handbrake: input.jump }) : null;
     if (!pedals) this.gas = this.brakeFoot = 0;
     for (const other of this.left) {
       const o = other.object.position;
