@@ -327,7 +327,8 @@ async function start(): Promise<void> {
   const rules = world.nav && population?.traffic ? new Rules(world.nav, words, money, () => population.traffic?.time ?? null, (x, y) => world.streets.nearest(x, y)?.nameEn ?? '', (x, y) => world.groundState(x, -y) !== 'none') : null;
   // Step S2.2: the speed cameras: a pole each, and a red mark with the limit on the map.
   if (rules) { drawSpeedCameras(scene, rules.cameras); for (const c of rules.cameras) minimap.blips.push({ x: c.x, y: c.y, colour: '#d8362b', letter: String(c.limit) }); }
-  if (rules) rules.onCaught = () => { sound.play('camera-flash'); };
+  // (Step S2.3: a passenger on board has something to say about it.)
+  if (rules) rules.onCaught = (o) => { sound.play('camera-flash'); talk?.caught(o.kind); };
   /**
    * The driver stays with the taxi: on foot they can go no further than this from it (metres). Walking on is not
    * stopped dead: the part of each step that leads away is taken off, so they slide along the edge.

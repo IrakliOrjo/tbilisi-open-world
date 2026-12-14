@@ -17,7 +17,8 @@ export const MANNER: Record<string, Manner> = {
   'woman-trench': 'adult', 'man-leather': 'adult', 'woman-blazer': 'adult',
   student: 'young', 'girl-puffer': 'young', 'man-tracksuit': 'young',
 };
-export type Moment = 'hello' | 'brake' | 'fast' | 'knock' | 'bye';
+/** (Step S2.3: `red` is the taxi driving through a red light, `flash` a speed camera catching it.) */
+export type Moment = 'hello' | 'brake' | 'fast' | 'knock' | 'red' | 'flash' | 'bye';
 export const REACTIONS: Record<Moment, Record<Manner, string[]>> = {
   hello: {
     elder: ['გამარჯობა, შვილო.', 'გაგიმარჯოს, შვილო.'],
@@ -38,6 +39,16 @@ export const REACTIONS: Record<Moment, Record<Manner, string[]>> = {
     elder: ['ვაიმე! ეს რა იყო?', 'უი, დედა!'],
     adult: ['ეს... ნორმალურია?', 'ყველაფერი რიგზეა?'],
     young: ['ეს სტორიში უნდა დამედო.', 'ოპა. ცოცხლები ვართ?'],
+  },
+  red: {
+    elder: ['შვილო, წითელი ენთო!', 'წითელზე ვინ გადის, შვილო? ღმერთო, შენ დაგვიფარე.'],
+    adult: ['წითელზე გაიარეთ.', 'ეს წითელი იყო, ხომ იცით?'],
+    young: ['წითელი იყო, ძმაო.', 'ოპა, წითელზე გავედით.'],
+  },
+  flash: {
+    elder: ['ეს რამ გაანათა? გადაგვიღეს, შვილო?', 'აი, ახლა ჯარიმაც მოგივა.'],
+    adult: ['კამერამ გადაგვიღო.', 'აი, კამერაც. ჯარიმა მოგივათ.'],
+    young: ['გადაგვიღეს. გაიღიმე მაინც.', 'ჯარიმა ჩაგეწერა, ძმაო.'],
   },
   bye: {
     elder: ['გაიხარე, შვილო.', 'ღმერთმა ხელი მოგიმართოს.'],
