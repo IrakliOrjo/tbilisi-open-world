@@ -111,6 +111,12 @@ copies that as one line of text. The top-left panel always shows your position.
   or relative to the ground at a `rel` point), or sloping `from` one point `to` another between two `levels`,
   blending back over a `margin` (2 m unless given). Paths and stairs are solved on the reshaped ground; a stair cut
   into a bank gets stone cheeks. The ground is a 2 m grid, so a cut has sloping banks, not upright walls
+- `districts/<id>/overrides/cover.json` – land cover drawn by hand over the map's own: outlines of `wood` (trees close
+  together on a forest floor), `grass` or `bare`, drawn in order so a later one cuts into an earlier one (the forest round
+  Turtle Lake that the map does not have, and the lawns of its promenade)
+- `detailZones` in `districts/<id>/district.json` – places outside the district boundary that are still built at full
+  detail: everything within `margin` metres of the listed OSM ways (Turtle Lake, its road and its cable car). A lake or big
+  pond gets its shore levelled to one water height, a few metres below any road that runs beside it
 - `districts/<id>/overrides/buildings.json` – per OSM id (press `E` in the game to read it off a building):
   `material` (plaster, weathered, brick, panel, stone, ribbed, cladding), `facade: "glass"` for a glass
   office tower (its `color` is then the tint of the glass), `height` or `levels`, `archetype` (the kind of

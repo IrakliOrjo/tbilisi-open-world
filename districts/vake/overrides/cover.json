@@ -1,0 +1,97 @@
+{
+  "comment": "Land cover drawn by hand where the map has it wrong or leaves it out: `wood` (trees close together, forest floor), `grass` or `bare`. Each area is an outline in map metres (x east, y north). They are drawn over the mapped parks and woods, in this order, so a later area cuts into an earlier one.",
+  "areas": [
+    {
+      "name": "Turtle Lake bowl: the forest on every slope round the lake, the south shore included (the map calls the shore a park), down to the bare eroded bank of the Varaziskhevi ravine to the south-east (traced from the Esri aerial picture, an estimate)",
+      "cover": "wood",
+      "ring": [
+        [
+          -4500,
+          520
+        ],
+        [
+          -4250,
+          515
+        ],
+        [
+          -3965,
+          540
+        ],
+        [
+          -3760,
+          590
+        ],
+        [
+          -3540,
+          645
+        ],
+        [
+          -3400,
+          700
+        ],
+        [
+          -3250,
+          770
+        ],
+        [
+          -3250,
+          1100
+        ],
+        [
+          -3400,
+          1250
+        ],
+        [
+          -3600,
+          1380
+        ],
+        [
+          -4100,
+          1400
+        ],
+        [
+          -4500,
+          1390
+        ]
+      ]
+    },
+    {
+      "name": "Turtle Lake, north shore: the promenade, the caf\u00e9s and their lawns between the road and the water, left open",
+      "cover": "grass",
+      "ring": [
+        [
+          -4230,
+          830
+        ],
+        [
+          -4230,
+          975
+        ],
+        [
+          -4000,
+          945
+        ],
+        [
+          -3850,
+          925
+        ],
+        [
+          -3690,
+          890
+        ],
+        [
+          -3690,
+          800
+        ],
+        [
+          -3900,
+          830
+        ],
+        [
+          -4100,
+          850
+        ]
+      ]
+    }
+  ]
+}

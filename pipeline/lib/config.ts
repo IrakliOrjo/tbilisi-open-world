@@ -22,6 +22,8 @@ export interface DistrictConfig {
   osmSnapshot: string | null;
   /** OSM relation whose outer ring is the district boundary. */
   boundaryRelation: number;
+  /** Places outside the boundary still built at full detail: everything within `margin` metres of these OSM ways. */
+  detailZones?: { name: string; ways: number[]; margin: number }[];
   /** Area built at full detail first. */
   core: LonLatRing;
   /** Spots on the ground the game can jump to; `spawn: true` marks where the player starts. */

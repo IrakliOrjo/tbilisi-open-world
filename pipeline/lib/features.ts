@@ -201,9 +201,10 @@ function areaKind(t: Tags): GbArea['kind'] | null {
   if (t.leisure === 'park' || t.leisure === 'garden') return 'park';
   if (t.leisure === 'pitch') return 'pitch';
   if (t.leisure === 'playground') return 'play';
-  if (t.natural === 'wood' || t.landuse === 'forest') return 'wood';
+  // Scrub on Tbilisi's hills is thicket and young oak and hornbeam, as dense as the woods seen from above.
+  if (t.natural === 'wood' || t.landuse === 'forest' || t.natural === 'scrub') return 'wood';
   if (t.natural === 'water' || t.waterway === 'riverbank' || t.landuse === 'reservoir') return 'water';
-  if (t.landuse === 'grass' || t.landuse === 'meadow' || t.landuse === 'village_green' || t.landuse === 'recreation_ground' || t.natural === 'grassland' || t.natural === 'scrub') return 'green';
+  if (t.landuse === 'grass' || t.landuse === 'meadow' || t.landuse === 'village_green' || t.landuse === 'recreation_ground' || t.natural === 'grassland') return 'green';
   if (t.landuse === 'cemetery' || t.amenity === 'grave_yard') return 'cemetery';
   if (t.landuse === 'construction') return 'construction';
   if (t.amenity === 'parking' && t.parking !== 'underground' && !t.building) return 'parking';

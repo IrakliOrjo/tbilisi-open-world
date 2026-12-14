@@ -108,8 +108,27 @@ const patched = (h: number, x: number, y: number): number => {
 solveElevations(walking, groundPatches.length ? (x, y) => patched(sampleRaster(roadGround, x, y), x, y) : (x, y) => sampleRaster(roadGround, x, y), streetNodes);
 const ground = buildGround(base.hf, streets);
 for (const p of groundPatches) if (!p.guide) shapeGround(ground, p.ring, p.level, p.margin);
+// Lakes and big ponds: the elevation data is too coarse to know where a shore is, so the water would hang below a
+// bank on one side and drown a slope on the other. The land along the whole shore is brought to a little above one
+// water level (the lower part of what the data says the shore is), blending back into the hillside.
+const LAKE_FREEBOARD = 0.35, LAKE_SHORE = 9, LAKE_ROAD_NEAR = 70, LAKE_BELOW_ROAD = 3;
+const lakes: { id: number; ring: Ring; level: number }[] = [];
+for (const way of osm.ways.values()) {
+  const t = way.tags;
+  if (t?.natural !== 'water' || !['lake', 'pond', 'reservoir'].includes(t.water ?? '') || t.intermittent === 'yes') continue;
+  const ring = osm.ring(way);
+  if (!ring || Math.abs(signedArea(ring)) < 3000 || !ring.every(inGrid)) continue;
+  const shore = ring.map(([x, y]) => sampleRaster(ground, x, y)).sort((a, b) => a - b);
+  // A road that runs along the shore was laid above the water: keep the water a few metres below the lowest of it.
+  let road = Infinity;
+  for (const s of driving) for (const [x, y] of s.pts) if (ring.some(([rx, ry]) => Math.hypot(x - rx, y - ry) < LAKE_ROAD_NEAR)) road = Math.min(road, sampleRaster(ground, x, y));
+  const level = Math.min(shore[Math.floor(shore.length * 0.25)], road - LAKE_BELOW_ROAD);
+  shapeGround(ground, ring, () => level + LAKE_FREEBOARD, LAKE_SHORE);
+  lakes.push({ id: way.id, ring, level });
+  console.log(`lake ${t.name ?? way.id}: shore ${shore[0].toFixed(1)} to ${shore[shore.length - 1].toFixed(1)} m on the data, lowest road beside it ${road.toFixed(1)} m, water at ${level.toFixed(1)} m`);
+}
 const H = (x: number, y: number): number => sampleRaster(ground, x, y);
-const N = (x: number, y: number): [number, number, number] => rasterNormal(ground, x, y);
+const N =(x: number, y: number): [number, number, number] => rasterNormal(ground, x, y);
 
 const areas = extractAreas(osm, inGrid);
 // Paving laid by hand (districts/<id>/overrides/paving.json): a forecourt or a yard the map leaves as bare ground.
@@ -154,7 +173,18 @@ for (const s of streets) {
   if (s.kind !== 'drive') continue;
   for (const [x, y] of s.line) builtUp.push({ x, y, r: 18 });
 }
-const cover = buildCover(ground, areas.filter((a) => COVER_OF[a.kind] !== undefined).map((a) => ({ kind: COVER_OF[a.kind]!, outer: a.outer, holes: a.holes })), builtUp);
+// Cover drawn by hand where the map has it wrong or leaves it out (a forest no one mapped): drawn over the mapped areas.
+const handCover: { kind: number; outer: number[] }[] = [];
+{
+  const file = resolve(ROOT, 'districts', district.id, 'overrides/cover.json');
+  if (existsSync(file)) {
+    for (const a of (JSON.parse(readFileSync(file, 'utf8')) as { areas?: { cover: keyof typeof COVER; ring: Pt[] }[] }).areas ?? []) {
+      if (!(a.cover in COVER) || a.cover === 'water') throw new Error(`cover.json: unknown cover "${a.cover}"`);
+      handCover.push({ kind: COVER[a.cover], outer: a.ring.flat() });
+    }
+  }
+}
+const cover = buildCover(ground, [...areas.filter((a) => COVER_OF[a.kind] !== undefined).map((a) => ({ kind: COVER_OF[a.kind]!, outer: a.outer, holes: a.holes })), ...handCover], builtUp);
 console.log(`ground: ${ground.cols} x ${ground.rows} cells of ${ground.cell} m, ${streets.length} streets (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 
 // ---------------------------------------------------------------- tiles
@@ -165,7 +195,14 @@ const IX0 = tileOf(X0), IX1 = tileOf(X1 - 0.01), IY0 = tileOf(Y0), IY1 = tileOf(
 const boundaryRel = osm.relations.find((r) => r.id === district.boundaryRelation);
 if (!boundaryRel) throw new Error(`Boundary relation ${district.boundaryRelation} is not in the snapshot`);
 const boundary = osm.polygons(boundaryRel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)))[0].outer;
-const nearZone = grow(ringRegion(boundary), NEAR_MARGIN);
+// Beyond the boundary, the places the district names (a lake up the hill and the road to it) are built in detail too.
+const zoneRegions = (district.detailZones ?? []).flatMap((z) => z.ways.map((id) => {
+  const way = osm.ways.get(id);
+  if (!way) throw new Error(`Detail zone "${z.name}": way ${id} is not in the snapshot`);
+  const ring = osm.ring(way);
+  return ring ? grow(ringRegion(ring), z.margin) : bufferLine(osm.line(way), z.margin);
+}));
+const nearZone = union(grow(ringRegion(boundary), NEAR_MARGIN), ...zoneRegions);
 const nearTiles: [number, number][] = [];
 for (let iy = IY0; iy <= IY1; iy++) {
   for (let ix = IX0; ix <= IX1; ix++) {
@@ -218,9 +255,12 @@ for (const a of areas) {
   for (const h of a.holes ?? []) region = difference(region, ringRegion(ringOf(h)));
   let level: number | undefined;
   if (a.kind === 'water') {
-    level = Infinity;
-    for (const [x, y] of outer) level = Math.min(level, H(x, y));
-    level -= 0.1;
+    level = lakes.find((l) => l.id === a.id)?.level;
+    if (level === undefined) {
+      level = Infinity;
+      for (const [x, y] of outer) level = Math.min(level, H(x, y));
+      level -= 0.1;
+    }
   }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of outer) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
@@ -707,6 +747,7 @@ function onRoad(x: number, y: number, r: number): boolean {
 }
 
 const COVER_COLOR: Rgb[] = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0]];
+const BANK_COLOR = COVER_COLOR[COVER.bare];
 const midTile = (s: Street): string => {
   const p = s.line[Math.floor(s.line.length / 2)];
   return key(tileOf(p[0]), tileOf(p[1]));
@@ -828,6 +869,9 @@ for (const [ix, iy] of nearTiles) {
     const level = w.level!;
     for (const p of toPolygons(intersect(difference(w.region, union(C, P)), rect))) {
       surface(meshes.water, p, { height: () => level, normal: () => [0, 1, 0], maxEdge: 1e9 });
+      // The bank: an earth face from the shore down under the water, facing the lake, so no gap shows at the waterline.
+      const inward = { outer: [...p.outer].reverse(), holes: p.holes.map((h) => [...h].reverse()) };
+      walls(meshes.terrain, inward, { top: H, bottom: () => level - 1.5, skip: onBorder, maxEdge: MAX_EDGE, color: BANK_COLOR });
     }
   }
   for (const s of byMidTile.get(k) ?? []) {

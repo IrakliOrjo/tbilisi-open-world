@@ -8,6 +8,10 @@
   "boundaryComment": "OSM relation 16355086 is the mapped Vake neighbourhood boundary (3.5 km2).",
   "core": [[44.7405, 41.7050], [44.7812, 41.7050], [44.7812, 41.7135], [44.7405, 41.7135]],
   "coreComment": "Phase 1 hero strip: Chavchavadze from the TSU end to the far side of Vake Park, with Paliashvili and Abashidze.",
+  "detailZonesComment": "Places outside the boundary that are still built at full detail: everything within margin metres of the listed OSM ways (a lake outline, the road that leads to it).",
+  "detailZones": [
+    { "name": "Turtle Lake and its road", "ways": [28043570, 194145652, 1550837485, 149928375], "margin": 110 }
+  ],
   "placesComment": "Spots on the ground the game can jump to (number keys). The one marked spawn is where the player starts. heading is degrees clockwise from north.",
   "places": [
     { "name": "Vake Park", "lon": 44.74836, "lat": 41.71147, "heading": 90, "spawn": true },
@@ -15,7 +19,8 @@
     { "name": "Chavchavadze, east", "lon": 44.77371, "lat": 41.70892, "heading": 110 },
     { "name": "Abashidze St", "lon": 44.76437, "lat": 41.70782, "heading": 95 },
     { "name": "Paliashvili St", "lon": 44.76970, "lat": 41.70833, "heading": 95 },
-    { "name": "Stairs, Burkiashvili St", "lon": 44.77095, "lat": 41.70506, "heading": 185 }
+    { "name": "Stairs, Burkiashvili St", "lon": 44.77095, "lat": 41.70506, "heading": 185 },
+    { "name": "Turtle Lake", "lon": 44.75290, "lat": 41.70160, "heading": 180 }
   ],
   "gatesComment": "Placeholder park entrances: a stone portal over a path. heading is the way you walk in, degrees clockwise from north; width is the gap in metres. A building standing in the way gets a passage cut through it, 'through' metres long.",
   "gates": [
