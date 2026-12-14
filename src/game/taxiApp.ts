@@ -52,7 +52,7 @@ export class TaxiApp {
     const T = R.totals, asked = R.taken + R.declined + R.missed;
     const list = el('div', 'list');
     for (const t of R.history.slice(0, 8)) {
-      const what = t.end === 'paid' ? `+${lari(t.net)}` : t.end === 'no-show' ? `no-show +${lari(t.net)}` : t.end === 'cancelled' ? 'cancelled' : 'left unpaid';
+      const what = t.end === 'paid' ? `+${lari(t.net + (t.tip ?? 0))}` : t.end === 'no-show' ? `no-show +${lari(t.net)}` : t.end === 'cancelled' ? 'cancelled' : 'left unpaid';
       const row = el('div', `trip ${t.end}`, t.name);
       row.append(el('span', 'side', what), el('div', 'way', `${t.from} → ${t.to}${t.metres ? ` · ${(t.metres / 1000).toFixed(1)} km` : ''}`));
       list.append(row);
@@ -63,6 +63,7 @@ export class TaxiApp {
       line('Rides finished', String(T.rides)),
       line('Passengers paid', lari(T.gross)),
       line(`The app kept (${Math.round(COMMISSION * 100)}%)`, lari(T.commission)),
+      line('Tips', lari(T.tips ?? 0)),
       line('You earned', lari(T.net)),
       line('Requests taken', asked ? `${Math.round((R.taken / asked) * 100)}% of ${asked}` : 'none yet'),
       line('Cancelled by you', String(R.cancelled)),

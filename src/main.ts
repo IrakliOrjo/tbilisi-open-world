@@ -25,6 +25,8 @@ import { pictures } from './game/pictures.ts';
 import type { Quality } from './game/quality.ts';
 import { Rides } from './game/rides.ts';
 import { TaxiApp } from './game/taxiApp.ts';
+import { Talk } from './game/talk.ts';
+import { STORIES } from './game/stories/index.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
 import { CAR_PAINTS, CAR_SHAPES } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
@@ -266,6 +268,9 @@ async function start(): Promise<void> {
   }, markers, words, money, driving, () => taxi) : null;
   if (rides) rides.heard = (what) => { sound.play(what === 'request' ? 'phone-ring' : 'click'); };
   const taxiApp = rides ? new TaxiApp(rides) : null;
+  // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
+  const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
+  if (rides && params.has('story')) rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null;
   /**
    * The driver stays with the taxi: on foot they can go no further than this from it (metres). Walking on is not
    * stopped dead: the part of each step that leads away is taken off, so they slide along the edge.
@@ -494,7 +499,7 @@ async function start(): Promise<void> {
       if (a && (driving.stage === 'foot' || (a.inCar && driving.stage === 'driving'))) { shopAt.copy(character.position); a.act(); }
       else void identify();
     }
-    if (playing && (rides?.key(e) || taxiApp?.key(e))) return;
+    if (playing && (talk?.key(e) || rides?.key(e) || taxiApp?.key(e))) return;
     if (e.code === 'KeyG' && !e.repeat) driving.toggle();
     if (e.code === 'KeyP' && !e.repeat) words.togglePhone();
     if (e.code === 'Enter' && !e.repeat) words.skip();
@@ -581,7 +586,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -614,6 +619,7 @@ async function start(): Promise<void> {
     leash();
     rides?.update(dt);
     taxiApp?.update(playing && hudVisible);
+    talk?.update(dt);
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';

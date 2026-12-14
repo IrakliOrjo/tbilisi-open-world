@@ -1,0 +1,216 @@
+// Step T8.2: passengers talk. During a ride the passenger greets the driver, may tell a story (stories/: a short
+// conversation in which the driver can answer with the number keys), remarks on hard braking, speeding and knocks,
+// and says goodbye. What they made of it all (their mood) becomes a small tip. Subtitles only: no voices yet.
+import { lari } from './money.ts';
+import type { Rides } from './rides.ts';
+import { MANNER, REACTIONS, STORIES } from './stories/index.ts';
+import type { Manner, Moment } from './stories/index.ts';
+import type { Beat, Reply, Story } from './stories/types.ts';
+import type { Vehicle } from './vehicle.ts';
+import type { Words } from './words.ts';
+
+/** What the driver is called under a line of their own. */
+const YOU = 'შენ';
+/** Seconds before the story begins, between its lines at the least and at the most, and how long an answer may take. */
+const PACE = { first: 5, least: 1.6, most: 5, answer: 10 };
+/** The share of rides (of somebody who has a story untold) that get it. All of them while there are only a few to judge. */
+const CHANCE = 1;
+/** Remarks: braking harder than this (m/s²) for this long (s); this many km/h over the limit for this long; a knock taking this much off the car; and the rest between two remarks, s. */
+const REMARK = { brake: 7.5, brakeFor: 0.2, over: 20, overFor: 3, knock: 0.01, rest: 14 };
+/** The tip: a lari for each point of good mood, up to this many. */
+const TIP_MOST = 3;
+
+export class Talk {
+  /** The story being told, whether it was told to its end, and the mood of the passenger so far. */
+  story: Story | null = null;
+  finished = false;
+  mood = 0;
+  /** Stories told since the page was opened: none is told twice. */
+  readonly told = new Set<string>();
+  /** For the checks: every line said, newest last. */
+  readonly log: string[] = [];
+
+  private readonly rides: Rides;
+  private readonly words: Words;
+  private readonly taxi: () => Vehicle | null;
+  private readonly limit: () => number;
+  private run = 0;
+  private stage = '';
+  private paid = 0;
+  private who: { id: string; name: string; first: string } | null = null;
+  private manner: Manner = 'adult';
+  private sleeps: { left: number; done: () => void }[] = [];
+  private choice: { replies: Reply[]; left: number; done: (n: number) => void } | null = null;
+  private readonly replyEl: HTMLElement;
+  private rest = 0;
+  private braking = 0;
+  private over = 0;
+  private before = 0;
+  private hooked: Vehicle | null = null;
+  private knocked = false;
+
+  constructor(rides: Rides, words: Words, taxi: () => Vehicle | null, limit: () => number) {
+    this.rides = rides;
+    this.words = words;
+    this.taxi = taxi;
+    this.limit = limit;
+    this.paid = rides.paid;
+    this.replyEl = Object.assign(document.createElement('div'), { id: 'reply', className: 'panel', hidden: true });
+    document.body.append(this.replyEl);
+  }
+
+  /** The number keys answer a question. True when the key was an answer. */
+  key(e: KeyboardEvent): boolean {
+    const c = this.choice, n = /^Digit([1-9])$/.exec(e.code);
+    if (!c || !n || e.repeat) return false;
+    const i = Number(n[1]) - 1;
+    if (i >= c.replies.length) return false;
+    this.answer(i);
+    return true;
+  }
+
+  /** For the checks: answers the question on the screen (-1: says nothing). */
+  answer(i: number): void {
+    const c = this.choice;
+    if (!c) return;
+    this.choice = null;
+    this.replyEl.hidden = true;
+    c.done(i);
+  }
+
+  /** Call every frame, after the rides. */
+  update(dt: number): void {
+    const R = this.rides, taxi = this.taxi();
+    for (const s of this.sleeps) if ((s.left -= dt) <= 0) s.done();
+    if (this.sleeps.length) this.sleeps = this.sleeps.filter((s) => s.left > 0);
+    if (this.choice && (this.choice.left -= dt) <= 0) this.answer(-1);
+    if (taxi && taxi !== this.hooked) {
+      // Told of the taxi's knocks, after whoever was told before.
+      const was = taxi.onDamage;
+      taxi.onDamage = (amount, cause) => { was?.(amount, cause); if (cause === 'crash' && amount > REMARK.knock) this.knocked = true; };
+      this.hooked = taxi;
+    }
+    if (R.stage !== this.stage) {
+      const from = this.stage;
+      this.stage = R.stage;
+      if (R.stage === 'riding' && R.request) this.begin(R.request.id, R.request.name, R.request.ka);
+      else if (from === 'riding') this.stop();
+    }
+    if (R.paid !== this.paid) {
+      // Paid: the last words, and the tip.
+      this.paid = R.paid;
+      this.farewell();
+    }
+    if (R.stage === 'riding' && taxi && this.who) this.remarks(dt, taxi);
+    else { this.braking = this.over = 0; this.knocked = false; }
+    this.before = taxi?.speed ?? 0;
+  }
+
+  private begin(id: string, name: string, first: string): void {
+    this.who = { id, name, first };
+    this.manner = MANNER[id] ?? 'adult';
+    this.mood = 0;
+    this.finished = false;
+    this.rest = 6;
+    this.say('hello');
+    const mine = STORIES.filter((s) => s.who.includes(id) && !this.told.has(s.id));
+    this.story = mine.length && Math.random() < CHANCE ? mine[Math.floor(Math.random() * mine.length)] : null;
+    const my = ++this.run;
+    if (this.story) { this.told.add(this.story.id); void this.tell(this.story, my); }
+  }
+
+  /** The ride is over, however it ended: no more of the story. */
+  private stop(): void {
+    this.run++;
+    for (const s of this.sleeps) s.done();
+    this.sleeps = [];
+    this.answer(-1);
+  }
+
+  private async tell(story: Story, my: number): Promise<void> {
+    const alive = (): boolean => my === this.run;
+    // The lines are spread over the ride as it is expected to go.
+    const count = (beats: Beat[]): number => beats.reduce((n, b) => n + 1 + ('ask' in b ? 1 + Math.max(0, ...b.replies.map((r) => count(r.then ?? []))) : 0), 0);
+    const lines = count(story.beats), ride = (this.rides.request?.trip ?? 900) / 6;
+    const gap = Math.min(PACE.most, Math.max(PACE.least, (ride * 0.8 - PACE.first - lines * 4) / lines));
+    const play = async (beats: Beat[]): Promise<void> => {
+      for (const b of beats) {
+        if (!alive()) return;
+        await this.sleep(gap);
+        if (!alive()) return;
+        if ('say' in b) await this.line(this.who!.first, b.say);
+        else if ('you' in b) await this.line(YOU, b.you);
+        else {
+          await this.line(this.who!.first, b.ask);
+          if (!alive()) return;
+          const n = await this.ask(b.ask, b.replies);
+          if (!alive()) return;
+          const r = b.replies[n];
+          if (r) {
+            this.mood += r.mood ?? 0;
+            await this.line(YOU, r.text);
+            await play(r.then ?? []);
+          } else await play(b.silent ?? []);
+        }
+      }
+    };
+    await this.sleep(PACE.first);
+    await play(story.beats);
+    if (alive()) this.finished = true;
+  }
+
+  private line(speaker: string, text: string): Promise<void> {
+    this.log.push(`${speaker}: ${text}`);
+    return this.words.say(speaker, text);
+  }
+
+  private sleep(seconds: number): Promise<void> {
+    return new Promise((done) => this.sleeps.push({ left: seconds, done }));
+  }
+
+  /** The answers to pick from, by number key; -1 when none is picked in time. */
+  private ask(question: string, replies: Reply[]): Promise<number> {
+    // The question stays above the answers: its subtitle is gone by the time they are read.
+    this.replyEl.replaceChildren(Object.assign(document.createElement('div'), { className: 'question', textContent: question }), ...replies.map((r, i) => {
+      const row = Object.assign(document.createElement('div'), { className: 'row' });
+      row.append(Object.assign(document.createElement('kbd'), { textContent: String(i + 1) }), ` ${r.text}`);
+      return row;
+    }));
+    this.replyEl.hidden = false;
+    return new Promise((done) => { this.choice = { replies, left: PACE.answer, done }; });
+  }
+
+  /** One of the passenger's ready remarks. */
+  private say(moment: Moment): void {
+    const list = REACTIONS[moment][this.manner];
+    if (this.who && list.length) void this.line(this.who.first, list[Math.floor(Math.random() * list.length)]);
+  }
+
+  /** What the driving draws from them: each remark costs a point of mood. */
+  private remarks(dt: number, taxi: Vehicle): void {
+    this.rest -= dt;
+    const slowing = dt > 0 ? (this.before - taxi.speed) / dt : 0;
+    this.braking = this.before > 4 && slowing > REMARK.brake ? this.braking + dt : 0;
+    const limit = this.limit();
+    this.over = limit > 0 && Math.abs(taxi.speed) * 3.6 > limit + REMARK.over ? this.over + dt : 0;
+    const what: Moment | null = this.knocked ? 'knock' : this.braking >= REMARK.brakeFor ? 'brake' : this.over >= REMARK.overFor ? 'fast' : null;
+    this.knocked = false;
+    if (!what || this.rest > 0) return;
+    this.rest = REMARK.rest;
+    this.braking = this.over = 0;
+    this.mood--;
+    this.say(what);
+  }
+
+  /** At the end of a paid ride: the story's last line, or its cut, or a plain goodbye; and the tip. */
+  private farewell(): void {
+    const who = this.who, story = this.story;
+    if (!who) return;
+    const last = story ? (this.finished ? story.end : story.cut) : undefined;
+    if (last) void this.line(who.first, last); else this.say('bye');
+    const tip = Math.min(TIP_MOST, Math.max(0, this.mood));
+    if (tip > 0) this.rides.tip(tip, `${who.name} left a tip of ${lari(tip)}.`);
+    this.who = null;
+    this.story = null;
+  }
+}

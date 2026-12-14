@@ -1,0 +1,46 @@
+import { lemon } from './lemon.ts';
+import { marriage } from './marriage.ts';
+import { office } from './office.ts';
+import type { Story } from './types.ts';
+
+/** Every story there is. To add one: write its file beside these and put it in this list. */
+export const STORIES: Story[] = [marriage, office, lemon];
+
+/**
+ * Step T8.1 (begun): what a passenger says to what the driver does, with no story needed. Three ways of speaking:
+ * the old, the grown and the young. One line is picked from each list at random.
+ */
+export type Manner = 'elder' | 'adult' | 'young';
+export const MANNER: Record<string, Manner> = {
+  grandma: 'elder', grandpa: 'elder',
+  'woman-trench': 'adult', 'man-leather': 'adult', 'woman-blazer': 'adult',
+  student: 'young', 'girl-puffer': 'young', 'man-tracksuit': 'young',
+};
+export type Moment = 'hello' | 'brake' | 'fast' | 'knock' | 'bye';
+export const REACTIONS: Record<Moment, Record<Manner, string[]>> = {
+  hello: {
+    elder: ['გამარჯობა, შვილო.', 'გაგიმარჯოს, შვილო.'],
+    adult: ['გამარჯობა.', 'გამარჯობათ.'],
+    young: ['სალამი.', 'გამარჯობა.'],
+  },
+  brake: {
+    elder: ['ნელა, შვილო, გული გამისკდა!', 'ოჰ! ფრთხილად, ბებერი ძვლები მაქვს.'],
+    adult: ['ფრთხილად, თუ შეიძლება.', 'ასე მკვეთრად ნუ ამუხრუჭებთ, გთხოვთ.'],
+    young: ['ვაუ, ნელა!', 'ტელეფონი კინაღამ გამივარდა.'],
+  },
+  fast: {
+    elder: ['სად მიგეჩქარება, შვილო? მე არსად მეჩქარება.', 'ჩემს დროს ასე სწრაფად არ დადიოდნენ.'],
+    adult: ['აქ კამერები დგას, იცით?', 'ცოტა ნელა, გთხოვთ.'],
+    young: ['მაგარია. ოღონდ ჯარიმა შენია.', 'ნელა, ძმაო, ცოცხალი მინდა მისვლა.'],
+  },
+  knock: {
+    elder: ['ვაიმე! ეს რა იყო?', 'უი, დედა!'],
+    adult: ['ეს... ნორმალურია?', 'ყველაფერი რიგზეა?'],
+    young: ['ეს სტორიში უნდა დამედო.', 'ოპა. ცოცხლები ვართ?'],
+  },
+  bye: {
+    elder: ['გაიხარე, შვილო.', 'ღმერთმა ხელი მოგიმართოს.'],
+    adult: ['გმადლობთ, ნახვამდის.', 'მადლობა, კარგად ბრძანდებოდეთ.'],
+    young: ['მადლობა, კარგად!', 'მადლობა, ძმაო.'],
+  },
+};

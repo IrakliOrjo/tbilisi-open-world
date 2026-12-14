@@ -58,6 +58,8 @@ export interface Trip {
   fare: number;
   commission: number;
   net: number;
+  /** A tip on top, lari. */
+  tip?: number;
   /** How it ended: paid in full; the passenger never came (the app's fee); the driver cancelled; the passenger gave up or was left. */
   end: 'paid' | 'no-show' | 'cancelled' | 'lost';
 }
@@ -67,16 +69,16 @@ const ANSWER = 15;
 /** What the fare is guessed from before the ride: the speed a ride through town averages, m/s. */
 const TOWN_SPEED = 6;
 
-/** First names for each of the people of the street (passersby.ts), and the letters a surname is cut to. */
-const NAMES: Record<string, string[]> = {
-  'woman-trench': ['Nino', 'Tamar', 'Mariam', 'Ana'],
-  'man-leather': ['Giorgi', 'Levan', 'Dato', 'Irakli'],
-  grandma: ['Eteri', 'Manana', 'Nana', 'Tsiala'],
-  student: ['Luka', 'Saba', 'Sandro', 'Nika'],
-  'woman-blazer': ['Salome', 'Ketevan', 'Natia', 'Sopo'],
-  grandpa: ['Givi', 'Tengiz', 'Otar', 'Vakhtang'],
-  'girl-puffer': ['Elene', 'Lizi', 'Anano', 'Barbare'],
-  'man-tracksuit': ['Zura', 'Gela', 'Beka', 'Tornike'],
+/** First names for each of the people of the street (passersby.ts), as the app writes them and as the talk does (talk.ts); and the letters a surname is cut to. */
+const NAMES: Record<string, [string, string][]> = {
+  'woman-trench': [['Nino', 'ნინო'], ['Tamar', 'თამარი'], ['Mariam', 'მარიამი'], ['Ana', 'ანა']],
+  'man-leather': [['Giorgi', 'გიორგი'], ['Levan', 'ლევანი'], ['Dato', 'დათო'], ['Irakli', 'ირაკლი']],
+  grandma: [['Eteri', 'ეთერი'], ['Manana', 'მანანა'], ['Nana', 'ნანა'], ['Tsiala', 'ციალა']],
+  student: [['Luka', 'ლუკა'], ['Saba', 'საბა'], ['Sandro', 'სანდრო'], ['Nika', 'ნიკა']],
+  'woman-blazer': [['Salome', 'სალომე'], ['Ketevan', 'ქეთევანი'], ['Natia', 'ნათია'], ['Sopo', 'სოფო']],
+  grandpa: [['Givi', 'გივი'], ['Tengiz', 'თენგიზი'], ['Otar', 'ოთარი'], ['Vakhtang', 'ვახტანგი']],
+  'girl-puffer': [['Elene', 'ელენე'], ['Lizi', 'ლიზი'], ['Anano', 'ანანო'], ['Barbare', 'ბარბარე']],
+  'man-tracksuit': [['Zura', 'ზურა'], ['Gela', 'გელა'], ['Beka', 'ბექა'], ['Tornike', 'თორნიკე']],
 };
 const SURNAMES = 'BGDKLMNSTKhChJTs'.match(/[A-Z][a-z]?/g)!;
 
@@ -85,6 +87,8 @@ export interface Request {
   /** Which of the people of the street it is, and what they are called. */
   id: string;
   name: string;
+  /** Their first name in Georgian, for what they say. */
+  ka: string;
   /** Their rating as a passenger, 1 to 5, and how many rides they have taken. */
   rating: number;
   rides: number;
@@ -129,7 +133,7 @@ export class Rides {
   cancelled = 0;
   /** Step T3.4: the last rides, newest first, and the sums of all of them, lari and metres. */
   history: Trip[] = [];
-  totals = { rides: 0, gross: 0, commission: 0, net: 0, metres: 0 };
+  totals: { rides: number; gross: number; commission: number; net: number; metres: number; tips?: number } = { rides: 0, gross: 0, commission: 0, net: 0, metres: 0 };
   /** Goes up whenever anything the app shows has changed. */
   changed = 0;
   /** With a request taken: seconds the driver is still asked to wait for somebody who is not at the kerb (0: nobody is waited for). */
@@ -327,12 +331,13 @@ export class Rides {
     }
     if (!destination) return;
     const ids = PASSERSBY.filter((p) => !p.officer).map((p) => p.id).filter((id) => ![...this.leaving.keys()].some((a) => a.id === id));
-    const id = ids[Math.floor(Math.random() * ids.length)] ?? PASSERSBY[0].id;
-    const names = NAMES[id] ?? ['Nika'], pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
+    const id = this.forceId && NAMES[this.forceId] ? this.forceId : ids[Math.floor(Math.random() * ids.length)] ?? PASSERSBY[0].id;
+    const names = NAMES[id] ?? [['Nika', 'ნიკა'] as [string, string]], pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
+    const called = pick(names);
     // Most passengers are rated well; a few are not.
     const rating = Math.round((5 - 0.9 * Math.random() ** 2.2) * 10) / 10;
     this.request = {
-      id, name: `${pick(names)} ${pick(SURNAMES)}.`, rating, rides: 3 + Math.floor(Math.random() ** 2 * 600),
+      id, name: `${called[0]} ${pick(SURNAMES)}.`, ka: called[1], rating, rides: 3 + Math.floor(Math.random() ** 2 * 600),
       pickup, destination, away: toThem, trip,
       estimate: Math.max(FARE.least, Math.round((FARE.base + (trip / 1000) * FARE.perKm + (trip / TOWN_SPEED / 60) * FARE.perMinute) * 2) / 2),
       left: ANSWER,
@@ -386,6 +391,20 @@ export class Rides {
     this.marker = this.markers.add({ x: pickup.laneX, y: pickup.laneY, colour: '#ffd84d', letter: 'P' });
     this.markers.lead(this.marker);
     this.words.objective(`Pick up ${first} on ${pickup.street}`);
+  }
+
+  /** For the checks: who the next request comes from (a folder of public/characters). */
+  forceId: string | null = null;
+
+  /** Step T8.2: a tip on top of the last ride's fare (the app takes nothing of it). */
+  tip(amount: number, why: string): void {
+    this.money.pay(amount, 'Tip');
+    const last = this.history[0];
+    if (last?.end === 'paid') last.tip = (last.tip ?? 0) + amount;
+    this.totals.net += amount;
+    this.totals.tips = (this.totals.tips ?? 0) + amount;
+    this.words.message('Taxi', why);
+    this.keep();
   }
 
   /** For the checks: the next request taken has its passenger standing at the kerb ('no'), coming out late, or never coming. */
