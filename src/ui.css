@@ -194,6 +194,8 @@ body.scene #fare { visibility: hidden; }
 #fare .comfort.s2 i, #fare .comfort.s1 i { background: #c62828; }
 #fare .comfort i.off { background: rgba(128, 128, 128, 0.3); }
 #fare .why { margin-left: 8px; font-size: 12px; color: #a33a30; }
+/* Step S4.2: under the meter's line, what kind of passenger is riding. */
+#fare .kind { margin-top: 3px; font-size: 12px; font-weight: 700; color: #b8641a; text-align: right; }
 
 /* Step T3.2: a request for a ride, at the right above the middle, and the note at the end of the driver's leash. */
 #request { right: 12px; top: 140px; width: 270px; font-size: 14px; line-height: 1.5; }

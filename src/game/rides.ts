@@ -487,7 +487,7 @@ export class Rides {
   regular: (() => { id: string; name: string; ka: string; rating: number; rides: number } | null) | null = null;
 
   /** Step S3.2: set by the talk: what the ride under way stands at, the stars it would get now and what it is marked down for. */
-  comfort: (() => { stars: number; why: string[] } | null) | null = null;
+  comfort: (() => { stars: number; why: string[]; tag?: string } | null) | null = null;
 
   /** The stars passengers have given, newest first (the last RATED of them), and the driver's rating: their mean (5 before anybody has rated). */
   ratings: number[] = [];
@@ -807,7 +807,7 @@ export class Rides {
     }
     // Step S3.2: beside the meter, the comfort of the ride: five marks for the stars it stands at, and what took any away.
     const comfort = this.stage === 'riding' && this.alone <= 0 ? this.comfort?.() ?? null : null;
-    const stamp = comfort ? `${text}|${comfort.stars}|${comfort.why.join()}` : text;
+    const stamp = comfort ? `${text}|${comfort.stars}|${comfort.why.join()}|${comfort.tag ?? ''}` : text;
     if (stamp === this.shown) return;
     this.shown = stamp;
     this.meter.hidden = !text;
@@ -818,6 +818,8 @@ export class Rides {
       this.meter.append(bar);
       const why = comfort.why.slice(0, 2).map((w) => FAULTS[w] ?? w).join(', ');
       if (why) this.meter.append(Object.assign(document.createElement('span'), { className: 'why', textContent: why }));
+      // Step S4.2: under them, what kind of passenger this is (in a hurry, and how long is left; wants to sleep; …).
+      if (comfort.tag) this.meter.append(Object.assign(document.createElement('div'), { className: 'kind', textContent: comfort.tag }));
     }
   }
 }

@@ -13,7 +13,7 @@ import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
 import { DOG_FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
 import { Sculptures } from './game/sculptures.ts';
-import { Money } from './game/money.ts';
+import { Money, lari } from './game/money.ts';
 import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
 import { Router } from './game/route.ts';
@@ -329,6 +329,8 @@ async function start(): Promise<void> {
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
   if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
+  // Step S4.2: who gets in depends on the hour; and a drunk passenger who is sick leaves the driver a seat to clean.
+  if (talk) { talk.hour = () => day?.hour ?? atmosphere.hours; talk.onMess = (cost) => { money.charge(cost, 'Cleaning the back seat'); words.message('Taxi', `Your passenger was sick in the car. Cleaning the back seat cost ${lari(cost)}.`); }; }
   // Phase S2: the rules of the road: red lights are watched, and the fine comes by message.
   const rules = world.nav && population?.traffic ? new Rules(world.nav, words, money, () => population.traffic?.time ?? null, (x, y) => world.streets.nearest(x, y)?.nameEn ?? '', (x, y) => world.groundState(x, -y) !== 'none') : null;
   // Step S2.2: the speed cameras: a pole each, and a red mark with the limit on the map.
