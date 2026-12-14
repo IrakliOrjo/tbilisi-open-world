@@ -170,6 +170,8 @@ export class Vehicle {
   noPower = false;
   /** Which tyres are flat: front left, front right, back left, back right. */
   readonly flat = [false, false, false, false];
+  /** Step S4.3: how much of their grip the tyres keep on the road as it is now: 1 dry, less in the rain. */
+  wet = 1;
   /** Step 15.2: a car of a mission; it is never cleared away with the cars left standing. */
   story = false;
   /** Step 15.2: what a mission has made wrong with it. */
@@ -327,7 +329,7 @@ export class Vehicle {
       c.setWheelEngineForce(i, (front ? drivenFront : drivenRear) ? share : 0);
       // The engine takes a force; a brake is given as the most it may take off the car's motion in one step. The handbrake holds the back pair.
       c.setWheelBrake(i, ((brake * m) / 4 + (!front && handbrake ? (T.handbrake * m) / 2 : 0)) * dt);
-      c.setWheelFrictionSlip(i, H.grip * (!front && handbrake && input ? T.locked : 1) * (this.flat[i] ? FLAT_GRIP : 1));
+      c.setWheelFrictionSlip(i, H.grip * this.wet * (!front && handbrake && input ? T.locked : 1) * (this.flat[i] ? FLAT_GRIP : 1));
       if (front) c.setWheelSteering(i, -this.steering);
     }
     c.updateVehicle(dt, RAPIER.QueryFilterFlags.ONLY_FIXED);

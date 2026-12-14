@@ -53,7 +53,7 @@ export class TaxiApp {
     const R = this.rides, D = this.day, now = D && !D.over ? D.demand : null;
     // Step S4.1: the day of the week and the hour on the town's clock (the shift ends at one at night), and what the app multiplies fares by at a busy hour.
     const shift = !D ? '' : D.over ? `Day ${D.number} · shift over` : `Day ${D.number} · ${D.weekdayName.slice(0, 3)} ${hhmm(D.hour)}`;
-    const busy = now && now.surge > 1 ? `×${now.surge.toFixed(1)}` : '';
+    const busy = `${D && !D.over && D.raining ? 'Rain ' : ''}${now && now.surge > 1 ? `×${now.surge.toFixed(1)}` : ''}`;
     const paused = R.paused > 0 && !R.closed && R.online ? clock(R.paused) : '';
     const mark = !visible ? '' : `${R.online && !R.closed && !paused ? 'on' : 'off'} ${R.rating.toFixed(1)} ${shift} ${busy} ${R.blocked ? 'b' : ''}${paused}`;
     if (mark !== this.markShown) {
@@ -126,6 +126,9 @@ export class TaxiApp {
       const next = D.coming, box = el('div', `hour${now.busy ? ' busy' : now.quiet ? ' quiet' : ''}`);
       box.append(line(now.label, now.busy ? `fares ×${now.surge.toFixed(1)}` : now.quiet ? 'few requests' : 'ordinary fares'));
       if (next) box.append(el('div', 'next', `From about ${hhmm(next.at)}: ${next.label.toLowerCase()}${next.surge > 1 ? `, fares ×${next.surge.toFixed(1)}` : ''}`));
+      // Step S4.3: the rain, while it falls and before it does.
+      if (D.raining) box.append(el('div', 'next rain', `Rain until about ${hhmm(D.rain!.to)}: more requests, slippery road`));
+      else if (D.rain && D.clock < D.rain.from) box.append(el('div', 'next rain', `Rain expected from about ${hhmm(D.rain.from)}`));
       hour.push(box);
     }
     this.screen.replaceChildren(

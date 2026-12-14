@@ -6,6 +6,7 @@ import { facadeLight } from './facade.ts';
 import { nightAmount } from './light.ts';
 
 const RAD = Math.PI / 180;
+const CLOUD = new THREE.Color(0.74, 0.78, 0.84);
 
 export class Atmosphere {
   readonly sun = new THREE.DirectionalLight(0xffffff, 3);
@@ -13,11 +14,14 @@ export class Atmosphere {
   /** Unit vector pointing at the sun. */
   readonly sunDirection = new THREE.Vector3();
   hours = 15;
+  /** Step S4.3: how much of the sky is cloud, 0 to 1 (rain): the sun is dimmed, the sky and the distance go grey. Takes effect at the next `setTime`. */
+  overcast = 0;
   private readonly sky = new SkyMesh();
   private readonly scene: THREE.Scene;
   private readonly latitude: number;
   private readonly csm: CSMShadowNode | null = null;
   private readonly fog = new THREE.Fog(0xc9d6e2, 300, 9000);
+  private readonly cloud = new THREE.Color();
 
   /** `shadows`: the size of each shadow picture, how many of them at growing distance, and how many metres from the camera get shadows; null for no shadows (see quality.ts). */
   constructor(scene: THREE.Scene, latitude: number, shadows: { size: number; cascades: number; distance: number } | null = { size: 2048, cascades: 3, distance: 320 }) {
@@ -84,6 +88,18 @@ export class Atmosphere {
       this.sun.intensity = 0.45;
       this.sun.color.setRGB(0.6, 0.7, 1);
     }
+    // Step S4.3: under cloud the sun is mostly gone, the light is grey and even, and the far end of a street is lost in the rain.
+    const o = this.overcast, grey = 0.08 + 0.5 * day;
+    this.sun.intensity *= 1 - 0.8 * o;
+    this.sun.color.lerp(CLOUD, o);
+    this.ambient.intensity *= 1 - 0.2 * o;
+    this.ambient.color.lerp(CLOUD, 0.6 * o);
+    this.fog.color.lerp(this.cloud.setRGB(grey, grey * 1.04, grey * 1.09), o);
+    this.fog.near = 300 - 240 * o;
+    this.fog.far = 9000 - 7600 * o;
+    this.sky.turbidity.value = 5 + 15 * o;
+    this.sky.rayleigh.value = 1.4 - 1.1 * o;
+    this.sky.mieCoefficient.value = 0.004 + 0.05 * o;
   }
 
   /** Keeps the sky and the light centred on the camera. */

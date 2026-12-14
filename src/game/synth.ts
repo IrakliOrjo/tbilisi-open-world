@@ -452,6 +452,15 @@ export function tyreRoll(seed = 1): Float32Array {
   return peakTo(loopify(d, n));
 }
 
+/** Step S4.3: rain falling on the street, three seconds going round: a wide hiss with a little body under it. */
+export function rain(seed = 7): Float32Array {
+  const n = 3 * RATE, fade = Math.round(0.4 * RATE), d = new Float32Array(n + fade), r = random(seed);
+  const body = bandpass(700, 0.5), hiss = bandpass(2600, 0.5), air = bandpass(6500, 0.6);
+  for (let i = 0; i < d.length; i++) { const x = r() * 2 - 1; d[i] = body(x) * 0.3 + hiss(x) * 0.7 + air(x) * 0.5; }
+  settle(d);
+  return peakTo(loopify(d, n));
+}
+
 /** A flat tyre slapping the road, five times a second (played faster or slower with the wheel). */
 export function tyreFlap(seed = 1): Float32Array {
   const t = new Track(1), r = random(seed);

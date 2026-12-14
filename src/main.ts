@@ -28,6 +28,7 @@ import { TaxiApp } from './game/taxiApp.ts';
 import { Career } from './game/career.ts';
 import { Day } from './game/day.ts';
 import { Battery } from './game/battery.ts';
+import { Rain, WET_GRIP } from './game/weather.ts';
 import { Rules } from './game/rules.ts';
 import { drawSpeedCameras } from './game/speedCameras.ts';
 import { Talk } from './game/talk.ts';
@@ -326,6 +327,8 @@ async function start(): Promise<void> {
   // Step S4.1: the hour and the day of the week say how many ask for a taxi; and the shift's clock is the time of day (?t=… holds the sky at an hour all the same).
   if (rides && day) rides.demand = () => day.demand;
   const skyHeld = params.has('t') || !day;
+  // Step S4.3: rain, when the day has it (?rain=1 makes it rain all the time, for looking at it).
+  const rain = new Rain(scene, sound);
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
   if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
@@ -679,7 +682,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, career, battery, rules, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, career, battery, rules, rain, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -719,6 +722,10 @@ async function start(): Promise<void> {
     if (playing) rules?.update(dt, driving.stage === 'driving' && driving.car === taxi ? taxi : null, !!day?.over);
     if (playing) day?.update(dt);
     if (day && playing && !skyHeld && Math.abs(day.hour - atmosphere.hours) > 0.002) atmosphere.setTime(day.hour);
+    // Step S4.3: the rain: seen and heard, the sky grey with it, and the taxi's tyres holding less.
+    rain.update(dt, playing && (params.get('rain') === '1' || (!!day?.raining && !day.showing)), camera, driving.stage === 'driving' || driving.stage === 'in');
+    if (Math.abs(rain.amount - atmosphere.overcast) > 0.01 || (rain.amount === 0) !== (atmosphere.overcast === 0)) { atmosphere.overcast = rain.amount; atmosphere.setTime(atmosphere.hours); }
+    if (taxi) taxi.wet = 1 - (1 - WET_GRIP) * rain.amount;
     // With the day's screen up the taxi stands.
     if (day?.showing) driving.hold = true;
     taxiApp?.update(playing && hudVisible);

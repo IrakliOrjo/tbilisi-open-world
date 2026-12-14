@@ -11,6 +11,9 @@
 //
 // Step S4.1: the shift runs on the town's clock, from seven in the morning until one at night, and the days are the
 // days of a week: the hour and the day say how many ask for a taxi (demand.ts).
+//
+// Step S4.3: on some days it rains for a few hours (decided in the morning, and said then): more people ask, and
+// the road is slippery.
 import type { Career } from './career.ts';
 import { SHIFT, WEEKDAYS, demandAt, hhmm, nextChange, weekdayOf } from './demand.ts';
 import type { Demand } from './demand.ts';
@@ -39,6 +42,11 @@ export const LEASE = { fee: 40, unpaidDays: 2 };
  * 60 ₾ after the lease and the charging, so this is some twenty days. A guess: the user has not set it.
  */
 export const CAR_PRICE = 1200;
+/**
+ * Step S4.3: the weather: the share of days on which it rains, from which day on (the first is dry), how many hours
+ * of the town's clock the rain lasts (between the two), and the hours between which it may begin. (A first guess.)
+ */
+export const WEATHER = { chance: 0.35, firstDay: 2, hours: [2, 5], begins: [7.5, 21] };
 
 /** What the save keeps of the day. */
 export interface DayState {
@@ -55,6 +63,8 @@ export interface DayState {
   unpaid?: number;
   settled?: boolean;
   owned?: boolean;
+  /** Step S4.3: the hours of the town's clock between which it rains today (after midnight counted on from 24); none on a dry day. */
+  rain?: { from: number; to: number } | null;
 }
 
 interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number; xp?: number }
@@ -95,6 +105,9 @@ export class Day {
   private warned = false;
   /** What the app last called the hour (demand.ts), so that it says when that changes. */
   private called = '';
+  /** Step S4.3: when it rains today (hours of the town's clock, on from 24 after midnight), if it does; and whether it was raining a moment ago. */
+  rain: { from: number; to: number } | null = null;
+  private wet = false;
 
   constructor(rides: Rides, words: Words, money: Money, career: Career | null = null) {
     this.career = career;
@@ -114,7 +127,27 @@ export class Day {
 
   /** Step S4.1: the hour on the town's clock, 0 to 24: the shift begins at SHIFT.from and its time runs through SHIFT.hours of the town's. */
   get hour(): number {
-    return (SHIFT.from + (1 - this.left / DAY.seconds) * SHIFT.hours) % 24;
+    return this.clock % 24;
+  }
+
+  /** The same, counted on past midnight (01:00 is 25), as the day's rain is written. */
+  get clock(): number {
+    return SHIFT.from + (1 - this.left / DAY.seconds) * SHIFT.hours;
+  }
+
+  /** Step S4.3: it is raining now. */
+  get raining(): boolean {
+    const r = this.rain, h = this.clock;
+    return !!r && h >= r.from && h < r.to;
+  }
+
+  /** The day's weather, decided in the morning. */
+  private forecast(): void {
+    const W = WEATHER;
+    this.rain = null;
+    if (this.number < W.firstDay || Math.random() >= W.chance) return;
+    const from = Math.round((W.begins[0] + Math.random() * (W.begins[1] - W.begins[0])) * 4) / 4;
+    this.rain = { from, to: Math.min(SHIFT.from + SHIFT.hours, from + W.hours[0] + Math.random() * (W.hours[1] - W.hours[0])) };
   }
 
   /** The day of the week, 0 for Monday (day 1 is a Monday), and its name. */
@@ -127,16 +160,25 @@ export class Day {
 
   /** How many ask for a taxi now, and what the app makes of it. */
   get demand(): Demand {
-    return demandAt(this.weekday, this.hour);
+    return demandAt(this.weekday, this.hour, this.raining);
   }
 
   /** What changes next today, and when: for the app's screen. */
   get coming(): { at: number; label: string; surge: number } | null {
-    return nextChange(this.weekday, this.hour);
+    return nextChange(this.weekday, this.hour, this.raining);
   }
 
   /** The app says what the hour has become: a rush (and what it does to the fares, and until when), or the quiet after one. */
   private announce(): void {
+    // Step S4.3: the rain beginning, and stopping.
+    const wet = this.raining;
+    if (wet !== this.wet) {
+      this.wet = wet;
+      if (!this.over) this.words.message('Taxi', wet ? 'It has started to rain: more people want a taxi, and the road is slippery. Brake early.' : 'The rain has stopped.');
+      // (What the hour is called may change with it: that is not said twice.)
+      this.called = this.demand.label;
+      return;
+    }
     const d = this.demand, was = this.called;
     if (d.label === was) return;
     this.called = d.label;
@@ -149,7 +191,7 @@ export class Day {
   }
 
   get state(): DayState {
-    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, times: this.times, unpaid: this.unpaid, settled: this.showing, owned: this.owned };
+    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, times: this.times, unpaid: this.unpaid, settled: this.showing, owned: this.owned, rain: this.rain };
   }
 
   /** The app's sums and the rating at this moment. */
@@ -207,6 +249,8 @@ export class Day {
     this.left = Math.min(DAY.seconds, Math.max(0, s?.left ?? DAY.seconds));
     this.warned = this.left <= DAY.warn;
     this.called = '';
+    this.rain = s?.rain && typeof s.rain.from === 'number' && typeof s.rain.to === 'number' ? { from: s.rain.from, to: s.rain.to } : null;
+    this.wet = this.raining;
     this.pause = PAUSE;
     this.showing = false;
     this.screen.hidden = true;
@@ -294,7 +338,9 @@ export class Day {
     this.costs = {};
     this.times = {};
     this.called = '';
-    this.words.message('Taxi', `Day ${this.number}, ${this.weekdayName}, ${hhmm(SHIFT.from)}. Your shift has begun.`);
+    this.forecast();
+    this.wet = this.raining;
+    this.words.message('Taxi', `Day ${this.number}, ${this.weekdayName}, ${hhmm(SHIFT.from)}. Your shift has begun.${this.rain ? ` Rain is expected from about ${hhmm(this.rain.from)}.` : ''}`);
     this.onChange?.();
   }
 

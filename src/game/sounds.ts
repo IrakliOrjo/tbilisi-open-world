@@ -80,6 +80,8 @@ export const SOUNDS = {
 
   // Step S.6: the street's background, played by streetSound.ts (made with ElevenLabs' Sound Effects, chosen by ear).
   /** Slow, dense traffic between the buildings of an avenue by day; by night fewer, faster cars and more echo. */
+  /** Step S4.3: rain on the street, made in code. */
+  'rain': { bus: 'background', make: one(synth.rain), volume: 0.4 },
   'street-traffic-day': { bus: 'background', volume: 0.55 },
   'street-traffic-night': { bus: 'background', volume: 0.5 },
   /** People walking past and talking, words not made out. */
