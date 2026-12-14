@@ -8,7 +8,12 @@
 // Step S1.3: the taxi is leased. Each day's fee is taken at the summary, after any debt from earlier is paid off as
 // far as the money goes. What cannot be paid is debt, and a day that ends in debt is an unpaid day: after two in a
 // row the owner takes the car back and the driver starts again from day 1.
+//
+// Step S4.1: the shift runs on the town's clock, from seven in the morning until one at night, and the days are the
+// days of a week: the hour and the day say how many ask for a taxi (demand.ts).
 import type { Career } from './career.ts';
+import { SHIFT, WEEKDAYS, demandAt, hhmm, nextChange, weekdayOf } from './demand.ts';
+import type { Demand } from './demand.ts';
 import { lari } from './money.ts';
 import type { Money } from './money.ts';
 import { STANDING } from './rides.ts';
@@ -88,6 +93,8 @@ export class Day {
   private readonly screen: HTMLElement;
   private pause = PAUSE;
   private warned = false;
+  /** What the app last called the hour (demand.ts), so that it says when that changes. */
+  private called = '';
 
   constructor(rides: Rides, words: Words, money: Money, career: Career | null = null) {
     this.career = career;
@@ -103,6 +110,42 @@ export class Day {
   /** The shift's time is up (a ride may still be under way). */
   get over(): boolean {
     return this.left <= 0;
+  }
+
+  /** Step S4.1: the hour on the town's clock, 0 to 24: the shift begins at SHIFT.from and its time runs through SHIFT.hours of the town's. */
+  get hour(): number {
+    return (SHIFT.from + (1 - this.left / DAY.seconds) * SHIFT.hours) % 24;
+  }
+
+  /** The day of the week, 0 for Monday (day 1 is a Monday), and its name. */
+  get weekday(): number {
+    return weekdayOf(this.number);
+  }
+  get weekdayName(): string {
+    return WEEKDAYS[this.weekday];
+  }
+
+  /** How many ask for a taxi now, and what the app makes of it. */
+  get demand(): Demand {
+    return demandAt(this.weekday, this.hour);
+  }
+
+  /** What changes next today, and when: for the app's screen. */
+  get coming(): { at: number; label: string; surge: number } | null {
+    return nextChange(this.weekday, this.hour);
+  }
+
+  /** The app says what the hour has become: a rush (and what it does to the fares, and until when), or the quiet after one. */
+  private announce(): void {
+    const d = this.demand, was = this.called;
+    if (d.label === was) return;
+    this.called = d.label;
+    // (Nothing is said of the hour the game is opened at, nor of an ordinary hour after a quiet one.)
+    if (!was || this.over) return;
+    const next = this.coming, until = next ? ` until about ${hhmm(next.at)}` : '';
+    if (d.busy) this.words.message('Taxi', `${d.label}: many requests and higher fares${until}.`);
+    else if (d.quiet) this.words.message('Taxi', `It has gone quiet: few requests${until}.`);
+    else if (was !== 'Quiet') this.words.message('Taxi', 'The rush is over: fares are ordinary again.');
   }
 
   get state(): DayState {
@@ -163,6 +206,7 @@ export class Day {
     this.number = Math.max(1, Math.floor(s?.number ?? 1));
     this.left = Math.min(DAY.seconds, Math.max(0, s?.left ?? DAY.seconds));
     this.warned = this.left <= DAY.warn;
+    this.called = '';
     this.pause = PAUSE;
     this.showing = false;
     this.screen.hidden = true;
@@ -184,6 +228,7 @@ export class Day {
     const R = this.rides, busy = R.stage !== 'free' && R.stage !== 'request';
     if (this.left > 0) {
       this.left = Math.max(0, this.left - dt);
+      this.announce();
       if (!this.warned && this.left <= DAY.warn) {
         this.warned = true;
         this.words.message('Taxi', `${Math.round(DAY.warn / 60)} minutes of your shift are left.`);
@@ -231,7 +276,7 @@ export class Day {
       for (const t of this.rides.history) delete t.day;
       this.rides.reinstate();
       this.restore(undefined);
-      this.words.message('Taxi', 'A new lease, a new start. Day 1: your shift has begun.');
+      this.words.message('Taxi', `A new lease, a new start. Day 1, Monday, ${hhmm(SHIFT.from)}: your shift has begun.`);
       this.onChange?.();
       return;
     }
@@ -248,7 +293,8 @@ export class Day {
     this.from = this.now();
     this.costs = {};
     this.times = {};
-    this.words.message('Taxi', `Day ${this.number}. Your shift has begun.`);
+    this.called = '';
+    this.words.message('Taxi', `Day ${this.number}, ${this.weekdayName}, ${hhmm(SHIFT.from)}. Your shift has begun.`);
     this.onChange?.();
   }
 
@@ -263,7 +309,7 @@ export class Day {
   protected fill(): void {
     const el = (cls: string, text: string, tag = 'div'): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
     const line = (label: string, value: string, cls = 'line'): HTMLElement => { const d = el(cls, label); d.append(el('side', value, 'span')); return d; };
-    const S = this.sums, R = this.rides, rows: HTMLElement[] = [el('head', `Day ${this.number} is over`)];
+    const S = this.sums, R = this.rides, rows: HTMLElement[] = [el('head', `Day ${this.number}, ${this.weekdayName}, is over`)];
     rows.push(line('Rides finished', String(S.rides)), line('Passengers paid', lari(S.gross)), line(`The app kept (${S.gross > 0 ? Math.round((S.commission / S.gross) * 100) : Math.round(R.terms.commission * 100)}%)`, `−${lari(S.commission)}`));
     if (S.tips) rows.push(line('Tips', `+${lari(S.tips)}`));
     if (S.fees > 0.005) rows.push(line('Paid by the app for waiting', `+${lari(S.fees)}`));

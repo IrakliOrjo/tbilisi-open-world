@@ -323,6 +323,9 @@ async function start(): Promise<void> {
   const career = rides ? new Career(rides, words) : null;
   const day = rides ? new Day(rides, words, money, career) : null;
   if (taxiApp) { taxiApp.day = day; taxiApp.career = career; }
+  // Step S4.1: the hour and the day of the week say how many ask for a taxi; and the shift's clock is the time of day (?t=… holds the sky at an hour all the same).
+  if (rides && day) rides.demand = () => day.demand;
+  const skyHeld = params.has('t') || !day;
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
   if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
@@ -572,8 +575,9 @@ async function start(): Promise<void> {
     held.add(e.code);
     if (e.code === 'KeyN' && !e.repeat) sound.toggleMute();
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-    if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
-    if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
+    // (The hour is the shift's own unless the address holds it: then the brackets move it.)
+    if (e.code === 'BracketRight' && skyHeld) atmosphere.setTime(atmosphere.hours + 1);
+    if (e.code === 'BracketLeft' && skyHeld) atmosphere.setTime(atmosphere.hours - 1);
     if (!playing) return;
     // A list to pick from (Retry or Leave) takes every key while it is up.
     if (words.key(e)) { e.preventDefault(); return; }
@@ -712,6 +716,7 @@ async function start(): Promise<void> {
     // (Before the day: a fine still on its way when the shift ends comes at once, so that it is in the day's summary.)
     if (playing) rules?.update(dt, driving.stage === 'driving' && driving.car === taxi ? taxi : null, !!day?.over);
     if (playing) day?.update(dt);
+    if (day && playing && !skyHeld && Math.abs(day.hour - atmosphere.hours) > 0.002) atmosphere.setTime(day.hour);
     // With the day's screen up the taxi stands.
     if (day?.showing) driving.hold = true;
     taxiApp?.update(playing && hudVisible);
