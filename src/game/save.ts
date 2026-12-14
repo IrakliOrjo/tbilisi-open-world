@@ -20,6 +20,9 @@ export interface SaveData {
   day?: DayState;
   /** Step S1.4: how full the taxi's battery is, 0 to 1 (a save from before has none: full). */
   battery?: number;
+  /** Step S1.5: the taxi's condition, 0 to 1, and which tyres are flat (a save from before has neither: a sound car). */
+  condition?: number;
+  flat?: boolean[];
 }
 
 /** Step S1.3: what the driver has in their pocket on the first day, lari: a few days of the lease, not more. */
