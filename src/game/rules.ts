@@ -108,8 +108,10 @@ export class Rules {
     const spots: { lane: number; x: number; y: number; z: number; dx: number; dy: number; street: string; aside: number }[] = [];
     for (let l = 0; l < L.count; l++) {
       if (nav.laneJunction[l] >= 0 || nav.laneBus[l] || nav.laneExit[l] || nav.laneRank[l] < CAMERA.rank || nav.laneSpeed[l] < CAMERA.limit || L.length[l] < CAMERA.length) continue;
+      // (Not at the very edge of the map: the whole lane lies on ground that can be driven.)
+      const a = L.at(l, 0, at), whole = ground(a.x, a.y), b = L.at(l, L.length[l], at), driven = whole && ground(b.x, b.y);
       const p = L.at(l, L.length[l] * CAMERA.along, at);
-      if (ground(p.x, p.y)) spots.push({ lane: l, x: p.x, y: p.y, z: p.z, dx: p.dx, dy: p.dy, street: street(p.x, p.y), aside: 0 });
+      if (driven && ground(p.x, p.y)) spots.push({ lane: l, x: p.x, y: p.y, z: p.z, dx: p.dx, dy: p.dy, street: street(p.x, p.y), aside: 0 });
     }
     // The first is the longest stretch of the busiest street; each one after it is the spot furthest from all those chosen.
     spots.sort((a, b) => nav.laneRank[b.lane] - nav.laneRank[a.lane] || L.length[b.lane] - L.length[a.lane] || a.lane - b.lane);
