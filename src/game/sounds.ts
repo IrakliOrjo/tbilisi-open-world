@@ -70,6 +70,8 @@ export const SOUNDS = {
   'door-open': { bus: 'cars', make: () => [synth.doorOpen(1), synth.doorOpen(2)], volume: 0.5, pitch: 0.05, near: 2, reach: 30, priority: 6 },
   'door-shut': { bus: 'cars', make: () => [synth.doorShut(1), synth.doorShut(2)], volume: 0.7, pitch: 0.05, near: 2, reach: 40, priority: 6 },
   'tyre-burst': { bus: 'cars', make: () => [synth.tyreBurst(1), synth.tyreBurst(2)], volume: 0.9, pitch: 0.05, near: 4, reach: 150, priority: 7, echo: 0.3 },
+  /** Step S1.7: a car bumping into something: a dull thud, made in code. */
+  'car-bump': { bus: 'cars', make: () => [synth.bump(1), synth.bump(2), synth.bump(3), synth.bump(4)], volume: 0.9, pitch: 0.07, near: 3, reach: 90, priority: 6 },
   /** A light knock (recordings: Kenney's Impact Sounds), and a crash. */
   'car-knock': { bus: 'cars', volume: 0.6, pitch: 0.08, near: 3, reach: 80, priority: 6 },
   'car-crash': { bus: 'cars', volume: 1, pitch: 0.06, near: 4, reach: 200, priority: 8, echo: 0.25 },

@@ -1,0 +1,282 @@
+// Phase S1: the working day. A day is one shift of so many minutes of play. The app shows the time left; when it
+// runs out no new requests come, a ride under way is finished, and then the day's screen comes up. Enter begins
+// the next day.
+//
+// Step S1.2: the day's screen is its summary: what passengers paid, what the app kept, tips, each cost of the day,
+// what is left of it, the rides, how the rating moved, and the best and the worst review.
+//
+// Step S1.3: the taxi is leased. Each day's fee is taken at the summary, after any debt from earlier is paid off as
+// far as the money goes. What cannot be paid is debt, and a day that ends in debt is an unpaid day: after two in a
+// row the owner takes the car back and the driver starts again from day 1.
+import { lari } from './money.ts';
+import type { Money } from './money.ts';
+import { COMMISSION } from './rides.ts';
+import type { Rides, Trip } from './rides.ts';
+import type { Words } from './words.ts';
+
+/**
+ * A working day: how long the shift lasts, s of play, and when the driver is told it is nearly over. Two hours, so
+ * that a day earns the 100 to 150 ₾ the user asked for at real fares (it was 15 minutes): about ten rides an hour at
+ * some 5.60 ₾ each after the app's share. The time left is saved, so a day can be played over several sittings.
+ */
+export const DAY = { seconds: 120 * 60, warn: 300 };
+/** After the last ride ends the screen waits this long, s, so that the fare and the rating are seen first. */
+const PAUSE = 3;
+/**
+ * Step S1.3: the lease, lari a day, and how many days in a row may end in debt before the car is taken back.
+ * (Measured on 2026-12-14: a request is on average 510 m away and 1.6 km long, two or three rides in 15 minutes; a
+ * two hour day at about 7 ₾ a ride is some 110 ₾ after the app's share. The fee is about a third of that.)
+ */
+export const LEASE = { fee: 40, unpaidDays: 2 };
+/**
+ * Step S1.6: the first big goal: what it costs to buy the car from its owner, lari. A careful day leaves about
+ * 60 ₾ after the lease and the charging, so this is some twenty days. A guess: the user has not set it.
+ */
+export const CAR_PRICE = 1200;
+
+/** What the save keeps of the day. */
+export interface DayState {
+  /** Which day it is, from 1. */
+  number: number;
+  /** Seconds of the shift left. */
+  left: number;
+  /** Step S1.2: the app's sums and the rating as they stood when the day began; and what was spent since, by what on. */
+  from?: Start;
+  costs?: Record<string, number>;
+  /** Step S1.3: days in a row that ended in debt; the day's fee has been taken (the summary is up); the car is the driver's own (no lease). */
+  unpaid?: number;
+  settled?: boolean;
+  owned?: boolean;
+}
+
+interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number }
+
+/** 754 → "12:34". */
+export const clock = (seconds: number): string => {
+  const s = Math.floor(Math.max(0, seconds)), two = (n: number): string => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+};
+
+export class Day {
+  number = 1;
+  left = DAY.seconds;
+  /** The day's screen is up: the game waits for Enter. */
+  showing = false;
+  /** Days in a row that ended with something owed. */
+  unpaid = 0;
+  /** The car is the driver's own: no lease is taken. */
+  owned = false;
+  /** The owner has taken the car back (the screen says so): Enter starts again from day 1. */
+  taken = false;
+  /** Called when the car has been taken back and the driver starts again: the game puts the money and the taxi back to the beginning. */
+  onRestart: (() => void) | null = null;
+  /** Called when the day's number or its screen changes, e.g. to save. */
+  onChange: (() => void) | null = null;
+
+  /** What the day has cost so far, lari, by what it was spent on (the words the payment was noted with). */
+  costs: Record<string, number> = {};
+  private from: Start;
+  private readonly rides: Rides;
+  private readonly words: Words;
+  private readonly money: Money;
+  private readonly screen: HTMLElement;
+  private pause = PAUSE;
+  private warned = false;
+
+  constructor(rides: Rides, words: Words, money: Money) {
+    this.rides = rides;
+    this.words = words;
+    this.money = money;
+    this.from = this.now();
+    this.screen = Object.assign(document.createElement('div'), { id: 'day', className: 'panel', hidden: true });
+    document.body.append(this.screen);
+  }
+
+  /** The shift's time is up (a ride may still be under way). */
+  get over(): boolean {
+    return this.left <= 0;
+  }
+
+  get state(): DayState {
+    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, unpaid: this.unpaid, settled: this.showing, owned: this.owned };
+  }
+
+  /** The app's sums and the rating at this moment. */
+  private now(): Start {
+    const T = this.rides.totals;
+    return { rides: T.rides, gross: T.gross, commission: T.commission, net: T.net, tips: T.tips ?? 0, rating: this.rides.rating };
+  }
+
+  /** Told of every payment the player makes: it is one of the day's costs. */
+  spent(why: string, amount: number): void {
+    this.costs[why] = Math.round(((this.costs[why] ?? 0) + amount) * 100) / 100;
+    this.onChange?.();
+  }
+
+  /**
+   * The day's sums so far, lari: what passengers paid, the app's share, tips, anything else the app paid (a fee for
+   * a passenger who never came), what the driver earned in all, the costs in all, and what is left.
+   */
+  get sums(): { rides: number; gross: number; commission: number; tips: number; fees: number; earned: number; costs: number; left: number } {
+    const a = this.from, b = this.now(), r = (n: number): number => Math.round(n * 100) / 100;
+    const gross = r(b.gross - a.gross), commission = r(b.commission - a.commission), tips = r(b.tips - a.tips), earned = r(b.net - a.net);
+    const costs = r(Object.values(this.costs).reduce((s, c) => s + c, 0));
+    return { rides: b.rides - a.rides, gross, commission, tips, fees: r(earned - (gross - commission) - tips), earned, costs, left: r(earned - costs) };
+  }
+
+  /** Step S1.6: the savings goal: what the driver has towards the car's price, and whether it can be bought now (not while something is owed). */
+  get goal(): { have: number; price: number; can: boolean; owned: boolean } {
+    return { have: Math.min(this.money.value, CAR_PRICE), price: CAR_PRICE, can: !this.owned && this.money.debt <= 0 && this.money.value >= CAR_PRICE, owned: this.owned };
+  }
+
+  /** Buys the car: the lease ends. False when it cannot be bought. */
+  buy(): boolean {
+    if (!this.goal.can || !this.money.spend(CAR_PRICE, 'Your own car')) return false;
+    this.owned = true;
+    this.unpaid = 0;
+    this.words.message('Taxi', 'The car is yours. No more lease: what you earn from now on, you keep.');
+    this.onChange?.();
+    return true;
+  }
+
+  /** The day's rated rides: the best and the worst of them (the worst only when it is another ride and no better). */
+  get reviews(): { best: Trip | null; worst: Trip | null } {
+    const rated = this.rides.history.filter((t) => t.day === this.number && t.stars);
+    if (!rated.length) return { best: null, worst: null };
+    // Of equal stars, the one with words; then the newer.
+    const score = (t: Trip): number => t.stars! * 2 + (t.review ? 1 : 0);
+    const best = rated.reduce((a, t) => (score(t) > score(a) ? t : a)), worst = rated.reduce((a, t) => (t.stars! * 2 - (t.review ? 1 : 0) < a.stars! * 2 - (a.review ? 1 : 0) ? t : a));
+    return { best, worst: worst !== best && worst.stars! < 5 ? worst : null };
+  }
+
+  /** Puts the day back as it was saved; with nothing saved, the first day begins. */
+  restore(s: DayState | undefined): void {
+    this.number = Math.max(1, Math.floor(s?.number ?? 1));
+    this.left = Math.min(DAY.seconds, Math.max(0, s?.left ?? DAY.seconds));
+    this.warned = this.left <= DAY.warn;
+    this.pause = PAUSE;
+    this.showing = false;
+    this.screen.hidden = true;
+    this.rides.closed = this.left <= 0;
+    this.rides.day = this.number;
+    this.from = s?.from ?? this.now();
+    this.costs = { ...(s?.costs ?? {}) };
+    this.unpaid = s?.unpaid ?? 0;
+    this.owned = !!s?.owned;
+    this.taken = false;
+    // Saved with the summary up: it comes up again, and the fee is not taken twice.
+    if (s?.settled && this.left <= 0) { this.taken = this.unpaid >= LEASE.unpaidDays; this.showing = true; this.fill(); this.screen.hidden = false; }
+  }
+
+  /** Call every frame of play. */
+  update(dt: number): void {
+    if (this.showing) return;
+    const R = this.rides, busy = R.stage !== 'free' && R.stage !== 'request';
+    if (this.left > 0) {
+      this.left = Math.max(0, this.left - dt);
+      if (!this.warned && this.left <= DAY.warn) {
+        this.warned = true;
+        this.words.message('Taxi', `${Math.round(DAY.warn / 60)} minutes of your shift are left.`);
+      }
+      if (this.left > 0) return;
+      // Time is up: nobody new asks, and whoever is in the car or waiting for it is still served.
+      R.closed = true;
+      if (busy) this.words.message('Taxi', 'Your shift is over. Finish this ride: no new requests will come.');
+      return;
+    }
+    if (busy) { this.pause = PAUSE; return; }
+    if ((this.pause -= dt) <= 0) this.end();
+  }
+
+  /** Ends the day now and shows its screen (also for the checks). */
+  end(): void {
+    if (this.showing) return;
+    this.left = 0;
+    this.rides.closed = true;
+    this.showing = true;
+    // Old debt first, then today's fee; what the money does not cover is owed.
+    this.money.settle('Debt paid');
+    if (!this.owned) this.money.charge(LEASE.fee, 'Lease');
+    this.unpaid = this.money.debt > 0 ? this.unpaid + 1 : 0;
+    this.taken = this.unpaid >= LEASE.unpaidDays;
+    this.fill();
+    this.screen.hidden = false;
+    this.onChange?.();
+  }
+
+  /** The next day begins. */
+  next(): void {
+    if (!this.showing) return;
+    if (this.taken) {
+      // Back to the beginning: the game sets the money and the car, and day 1 begins.
+      this.onRestart?.();
+      // (The rides of the days before are no longer "today's".)
+      for (const t of this.rides.history) delete t.day;
+      this.restore(undefined);
+      this.words.message('Taxi', 'A new lease, a new start. Day 1: your shift has begun.');
+      this.onChange?.();
+      return;
+    }
+    this.number++;
+    this.left = DAY.seconds;
+    this.warned = false;
+    this.pause = PAUSE;
+    this.showing = false;
+    this.screen.hidden = true;
+    this.rides.closed = false;
+    this.rides.day = this.number;
+    this.from = this.now();
+    this.costs = {};
+    this.words.message('Taxi', `Day ${this.number}. Your shift has begun.`);
+    this.onChange?.();
+  }
+
+  /** While the day's screen is up it takes every key; Enter begins the next day. */
+  key(e: KeyboardEvent): boolean {
+    if (!this.showing) return false;
+    if (e.code === 'Enter' && !e.repeat) this.next();
+    return true;
+  }
+
+  /** What the day's screen says. */
+  protected fill(): void {
+    const el = (cls: string, text: string, tag = 'div'): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+    const line = (label: string, value: string, cls = 'line'): HTMLElement => { const d = el(cls, label); d.append(el('side', value, 'span')); return d; };
+    const S = this.sums, R = this.rides, rows: HTMLElement[] = [el('head', `Day ${this.number} is over`)];
+    rows.push(line('Rides finished', String(S.rides)), line('Passengers paid', lari(S.gross)), line(`The app kept (${Math.round(COMMISSION * 100)}%)`, `−${lari(S.commission)}`));
+    if (S.tips) rows.push(line('Tips', `+${lari(S.tips)}`));
+    if (S.fees > 0.005) rows.push(line('Paid by the app for waiting', `+${lari(S.fees)}`));
+    rows.push(line('You earned', lari(S.earned)));
+    const costs = Object.entries(this.costs);
+    rows.push(el('sub', 'Costs'));
+    for (const [why, sum] of costs) rows.push(line(why, `−${lari(sum)}`, 'line cost'));
+    if (!costs.length) rows.push(line('Nothing spent', '', 'line cost'));
+    const total = line('Left of the day', `${S.left < 0 ? '−' : '+'}${lari(Math.abs(S.left))}`, 'total');
+    total.lastElementChild!.classList.add(S.left < 0 ? 'minus' : 'plus');
+    rows.push(total, line('In hand', lari(this.money.value)));
+    if (this.money.debt > 0) {
+      rows.push(line('You owe', lari(this.money.debt), 'line cost'));
+      rows.push(el('warn', this.taken
+        ? `${LEASE.unpaidDays} days in a row ended in debt. The owner has taken the car back. You start again from day 1 with a new lease.`
+        : 'The day ended in debt. One more day like this and the owner takes the car back.'));
+    }
+    const G = this.goal;
+    rows.push(G.owned ? line('The car', 'yours: no lease') : line('Towards your own car', `${lari(Math.floor(G.have))} of ${lari(G.price)}`));
+    // The rating: where it stood in the morning and where it stands now.
+    const was = this.from.rating, is = R.rating, moved = Math.round((is - was) * 100) / 100;
+    rows.push(el('sub', 'Rating'), line('Your rating', `★ ${was.toFixed(2)} → ★ ${is.toFixed(2)}${moved ? ` (${moved > 0 ? '+' : '−'}${Math.abs(moved).toFixed(2)})` : ''}`));
+    const review = (label: string, t: Trip): HTMLElement => {
+      const d = el(`review${t.stars! < 4 ? ' low' : ''}`, '');
+      d.append(el('label', `${label} · ${t.name}`), el('stars', `${'★'.repeat(t.stars!)}${'☆'.repeat(5 - t.stars!)}${t.review ? ` “${t.review}”` : ''}`));
+      return d;
+    };
+    const { best, worst } = this.reviews;
+    if (best) rows.push(review(worst ? 'Best review' : 'Review of the day', best));
+    if (worst) rows.push(review('Worst review', worst));
+    if (!best) rows.push(el('review', 'Nobody rated you today.'));
+    const keys = el('keys', this.taken ? ' start again' : ' begin the next day');
+    keys.prepend(el('', 'Enter', 'kbd'));
+    rows.push(keys);
+    this.screen.replaceChildren(...rows);
+  }
+}

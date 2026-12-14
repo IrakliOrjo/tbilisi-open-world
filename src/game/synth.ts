@@ -518,6 +518,24 @@ export function engineCough(seed = 1): Float32Array {
   return t.level();
 }
 
+/**
+ * Step S1.7: a car bumping into something: the dull thud of a bumper and a body panel taking it, a short crunch of
+ * plastic, and a piece of trim rattling after. Low and soft-edged: nothing of a click in it.
+ */
+export function bump(seed = 1): Float32Array {
+  const t = new Track(0.55), r = random(seed);
+  // The weight of the car: a low thump, with enough above it to be heard on small speakers.
+  t.tone(0, 82 + r() * 16, { length: 0.16, partials: [[1, 1], [1.62, 0.7, 1.5], [2.45, 0.5, 2], [3.4, 0.3, 2.6], [4.7, 0.15, 3.2]], attack: 0.004, decay: 0.06, release: 0.08, gain: 0.7 });
+  // The panel: a hollow knock in the low middle.
+  t.noise(0, { length: 0.12, centre: 300 + r() * 80, q: 1, attack: 0.002, decay: 0.04, gain: 4.5, seed });
+  // Plastic giving: a short crunch that falls in pitch.
+  t.noise(0.004, { length: 0.08, centre: 1100 + r() * 250, to: 480, q: 0.7, attack: 0.002, decay: 0.025, gain: 2.2, seed: seed + 1 });
+  // Something loose inside settles.
+  t.noise(0.07 + r() * 0.02, { length: 0.03, centre: 1300 + r() * 300, q: 1.4, attack: 0.002, decay: 0.01, gain: 0.5, seed: seed + 2 });
+  t.noise(0.13 + r() * 0.03, { length: 0.03, centre: 1000 + r() * 300, q: 1.4, attack: 0.002, decay: 0.01, gain: 0.3, seed: seed + 3 });
+  return t.level();
+}
+
 /** A tyre bursting: a sharp bang and the rush of air. */
 export function tyreBurst(seed = 1): Float32Array {
   const t = new Track(0.5);
