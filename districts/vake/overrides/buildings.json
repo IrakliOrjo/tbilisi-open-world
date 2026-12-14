@@ -20,5 +20,17 @@
   "w78367794": {"material": "weathered", "color": "#b3ad9b"},
   "w224228464": {"material": "plaster", "color": "#d5d3cb"},
   "w1254176481": {"material": "plaster", "color": "#d4d2ca"},
-  "w224228441": {"material": "weathered", "color": "#b9b2a2"}
+  "w224228441": {"material": "weathered", "color": "#b9b2a2"},
+  "w78390757": {"archetype": "avenue", "material": "plaster", "color": "#e3d9c7", "base": {"levels": 2, "color": "#d9cfbb"}, "ground": "shops"},
+  "r2233679": {"material": "plaster", "color": "#d8ccb0", "base": {"levels": 1, "color": "#a19c93", "as": "bands"}, "ground": "homes"},
+  "w93850650": {"material": "plaster", "color": "#e2cd8c", "ground": "shops"},
+  "w319365705": {"archetype": "modern", "material": "cladding", "color": "#e6e2d8", "ground": "shops"},
+  "w93850648": {"material": "plaster", "color": "#e4e1d8", "ground": "homes"},
+  "r17840563": {"archetype": "public", "height": 17, "levels": 4, "color": "#dad7ce"},
+  "r17840558": {"material": "plaster", "color": "#dad7ce"},
+  "r17840559": {"material": "plaster", "color": "#dad7ce"},
+  "r17840560": {"material": "plaster", "color": "#dad7ce"},
+  "r17840561": {"material": "plaster", "color": "#dad7ce"},
+  "r17840562": {"material": "plaster", "color": "#dad7ce"},
+  "r17840557": {"archetype": "public", "height": 17.5, "levels": 4, "color": "#e2dccd"}
 }

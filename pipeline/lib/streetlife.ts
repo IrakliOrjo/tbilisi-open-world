@@ -28,13 +28,27 @@ export interface Lamp { x: number; y: number; g: number; heading: number; h: num
 export interface Car { x: number; y: number; g: number; heading: number; pitch: number; type: number; color: number }
 export interface Furniture {
   /** `island` is the shelter of a bus stop in the middle of an avenue: open to both sides. */
-  kind: 'bench' | 'bin' | 'fountain' | 'shelter' | 'island' | 'stop' | 'gate' | 'awning' | 'table' | 'planter' | 'umbrella';
+  kind: 'bench' | 'bin' | 'fountain' | 'shelter' | 'island' | 'stop' | 'gate' | 'awning' | 'table' | 'planter' | 'umbrella'
+    /** The steel columns people drop rubbish into over an underground container; a folding café table with its chairs; a bed of clipped shrubs; one clipped ball of box; a stone figure on a pedestal; a traffic cone; a paved terrace. */
+    | 'wastepoint' | 'bistro' | 'hedge' | 'shrub' | 'statue' | 'cone' | 'paving'
+    /** A low wall of stone setts (width long, depth thick, height tall); a lattice girder of red steel on posts (width long, depth and height its section, lift the clear height under it); a model made elsewhere, which the game stands here (`model` its name, height its size, lift how far above the ground). */
+    | 'wall' | 'truss' | 'model'
+    /** A planting bed between kerb stones (width long, depth deep at its right-hand end and depth2 at its left, color the earth, color2 the kerb). */
+    | 'bed'
+    /** A bronze bust on a tall plinth of black granite; a seated bronze figure in an armchair on a rough granite block (height the figure's); a painted cube to sit on (color, width its side). */
+    | 'bust' | 'monument' | 'cube'
+    /** An iron park fence on a low granite base (width long, height the iron's), in bays that follow the ground. */
+    | 'fence'
+    /** A small football pitch: turf, lines, goals, a ball-stop fence and a low stand along its front (width long, depth broad, height the fence's). */
+    | 'pitch';
   x: number; y: number;
   /** Radians clockwise from north: the way the thing faces. */
   heading: number;
   width?: number;
   /** For a gate: how far the paved way in runs. For an awning: how far it reaches out. For a planter: its thickness. */
   depth?: number;
+  /** For a bed: its depth at the left-hand end, when it tapers. */
+  depth2?: number;
   /** For an awning: its top above the street. For a planter: the box's height. */
   height?: number;
   /** Paint, "#rrggbb": a bench's slats, an awning, a table's chairs, a planter box, an umbrella. */
@@ -43,7 +57,13 @@ export interface Furniture {
   color2?: string;
   /** Chairs at a table: 2 or 4. */
   seats?: number;
+  /** How many columns a waste point has. */
+  count?: number;
+  /** How far above the height map the thing stands: 0.15 on a raised sidewalk. */
+  lift?: number;
   name?: string;
+  /** For a model: its folder under public/props. */
+  model?: string;
 }
 export interface StreetLife { trees: Tree[]; lamps: Lamp[]; cars: Car[]; furniture: Furniture[] }
 
@@ -457,6 +477,31 @@ export function placeStreetLife(o: LifeInput): StreetLife {
   }
   for (const f of [...furniture]) {
     if (f.kind === 'shelter') furniture.push({ kind: 'bin', x: f.x + Math.cos(f.heading) * 2.6, y: f.y - Math.sin(f.heading) * 2.6, heading: f.heading });
+  }
+  // Underground rubbish containers: a row of steel columns on the sidewalk, just inside the kerb, facing the people walking past.
+  for (const n of osm.nodes.values()) {
+    const t = n.tags;
+    if (!t || t.amenity !== 'waste_disposal' || t.location !== 'underground') continue;
+    let [x, y] = proj.toLocal(n.lon, n.lat);
+    if (!inside(x, y)) continue;
+    const road = surfaces.nearest(x, y, ROAD);
+    if (!road || road.gap > 8) continue;
+    let ax = x - road.px, ay = y - road.py;
+    const len = Math.hypot(ax, ay);
+    if (len < 0.3) { ax = -road.ty; ay = road.tx; } else { ax /= len; ay /= len; }
+    // The map often puts them on the edge of the carriageway: they stand 0.7 m in from the kerb.
+    const out = Math.max(road.half + 0.7, Math.min(len, road.half + 1.6));
+    x = road.px + ax * out;
+    y = road.py + ay * out;
+    // The row is 5 m long: it slides along the kerb to the nearest gap between the street's trees and lamp posts.
+    const clear = (px: number, py: number): boolean => !trees.some((t) => Math.hypot(t.x - px, t.y - py) < 3.4) && !lamps.some((l) => Math.hypot(l.x - px, l.y - py) < 3);
+    for (let k = 0; k <= 16 && !clear(x, y); k++) {
+      const step = Math.ceil(k / 2) * 0.5 * (k % 2 ? 1 : -1);
+      const px = road.px + ax * out - ay * step, py = road.py + ay * out + ax * step;
+      if (clear(px, py)) { x = px; y = py; }
+    }
+    if (footIndex.at([x, y]) || surfaces.gap(x, y, ROAD) < 0.4) continue;
+    furniture.push({ kind: 'wastepoint', x, y, heading: headingOf(ax, ay), count: 5, lift: surfaces.gap(x, y, PAVE) <= 0 ? 0.15 : 0 });
   }
   for (const g of o.gates) furniture.push({ kind: 'gate', x: g.x, y: g.y, heading: (g.heading * Math.PI) / 180, width: g.width, depth: g.through });
 

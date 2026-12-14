@@ -8,11 +8,14 @@ import { ringRegion } from '../lib/clip.ts';
 import { PLINTH } from '../lib/features.ts';
 import { patch } from '../lib/landmarks.ts';
 import type { Footprint } from '../lib/features.ts';
-import type { Landmark, Pads } from '../lib/landmarks.ts';
+import type { Landmark, Pads, Pits } from '../lib/landmarks.ts';
 import type { Bytes4, P3 } from '../lib/mesh.ts';
 import { antreHouse } from './vake-antre.ts';
+import { chavchavadze23, chavchavadze23Pits, luiPavilion } from './vake-chavchavadze23.ts';
 import { house11 } from './vake-house11.ts';
+import { school55 } from './vake-school55.ts';
 import { taktakishvili16 } from './vake-taktakishvili16.ts';
+import { tsu1, tsu2, tsu2Dome } from './vake-tsu2.ts';
 
 /** The window grid stores bay widths in one byte; this is the width that byte really stands for. */
 const bayOf = (metres: number): number => 1.5 + (bayCode(metres) * 6) / 255;
@@ -127,9 +130,20 @@ export const landmarks: Record<string, Landmark> = {
   w1364506213: antreHouse, // 13 Otar Taktakishvili Street, café Antre (Entrée)
   w224228429: house11, // 11 Otar Taktakishvili Street, next to Antre's yard gate
   w1364506200: taktakishvili16, // 16 Otar Taktakishvili Street / 33 Abashidze, across from Antre
+  w78390757: chavchavadze23, // 23 Chavchavadze Avenue, beside Mziuri: the open end with the garage ramp
+  w1301855525: luiPavilion, // its one-storey pavilion on the park end, the Lui café
+  r2233679: school55, // Public School No. 55, 38 Chavchavadze Avenue: the entrance terrace, the door and the name over it
+  r17840563: tsu2, // Tbilisi State University, Building 2, 3 Chavchavadze Avenue: tall storeys, the columned porch and steps; Coffeesta before its west end
+  w1301595675: tsu2Dome, // its low dome on the roof behind the porch
+  r17840557: tsu1, // Tbilisi State University, Building 1, 1 Chavchavadze Avenue: grey stone ground storey, cream blocks above
 };
 
 /** Ground a landmark needs levelled before anything is built on it. */
 export const pads: Record<string, Pads> = {
   w432717173: cubePads,
+};
+
+/** Holes in the ground a landmark digs: the ground is left out there and the landmark draws what is in the hole. */
+export const pits: Record<string, Pits> = {
+  w78390757: chavchavadze23Pits,
 };

@@ -27,6 +27,12 @@ export interface Manifest {
   spawn: { x: number; y: number; heading: number };
   /** Spots the player can jump to with the number keys. */
   places: { name: string; x: number; y: number; heading: number }[];
+  /**
+   * Models made elsewhere that stand in the street (a sculpture): `model` is its folder under /props, `heading` the way
+   * its front faces (radians clockwise from north), `size` its height in metres, `lift` how far above the ground it
+   * stands, `width` and `depth` the solid box round it (none when 0).
+   */
+  models?: { model: string; x: number; y: number; heading: number; size: number; lift: number; width: number; depth: number }[];
   tiles: { ix: number; iy: number; triangles: number; minH: number; maxH: number }[];
 }
 

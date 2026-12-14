@@ -32,8 +32,9 @@ export interface BuildingOverride {
   /**
    * A base of rusticated stone blocks under the painted walls, as on many Stalin-era and newer
    * Vake houses: how many storeys it covers (1 when left out) and the stone's colour, "#rrggbb".
+   * With "as": "bands" it is smooth render scored in level bands instead of stone blocks.
    */
-  base?: { levels?: number; color?: string };
+  base?: { levels?: number; color?: string; as?: string };
   /** What the street side of the ground floor is: "shops" (shopfronts), "homes" (flats' windows) or "arcade" (a row of arches). */
   ground?: string;
 }

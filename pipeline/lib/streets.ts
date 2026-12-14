@@ -37,6 +37,8 @@ export interface Street {
   trees?: string;
   /** A bridge that stays where it is while the road under it is dug down to make room (see StreetOverride.under). */
   sinkUnder?: boolean;
+  /** Nobody walks along it (see StreetOverride.walk). */
+  noWalk?: boolean;
   /** Densified line with solved heights. */
   line: Pt[];
   z: number[];
@@ -58,6 +60,8 @@ export interface StreetOverride {
   trees?: string;
   /** For a bridge: "sink" digs the road under it down to make room, where the bridge itself would otherwise be raised. */
   under?: string;
+  /** False keeps people on foot off a yard lane they would otherwise walk down the middle of (a garage ramp, a private drive). */
+  walk?: boolean;
 }
 interface OverrideFile { byName?: Record<string, StreetOverride>; byWay?: Record<string, StreetOverride> }
 
@@ -270,8 +274,9 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
     s.halfL = halfL;
     s.halfR = halfR;
 
-    const { trees, under, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
+    const { trees, under, walk, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
     if (trees) s.trees = trees;
+    if (walk === false) s.noWalk = true;
     if (under === 'sink') s.sinkUnder = true;
     if (Object.keys(o).length) {
       s.widthSource = 'override';
@@ -284,6 +289,11 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
       s.paveR = s.halfR + (swR ?? keepR);
     }
   });
+  // A path or a stair takes a width given by hand for its way: `half` on each side of its line.
+  for (const s of streets) {
+    const half = s.kind === 'drive' ? undefined : overrides.byWay?.[String(s.id)]?.half;
+    if (half) { s.halfL = s.halfR = s.paveL = s.paveR = half; s.widthSource = 'override'; }
+  }
   return streets;
 }
 

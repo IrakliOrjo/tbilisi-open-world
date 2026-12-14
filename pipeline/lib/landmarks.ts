@@ -19,14 +19,19 @@ import type { Pt } from '../../src/shared/geom.ts';
 export type Landmark = (f: Footprint, env: Surroundings, out: BuildingMeshes, generate: (opts?: Generated) => void) => void;
 /** Patches of ground a landmark wants level (a forecourt, a terrace): outline and height. */
 export type Pads = (f: Footprint, ground: (x: number, y: number) => number) => { ring: Pt[]; level: number }[];
-export interface Landmarks { landmarks: Record<string, Landmark>; pads: Record<string, Pads> }
+/**
+ * Holes a landmark digs in the ground (the ramp down to a garage): no ground is drawn inside the outline,
+ * and the landmark draws the floor and sides of the hole itself.
+ */
+export type Pits = (f: Footprint) => Pt[][];
+export interface Landmarks { landmarks: Record<string, Landmark>; pads: Record<string, Pads>; pits: Record<string, Pits> }
 
 /** The district's hand-built buildings, by OSM id with a type letter ("w123", "r45"). */
 export async function loadLandmarks(districtId: string): Promise<Landmarks> {
   const url = new URL(`../landmarks/${districtId}.ts`, import.meta.url);
-  if (!existsSync(url)) return { landmarks: {}, pads: {} };
+  if (!existsSync(url)) return { landmarks: {}, pads: {}, pits: {} };
   const file = (await import(url.href)) as Partial<Landmarks>;
-  return { landmarks: file.landmarks ?? {}, pads: file.pads ?? {} };
+  return { landmarks: file.landmarks ?? {}, pads: file.pads ?? {}, pits: file.pits ?? {} };
 }
 
 const sub = (a: number[], b: number[]): number[] => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

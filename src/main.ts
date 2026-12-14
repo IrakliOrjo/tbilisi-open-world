@@ -12,6 +12,7 @@ import { Mannequin } from './game/mannequin.ts';
 import { loadMaterials } from './game/materials.ts';
 import { Physics } from './game/physics.ts';
 import { DOG_FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
+import { Sculptures } from './game/sculptures.ts';
 import { Money } from './game/money.ts';
 import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
@@ -383,6 +384,8 @@ async function start(): Promise<void> {
   shop.onRefused = () => sound.play('refuse');
   // Food kiosks on Chavchavadze: something for a dog.
   const kiosks = new Kiosks(scene, physics, world);
+  // Sculptures made in Meshy that the world file stands in the street (the Mziuri entrance).
+  const sculptures = new Sculptures(scene, world, physics, streetEnvironment?.texture ?? null);
   for (const k of KIOSKS) {
     const at = counter(k);
     markers.add({ x: at.x, y: at.y, colour: '#ff8a3d', letter: 'F', low: true, flat: true });
@@ -514,6 +517,7 @@ async function start(): Promise<void> {
   // Models made on Meshy's free plan are CC BY 4.0: each animal's and car's maker is named here (see public/animals/<id>/animal.json, public/vehicles/<id>/vehicle.json).
   const carCredits = [...new Set(world.life.cars.credits)];
   if (carCredits.length) $('credits').textContent += ` Cars: ${carCredits.join('; ')}.`;
+  if (manifest.models?.length) $('credits').textContent += ' Sculptures: made with Meshy AI (meshy.ai), CC BY 4.0.';
   void sound.ready.then(() => { const c = sound.credits(); if (c.length) $('credits').textContent += ` Sounds: ${c.join('; ')}.`; });
   listAnimals().then(async (list) => {
     const credits = await Promise.all(Object.values(list).flat().map(async (id) => ((await (await fetch(`${ANIMALS}/${id}/animal.json`)).json()) as AnimalConfig).credit));
@@ -568,6 +572,7 @@ async function start(): Promise<void> {
     placeTaxi();
     population?.update(dt, camera);
     kiosks.update();
+    sculptures.update();
     driving.update(dt, input, follow.heading);
     driving.step(dt, input);
     const inCar = driving.stage === 'driving' || driving.stage === 'in';

@@ -220,9 +220,11 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
     const ay: Node = metres.y.div(0.5), row: Node = floor(ay);
     const ax: Node = metres.x.add(mod(row, 2).mul(0.5)), col: Node = floor(ax);
     const fyB: Node = fract(ay), fxB: Node = fract(ax);
-    const joint: Node = sat(step(fxB, 0.035).add(step(0.985, fxB)).add(step(fyB, 0.08)).add(step(0.97, fyB)));
+    // Banded render has the courses without the upright joints, and one tone along each course.
+    const banded: Node = finish(FINISH.bands);
+    const joint: Node = sat(step(fxB, 0.035).add(step(0.985, fxB)).mul(one(banded)).add(step(fyB, 0.08)).add(step(0.97, fyB)));
     const relief: Node = mix(float(0.9), float(1.06), smoothstep(0.08, 0.9, fyB));
-    const tone: Node = mix(float(0.93), float(1.06), hash(col.add(row.mul(131)).add(seed)));
+    const tone: Node = mix(mix(float(0.93), float(1.06), hash(col.add(row.mul(131)).add(seed))), float(1), banded);
     const blocks: Node = mix(tone, relief.mul(tone).mul(one(joint.mul(0.5))), near);
     wall = mix(wall, wall.mul(blocks), fAshlar);
   }

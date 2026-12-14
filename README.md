@@ -80,17 +80,43 @@ copies that as one line of text. The top-left panel always shows your position.
 ## Correcting the map by hand
 
 - `pipeline/landmarks/<id>.ts` – hand-built buildings: for one OSM id, walls written out by hand in place of the
-  generated ones (a leaning wall, a hollow corner), plus any ground that must be levelled under them
-- `districts/<id>/overrides/streets.json` – lanes, carriageway and sidewalk widths per street name or way id, and
-  `trees` (`plane` or `broadleaf` for an unbroken row of street trees, `none` for none)
+  generated ones (a leaning wall, a hollow corner), plus any ground that must be levelled under them (`pads`) or
+  left out (`pits`: a hole the landmark fills itself, such as a ramp down to a garage). A landmark that lets the
+  generator draw most of the house can give it another `outline`, `cuts` (openings in a wall, between two points
+  and up to a height), `passages: false`, `signs` (the real colours of the boards over its mapped shops), a `look`
+  of its own (walls, roof, bay width), a `finish` for every wall (small panes, white frames), `doors` (the points
+  on the walls where the entrances are), `tidy` (no air conditioners, dishes or laundry on the walls) and `sink`
+  (metres to seat the house lower than its lot's average ground, on a slope)
+- `districts/<id>/overrides/streets.json` – lanes, carriageway and sidewalk widths per street name or way id,
+  `trees` (`plane` or `broadleaf` for an unbroken row of street trees, `none` for none), `walk: false` to keep
+  people on foot off a yard lane, and `half` (metres each side of its line) for the width of a path or a stair
 - `districts/<id>/overrides/cafes.json` – café terraces the map does not know about: for a building id and a point at its
   shopfront, an awning with the café's name on it (plain or striped), tables and chairs, planter boxes round the
   terrace, umbrellas and benches, in the real colours (fields in `pipeline/lib/cafes.ts`)
+- `districts/<id>/overrides/props.json` – single things set down by hand at a place and heading: `hedge` (a kerbside
+  bed of clipped shrubs), `shrub` (one clipped ball), `bistro` (a folding café table with chairs), `statue`, `cone`,
+  `wastepoint`, `paving`, and the bench, bin, fountain, planter, umbrella and table the map also places; `wall` (a low
+  wall of stone setts, along a `line` of points), `truss` (a lattice girder of painted steel on posts) and `model`
+  (a sculpture made elsewhere: `public/props/<model>/<model>.glb`, front at +z, stood by the game at its `height`,
+  `lift` above the ground, solid if given a `width` and `depth`; a shrub much taller than wide is drawn as a conifer);
+  `bed` (a kerbed bed of bare earth for shrubs and trees to stand in: `width` along its front, `depth` at its
+  right-hand end and `depth2` at its left, so it can taper; `color` the earth, `color2` the kerb), `tree` (one tree
+  planted by hand: `species` plane, broadleaf, pine or cypress, its `height`, and `clear`, the radius within which
+  the trees the rules planted are taken out, 5 m unless given) and `clear` (only takes those trees out; with `cars: true` also
+  the cars the rules parked within it, and with `trees: false` it leaves the trees standing)
+- `districts/<id>/overrides/paving.json` – outlines of ground to pave and raise like a sidewalk where the map leaves
+  it bare (a forecourt between the sidewalk and the shopfronts); with `"as": "setts"`, paved flush with the ground
+  instead, slopes included (a park plaza and its banks)
+- `districts/<id>/overrides/ground.json` – outlines where the land is cut or filled by hand: to a `level` (metres,
+  or relative to the ground at a `rel` point), or sloping `from` one point `to` another between two `levels`,
+  blending back over a `margin` (2 m unless given). Paths and stairs are solved on the reshaped ground; a stair cut
+  into a bank gets stone cheeks. The ground is a 2 m grid, so a cut has sloping banks, not upright walls
 - `districts/<id>/overrides/buildings.json` – per OSM id (press `E` in the game to read it off a building):
   `material` (plaster, weathered, brick, panel, stone, ribbed, cladding), `facade: "glass"` for a glass
   office tower (its `color` is then the tint of the glass), `height` or `levels`, `archetype` (the kind of
   building it is drawn as), `color` (wall paint, `#rrggbb`), `base` (a rusticated stone base under the paint:
-  `{ "levels": 2, "color": "#7f766d" }`, one storey when `levels` is left out) and `ground` (what the street side of
+  `{ "levels": 2, "color": "#7f766d" }`, one storey when `levels` is left out; with `"as": "bands"` it is smooth
+  render scored in level bands instead of stone blocks) and `ground` (what the street side of
   the ground floor is: `shops`, `homes` or `arcade`), for example
   `{ "w123456": { "archetype": "block", "color": "#c9b596" } }`
 
@@ -108,8 +134,8 @@ Rebuild with `npm run build:world` (and `npm run build:greybox` for the 2D map) 
 
 Trees come from the map where it has them (single trees and tree rows). Everywhere else they are planted by
 rule: along sidewalks wide enough for them, and scattered through parks, woods and courtyards. Lamps and parked
-cars are placed by rule along the streets; benches, bins, drinking fountains and bus stops stand where the map
-has them. Shop signs show the real names from the map, in Georgian with the Latin name underneath.
+cars are placed by rule along the streets; benches, bins, drinking fountains, bus stops and the steel columns
+of underground rubbish containers stand where the map has them. Shop signs show the real names from the map, in Georgian with the Latin name underneath.
 
 The build writes `trees.bin` and `lamps.bin` (whole district) and puts each tile's cars, signs and
 solid boxes into the tile file. Number plates on cars are random.

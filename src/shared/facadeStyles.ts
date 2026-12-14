@@ -21,9 +21,10 @@ export const FLAG_LOGGIA = 1;
 /**
  * Finishes a hand-built wall can ask for, added together in the fourth byte of b (0 on generated walls):
  * rusticated stone blocks with deep joints, windows glazed in small panes behind white frames,
- * louvred shutters (on a plain face), a band of running waves (a frieze, on a plain face), and dark or white window frames.
+ * louvred shutters (on a plain face), a band of running waves (a frieze, on a plain face), dark or white window frames,
+ * and (with the stone blocks) smooth render scored in level bands, without the upright joints.
  */
-export const FINISH = { ashlar: 1, lattice: 2, louvre: 4, frieze: 8, dark: 16, light: 32 } as const;
+export const FINISH = { ashlar: 1, lattice: 2, louvre: 4, frieze: 8, dark: 16, light: 32, bands: 64 } as const;
 
 export interface WindowStyle {
   /** Window width as a share of the bay, height and sill height as shares of the storey. */

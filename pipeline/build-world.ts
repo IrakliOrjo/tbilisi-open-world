@@ -6,7 +6,7 @@
 //   far.glb         low-detail terrain for the whole area, and the walls and roofs of every building in 512 m blocks
 //   overview.json   streets and land cover, for the distant ground picture and the street-name display
 //   height.bin      ground height on a 10 m grid
-import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ROOT, districtArg, loadDistrict, loadWorld, osmSnapshotPath } from './lib/config.ts';
 import { loadOsm } from './lib/osm.ts';
@@ -15,7 +15,7 @@ import { buildBaseTerrain } from './lib/terrain.ts';
 import { extractAreas, extractBuildings, r2 } from './lib/features.ts';
 import { loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
 import type { Street } from './lib/streets.ts';
-import { COVER, buildCover, buildGround, coverAt, levelGround, rasterNormal, sampleRaster } from './lib/ground.ts';
+import { COVER, buildCover, buildGround, coverAt, levelGround, rasterNormal, sampleRaster, shapeGround, shapeWeight } from './lib/ground.ts';
 import { area, bufferLine, clean, difference, grow, intersect, rawRegion, rectRegion, ringRegion, toPolygons, union } from './lib/clip.ts';
 import type { Region } from './lib/clip.ts';
 import { Mesh, surface, walls } from './lib/mesh.ts';
@@ -27,7 +27,8 @@ import { ARCHETYPES, AvenueIndex, FootprintIndex, classify } from './lib/archety
 import type { Archetype } from './lib/archetypes.ts';
 import { buildBuilding, lookOf } from './lib/buildings.ts';
 import type { Paint, ShopName, SignSpot, Surroundings } from './lib/buildings.ts';
-import { Spacing, arcOf, lineAt, placeStreetLife } from './lib/streetlife.ts';
+import { SPECIES, Spacing, arcOf, lineAt, placeStreetLife } from './lib/streetlife.ts';
+import type { Furniture, Tree } from './lib/streetlife.ts';
 import { bakeFurniture } from './lib/furniture.ts';
 import { findIslands } from './lib/islands.ts';
 import { loadLandmarks } from './lib/landmarks.ts';
@@ -72,12 +73,59 @@ const streetNodes = solveElevations(through, (x, y) => base.hf.sample(x, y));
 const throughGround = buildGround(base.hf, through);
 for (const [id, z] of solveElevations(lanes, (x, y) => sampleRaster(throughGround, x, y), streetNodes, through)) streetNodes.set(id, z);
 const roadGround = buildGround(base.hf, driving);
-solveElevations(walking, (x, y) => sampleRaster(roadGround, x, y), streetNodes);
+// Ground shaped by hand (districts/<id>/overrides/ground.json): a terrace cut into a slope, a ramp. Each patch is an
+// outline in map metres and the height inside it: `level`, or `from`/`to` with `levels` for an even slope between two
+// points. With `rel` the heights are measured from the ground at that point as the streets leave it. `margin` is how far
+// the land takes to blend back (2 m unless given). `guide` patches only steer the paths and stairs that cross them.
+interface GroundPatch { ring: Pt[]; margin: number; guide: boolean; level: (x: number, y: number) => number }
+const groundPatches: GroundPatch[] = [];
+/** Whether a point lies in or within a few metres of ground shaped by hand. */
+const shapedNear = (x: number, y: number): boolean => groundPatches.some((g) => !g.guide && shapeWeight(g.ring, g.margin + 4, x, y) > 0);
+{
+  const file = resolve(ROOT, 'districts', district.id, 'overrides/ground.json');
+  type Raw = { ring: Pt[]; level?: number; from?: Pt; to?: Pt; levels?: [number, number]; rel?: Pt; margin?: number; guide?: boolean };
+  const raw = existsSync(file) ? ((JSON.parse(readFileSync(file, 'utf8')) as { patches?: Raw[] }).patches ?? []) : [];
+  for (const p of raw) {
+    if (!(p.ring?.length >= 3)) continue;
+    const zero = p.rel ? sampleRaster(roadGround, p.rel[0], p.rel[1]) : 0;
+    if (p.from && p.to && p.levels) {
+      const [ax, ay] = p.from, ex = p.to[0] - ax, ey = p.to[1] - ay, l2 = ex * ex + ey * ey || 1, [za, zb] = p.levels;
+      groundPatches.push({ ring: p.ring, margin: p.margin ?? 2, guide: !!p.guide, level: (x, y) => zero + za + (zb - za) * Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / l2)) });
+    } else if (typeof p.level === 'number') {
+      const level = zero + p.level;
+      groundPatches.push({ ring: p.ring, margin: p.margin ?? 2, guide: !!p.guide, level: () => level });
+    }
+  }
+  if (groundPatches.length) console.log(`ground shaped by hand: ${groundPatches.length} patches`);
+}
+const patched = (h: number, x: number, y: number): number => {
+  for (const p of groundPatches) {
+    const k = shapeWeight(p.ring, p.margin, x, y);
+    if (k > 0) h += k * (p.level(x, y) - h);
+  }
+  return h;
+};
+solveElevations(walking, groundPatches.length ? (x, y) => patched(sampleRaster(roadGround, x, y), x, y) : (x, y) => sampleRaster(roadGround, x, y), streetNodes);
 const ground = buildGround(base.hf, streets);
+for (const p of groundPatches) if (!p.guide) shapeGround(ground, p.ring, p.level, p.margin);
 const H = (x: number, y: number): number => sampleRaster(ground, x, y);
 const N = (x: number, y: number): [number, number, number] => rasterNormal(ground, x, y);
 
 const areas = extractAreas(osm, inGrid);
+// Paving laid by hand (districts/<id>/overrides/paving.json): a forecourt or a yard the map leaves as bare ground.
+// Each is an outline in map metres; it is paved like the sidewalks and raised with them, and no tree is planted on it.
+const handPaved: Pt[][] = [];
+/** With `"as": "setts"`: stone setts laid flush with the ground, slopes and all, with no kerb (a park plaza, a faced bank). */
+const handSetts: Pt[][] = [];
+{
+  const file = resolve(ROOT, 'districts', district.id, 'overrides/paving.json');
+  if (existsSync(file)) {
+    for (const a of (JSON.parse(readFileSync(file, 'utf8')) as { areas?: { ring: Pt[]; as?: string }[] }).areas ?? []) {
+      if (a.ring?.length >= 3) (a.as === 'setts' ? handSetts : handPaved).push(a.ring);
+    }
+  }
+  [...handPaved, ...handSetts].forEach((ring, i) => areas.push({ id: -1000 - i, kind: 'plaza', outer: ring.flatMap(([x, y]) => [x, y]) }));
+}
 const ringOf = (f: number[]): Ring => {
   const r: Ring = [];
   for (let i = 0; i < f.length; i += 2) r.push([f[i], f[i + 1]]);
@@ -89,9 +137,12 @@ const COVER_OF: Record<string, number | undefined> = {
 };
 const { footprints } = extractBuildings(osm, { sample: H }, resolve(ROOT, 'districts', district.id, 'overrides/buildings.json'), inGrid);
 // Hand-built landmarks (Phase 4), and the ground some of them need levelled first.
-const { landmarks, pads } = await loadLandmarks(district.id);
+const { landmarks, pads, pits } = await loadLandmarks(district.id);
+/** Holes hand-built landmarks dig in the ground: nothing of the ground is drawn inside them. */
+const pitRings: Pt[][] = [];
 for (const f of footprints) {
   for (const pad of pads[`${f.b.rel ? 'r' : 'w'}${f.b.id}`]?.(f, H) ?? []) levelGround(ground, pad.ring, pad.level, 4);
+  pitRings.push(...(pits[`${f.b.rel ? 'r' : 'w'}${f.b.id}`]?.(f) ?? []));
 }
 // Unmapped ground is bare earth around buildings and streets, rough grass everywhere else.
 const builtUp: { x: number; y: number; r: number }[] = [];
@@ -174,6 +225,15 @@ for (const a of areas) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of outer) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   for (let ix = tileOf(x0 - SEARCH); ix <= tileOf(x1 + SEARCH); ix++) for (let iy = tileOf(y0 - SEARCH); iy <= tileOf(y1 + SEARCH); iy++) put(polyIndex, key(ix, iy), { kind: a.kind, region, level });
+}
+
+for (const [rings, kind] of [[handPaved, 'pavement'], [handSetts, 'setts']] as const) {
+  for (const ring of rings) {
+    const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]), region = ringRegion(ring);
+    for (let ix = tileOf(Math.min(...xs) - SEARCH); ix <= tileOf(Math.max(...xs) + SEARCH); ix++) {
+      for (let iy = tileOf(Math.min(...ys) - SEARCH); iy <= tileOf(Math.max(...ys) + SEARCH); iy++) put(polyIndex, key(ix, iy), { kind, region });
+    }
+  }
 }
 
 /** The parts of a line that pass near a rectangle. */
@@ -391,7 +451,7 @@ for (const [k, list] of buildingTile) {
     }
     const meshes = { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims, solids: landmarkSolids, paint: landmarkPaint };
     // A hand-built landmark takes the place of the generated building.
-    const landmark = f.host ? undefined : landmarks[osmKey(f)];
+    const landmark = landmarks[osmKey(f)];
     if (landmark) landmark(f, surroundings, meshes, (opts) => buildBuilding(f, lookOf(f, arch), surroundings, meshes, opts));
     else buildBuilding(f, lookOf(f, arch), surroundings, meshes);
   }
@@ -406,6 +466,46 @@ const life = placeStreetLife({ osm, proj, streets, areas, footIndex, islands, H,
 // Café terraces written by hand: their awnings, tables and planters join the street furniture, their names the shop signs.
 const cafes = loadCafes(resolve(ROOT, 'districts', district.id, 'overrides/cafes.json'), footprints, proj, osmKey);
 life.furniture.push(...cafes.furniture);
+// Things set down by hand (districts/<id>/overrides/props.json): hedge beds, clipped shrubs, café sets, a statue.
+// Each has a kind, a place in map metres (x east, y north, as the game's top-left panel shows them) and the way it faces in degrees.
+{
+  const file = resolve(ROOT, 'districts', district.id, 'overrides/props.json');
+  const props = existsSync(file) ? ((JSON.parse(readFileSync(file, 'utf8')) as { props?: (Omit<Furniture, 'heading'> & { heading?: number })[] }).props ?? []) : [];
+  const KINDS = new Set(['bench', 'bin', 'fountain', 'planter', 'umbrella', 'table', 'wastepoint', 'bistro', 'hedge', 'shrub', 'statue', 'cone', 'paving', 'wall', 'truss', 'model', 'bed', 'bust', 'monument', 'cube', 'fence', 'pitch']);
+  // Trees planted by hand: `species` (plane, broadleaf, pine, cypress) and `height`. Each takes the place of any tree the rules
+  // put within `clear` metres of it (5 unless given); `kind: "clear"` only takes trees away.
+  const planted: Tree[] = [];
+  // A clear with `cars: true` also takes away the cars the rules parked within it (a kerb where nobody parks), and with
+  // `trees: false` it leaves the trees standing.
+  for (const p of props as unknown as { kind: string; x: number; y: number; species?: string; height?: number; clear?: number; cars?: boolean; trees?: boolean }[]) {
+    if (p.kind !== 'tree' && p.kind !== 'clear') continue;
+    const r = p.clear ?? 5;
+    if (p.cars) life.cars = life.cars.filter((c) => Math.hypot(c.x - p.x, c.y - p.y) >= r);
+    if (p.trees !== false) life.trees = life.trees.filter((t) => Math.hypot(t.x - p.x, t.y - p.y) >= r);
+    if (p.kind !== 'tree') continue;
+    const species = SPECIES[(p.species ?? 'plane') as keyof typeof SPECIES] ?? SPECIES.plane;
+    planted.push({ x: p.x, y: p.y, g: H(p.x, p.y), h: p.height ?? 14, species, wood: false, seed: Math.abs(Math.floor(p.x * 7.3 + p.y * 3.1)) % 1000 });
+  }
+  life.trees.push(...planted);
+  // Lamp posts set by hand: `height` is the light's (4 unless given; under 5 m it is a park lantern), `heading` the way an arm points.
+  for (const p of props as unknown as { kind: string; x: number; y: number; height?: number; heading?: number }[]) {
+    if (p.kind === 'lamp') life.lamps.push({ x: p.x, y: p.y, g: H(p.x, p.y), heading: ((p.heading ?? 0) * Math.PI) / 180, h: p.height ?? 4 });
+  }
+  for (const p of props as ((typeof props)[number] & { line?: Pt[] })[]) {
+    if ((p.kind as string) === 'tree' || (p.kind as string) === 'clear' || (p.kind as string) === 'lamp') continue;
+    // A wall may be given as a line of points: one straight piece between each two, facing left of the way it is drawn.
+    if ((p.kind === 'wall' || p.kind === 'fence') && p.line && p.line.length >= 2) {
+      for (let i = 1; i < p.line.length; i++) {
+        const [ax, ay] = p.line[i - 1], [bx, by] = p.line[i], len = Math.hypot(bx - ax, by - ay);
+        if (len > 0.05) life.furniture.push({ ...p, x: (ax + bx) / 2, y: (ay + by) / 2, width: len + (p.depth ?? 0.45) * 0.5, heading: Math.atan2(-(by - ay), bx - ax) });
+      }
+      continue;
+    }
+    if (!KINDS.has(p.kind) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) { console.warn(`props.json: skipped ${JSON.stringify(p)}`); continue; }
+    life.furniture.push({ ...p, heading: ((p.heading ?? 0) * Math.PI) / 180 });
+  }
+  if (props.length) console.log(`props set down by hand: ${props.length}`);
+}
 // Nothing tall stands under a bridge: a tree or a lamp there would come up through the deck.
 const decks = driving.filter((s) => s.bridge);
 const underDeck = (x: number, y: number): boolean => decks.some((s) => {
@@ -660,21 +760,30 @@ for (const [ix, iy] of nearTiles) {
   const islandsHere = mapped('island');
   const C = difference(clean(grow(grow(roadRaw, CORNER_RADIUS), -CORNER_RADIUS)), islandsHere);
   const Cg = grow(C, CURB_WIDTH);
-  const P = clean(union(buffers('pave'), buffers('sidewalk'), islandsHere));
+  const P = clean(union(buffers('pave'), buffers('sidewalk'), islandsHere, mapped('pavement')));
   const T = union(...items.filter((it) => it.kind === 'steps').map((it) => rawRegion(it.line)));
   const W = mapped('water');
   const pathRaw = clean(union(buffers('path'), mapped('plaza')));
   const dirtRaw = clean(buffers('dirt'));
 
   const raised = difference(difference(P, C), T); // kerb and sidewalk together
+  // Setts laid by hand, flush with the ground: they take the place of any path or grass there.
+  const S = difference(mapped('setts'), union(C, P, T, W));
   const regions = {
     asphalt: intersect(C, rect),
     curb: intersect(intersect(raised, Cg), rect),
     sidewalk: intersect(difference(raised, Cg), rect),
-    footpath: intersect(difference(pathRaw, union(C, P, T, W)), rect),
-    dirtpath: intersect(difference(dirtRaw, union(C, P, T, W, pathRaw)), rect),
-    terrain: difference(rect, union(C, P, T, W, pathRaw, dirtRaw)),
+    setts: intersect(S, rect),
+    footpath: intersect(difference(pathRaw, union(C, P, T, W, S)), rect),
+    dirtpath: intersect(difference(dirtRaw, union(C, P, T, W, pathRaw, S)), rect),
+    terrain: difference(rect, union(C, P, T, W, pathRaw, dirtRaw, S)),
   };
+  // Holes dug by hand-built landmarks (a garage ramp): the ground is left out there, whatever it is.
+  const pitsHere = pitRings.filter((ring) => ring.some(([x, y]) => x >= x0 - 1 && x <= x1 + 1 && y >= y0 - 1 && y <= y1 + 1));
+  if (pitsHere.length) {
+    const hole = union(...pitsHere.map((ring) => ringRegion(ring)));
+    for (const name of Object.keys(regions) as (keyof typeof regions)[]) regions[name] = difference(regions[name], hole);
+  }
 
   const meshes: Record<string, Mesh> = {
     terrain: new Mesh(true), asphalt: new Mesh(), sidewalk: new Mesh(), curb: new Mesh(), footpath: new Mesh(),
@@ -688,15 +797,31 @@ for (const [ix, iy] of nearTiles) {
 
   for (const p of toPolygons(regions.asphalt)) surface(meshes.asphalt, p, { height: H, normal: N, maxEdge: MAX_EDGE });
   for (const p of toPolygons(regions.sidewalk)) surface(meshes.sidewalk, p, { height: raisedH, normal: N, maxEdge: MAX_EDGE });
+  // Setts lie on banks and terraces shaped by hand, so they are cut finely enough to follow them. Where two kinds of
+  // ground meet on such a slope each is cut into its own triangles and a crack can open between them: a skirt hanging
+  // from each edge closes it (round the setts, and round the other ground near a hand-shaped patch).
+  const skirt = (mesh: Mesh, p: Parameters<typeof walls>[1], maxEdge: number, near: boolean, color?: Rgb): void => walls(mesh, p, {
+    top: H, bottom: (x, y) => H(x, y) - 1, maxEdge, color,
+    skip: (a, b) => onBorder(a, b) || (near && !shapedNear((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) && !shapedNear(a[0], a[1]) && !shapedNear(b[0], b[1])),
+  });
+  for (const p of toPolygons(regions.setts)) {
+    surface(meshes.sidewalk, p, { height: H, normal: N, maxEdge: 2 });
+    skirt(meshes.sidewalk, p, 2, false);
+  }
   for (const p of toPolygons(regions.curb, 0.01)) surface(meshes.curb, p, { height: raisedH, normal: N, maxEdge: MAX_EDGE });
   // Kerb faces, and the back edge of the sidewalk where it stands above the ground.
   for (const p of toPolygons(intersect(raised, rect), 0.01)) {
     walls(meshes.curb, p, { top: raisedH, bottom: (x, y) => H(x, y) - 0.05, skip: onBorder, maxEdge: MAX_EDGE });
   }
-  for (const p of toPolygons(regions.footpath)) surface(meshes.footpath, p, { height: H, normal: N, maxEdge: MAX_EDGE });
+  const shapedHere = groundPatches.some((g) => !g.guide && g.ring.some(([x, y]) => x > x0 - 8 && x < x1 + 8 && y > y0 - 8 && y < y1 + 8));
+  for (const p of toPolygons(regions.footpath)) {
+    surface(meshes.footpath, p, { height: H, normal: N, maxEdge: MAX_EDGE });
+    if (shapedHere) skirt(meshes.footpath, p, MAX_EDGE, true);
+  }
   for (const p of toPolygons(regions.dirtpath)) surface(meshes.dirtpath, p, { height: H, normal: N, maxEdge: MAX_EDGE });
   for (const p of toPolygons(regions.terrain)) {
     surface(meshes.terrain, p, { height: H, normal: N, maxEdge: MAX_EDGE, color: (x, y) => COVER_COLOR[coverAt(cover, x, y)] });
+    if (shapedHere) skirt(meshes.terrain, p, MAX_EDGE, true, COVER_COLOR[coverAt(cover, p.outer[0][0], p.outer[0][1])]);
   }
   for (const w of polys) {
     if (w.kind !== 'water') continue;
@@ -706,7 +831,7 @@ for (const [ix, iy] of nearTiles) {
     }
   }
   for (const s of byMidTile.get(k) ?? []) {
-    if (s.kind === 'steps') buildSteps(s, meshes.steps, meshes.ramp);
+    if (s.kind === 'steps') buildSteps(s, meshes.steps, meshes.ramp, H);
     else buildBridge(s, meshes.asphalt, meshes.concrete, H, onRoad);
   }
   for (const s of linesByTile.get(k) ?? []) buildLaneLines(s, lineGaps(s), meshes.marking, H);
@@ -834,6 +959,10 @@ const manifest = {
   buildings: 'buildings.json',
   spawn: { x: spawn.x, y: spawn.y, heading: spawn.heading },
   places: places.map(({ name, x, y, heading }) => ({ name, x, y, heading })),
+  // Models made elsewhere (public/props/<model>/<model>.glb) that the game stands in the street: a sculpture.
+  models: life.furniture.filter((f) => f.kind === 'model' && f.model).map((f) => ({
+    model: f.model!, x: r2(f.x), y: r2(f.y), heading: r3(f.heading), size: f.height ?? 2, lift: f.lift ?? 0, width: f.width ?? 0, depth: f.depth ?? 0,
+  })),
   tiles: manifestTiles,
 };
 writeFileSync(resolve(outDir, 'manifest.json'), JSON.stringify(manifest));

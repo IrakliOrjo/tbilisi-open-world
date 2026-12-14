@@ -1,0 +1,95 @@
+{
+ "comment": "Ground shaped by hand: a terrace cut into a slope, a ramp. Each patch is an outline in map metres (x east, y north) and the height inside it: `level`, or `from`/`to` with `levels` for an even slope between two points. With `rel` the heights are measured from the ground at that point (so -2.6 is 2.6 m below it). `margin` is how far the land takes to blend back, 2 m unless given; the ground is a 2 m grid, so nothing here is sharper than that. `guide: true` only steers the paths and stairs crossing the patch.",
+ "patches": [
+  {
+   "name": "Mziuri, the entrance from Chavchavadze Avenue: the lower plaza at the foot of the two stairs, 2.6 m below the avenue (17 steps; read from visitors' photographs, an estimate)",
+   "rel": [
+    -2725.3,
+    1819.8
+   ],
+   "level": -2.6,
+   "margin": 2,
+   "ring": [
+    [
+     -2728.6,
+     1828.2
+    ],
+    [
+     -2733.0,
+     1835.5
+    ],
+    [
+     -2734.0,
+     1842.0
+    ],
+    [
+     -2738.0,
+     1848.5
+    ],
+    [
+     -2745.5,
+     1846.5
+    ],
+    [
+     -2743.0,
+     1841.0
+    ],
+    [
+     -2743.0,
+     1835.5
+    ],
+    [
+     -2747.0,
+     1834.3
+    ],
+    [
+     -2747.0,
+     1830.2
+    ],
+    [
+     -2741.6,
+     1827.4
+    ],
+    [
+     -2738.0,
+     1826.4
+    ],
+    [
+     -2736.4,
+     1829.0
+    ],
+    [
+     -2732.6,
+     1824.4
+    ]
+   ]
+  },
+  {
+   "name": "TSU stadium (Petre Melikishvili pitch) behind Building 1: the pitch lies flat at the height of its middle; the land falls about 2 m from the service road to the building north of it",
+   "rel": [
+    -1916.3,
+    1906.45
+   ],
+   "level": 0,
+   "margin": 1.5,
+   "ring": [
+    [
+     -1930.9,
+     1920.1
+    ],
+    [
+     -1935.8,
+     1901.9
+    ],
+    [
+     -1901.7,
+     1892.8
+    ],
+    [
+     -1896.8,
+     1911.0
+    ]
+   ]
+  }
+ ]
+}

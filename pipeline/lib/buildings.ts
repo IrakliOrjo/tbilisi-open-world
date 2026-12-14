@@ -375,12 +375,37 @@ export interface Generated {
   skip?: (a: Pt, b: Pt) => boolean;
   /** Changes to the generated look, such as the wall colour. */
   look?: Partial<Look>;
+  /** The outline to build on, when it is not the mapped one (a low wing the landmark draws itself is left off it). */
+  outline?: Ring;
+  /** False leaves out the archways the map asks for (tunnel=building_passage): the landmark makes its own way through. */
+  passages?: boolean;
+  /**
+   * Openings the landmark wants left in the walls: from a to b along the outline (points on a wall, give or take
+   * 0.3 m) and from the ground up to the height `top`. Nothing is drawn in them; the landmark lines them itself.
+   */
+  cuts?: { a: Pt; b: Pt; top: number }[];
+  /**
+   * What the real boards over the mapped shops look like, by the shop's map id: board and lettering colours,
+   * the words when the map has them wrong, and how many times taller than an ordinary board it is.
+   */
+  signs?: Record<number, { colors?: [string, string]; name?: string; sub?: string; tall?: number }>;
+  /** Finishes (FINISH, added together) for every generated wall: small-paned windows, white frames. */
+  finish?: number;
+  /**
+   * Where the entrance doors are: points on the walls (give or take half a metre). The wall each lies on gets its door in
+   * that window bay, and no other wall gets one. An empty list leaves the building without a generated door.
+   */
+  doors?: Pt[];
+  /** True keeps the walls clear of air conditioners, dishes and laundry (a school, an office kept in order). */
+  tidy?: boolean;
+  /** Metres to seat the house lower than the average ground of its lot would: on a slope, so the front door is near street level. */
+  sink?: number;
 }
 
 export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: BuildingMeshes, opts: Generated = {}): void {
   if (opts.look) look = { ...look, ...opts.look };
   const b = f.b, owner = f.host ?? f, id = b.id;
-  const outer = oriented(f.outer, true), holes = f.holes.map((h) => oriented(h, false));
+  const outer = oriented(opts.outline ?? f.outer, true), holes = f.holes.map((h) => oriented(h, false));
   // Floors are counted from the ground level of the whole building, so detailed parts line up.
   let sum = 0, low = Infinity;
   for (const [x, y] of oriented(owner.outer, true)) {
@@ -388,7 +413,7 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
     sum += g;
     low = Math.min(low, g);
   }
-  const groundLevel = sum / owner.outer.length;
+  const groundLevel = sum / owner.outer.length - (opts.sink ?? 0);
   const base = groundLevel + PLINTH; // floor of the ground storey: v = 0
   const top = groundLevel + b.h;
   const bottom = b.minH > 0 ? groundLevel + b.minH : low - 1;
@@ -403,7 +428,7 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
   const vOf = (y: number): number => (y - base) / FLOOR;
   const asked = owner.fix?.base;
   const stoneBase = asked && !curtain
-    ? { levels: Math.max(0.3, Math.min(4, asked.levels ?? 1)), color: asked.color && /^#[0-9a-f]{6}$/i.test(asked.color) ? hex(asked.color) : shade(look.wall, 0.62) }
+    ? { levels: Math.max(0.3, Math.min(4, asked.levels ?? 1)), color: asked.color && /^#[0-9a-f]{6}$/i.test(asked.color) ? hex(asked.color) : shade(look.wall, 0.62), bands: asked.as === 'bands' }
     : null;
 
   // ---- lay out every stretch of wall
@@ -469,7 +494,15 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
       run.stairs = columnPattern(period, 2);
     }
     // One entrance door on the longest wall of a house or public building.
-    if ((arch === 'private' || arch === 'old' || arch === 'public') && L === longest && n <= 15) run.stairs = columnPattern(n, Math.floor(n / 2));
+    if (opts.doors) {
+      // The landmark says where the doors are: the bay of this wall the point lies in.
+      for (const door of opts.doors) {
+        for (const e of run.edges) {
+          const s = (door[0] - e.a[0]) * e.tx + (door[1] - e.a[1]) * e.ty, d = Math.abs((door[0] - e.a[0]) * e.nx + (door[1] - e.a[1]) * e.ny);
+          if (d < 0.5 && s >= 0 && s <= e.len && n <= 15) run.stairs = columnPattern(n, Math.min(n - 1, Math.floor((e.s0 + s) / run.bayW)));
+        }
+      }
+    } else if ((arch === 'private' || arch === 'old' || arch === 'public') && L === longest && n <= 15) run.stairs = columnPattern(n, Math.floor(n / 2));
     // Balconies.
     if (arch === 'block' && n >= 3 && (run.front || rnd(salt + 1) < 0.75)) run.balconies = columnPattern(3 + (look.seed % 2), 1);
     else if (arch === 'avenue' && n >= 3) run.balconies = columnPattern((run.front ? 3 : 4) + (look.seed % 2), 1);
@@ -490,7 +523,21 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
   // Each cut is [from, to, top] along one edge; each opening runs from where the lane goes in to where it comes out.
   const cutsOf = new Map<Edge, [number, number, number][]>();
   const openings: { p: Pt; q: Pt; half: number; top: number }[] = [];
-  if (env.passages && b.minH === 0) {
+  // Openings a hand-built landmark asks for, on whichever walls they lie along.
+  for (const cut of opts.cuts ?? []) {
+    for (const run of runs) {
+      for (const e of run.edges) {
+        const sa = (cut.a[0] - e.a[0]) * e.tx + (cut.a[1] - e.a[1]) * e.ty, sb = (cut.b[0] - e.a[0]) * e.tx + (cut.b[1] - e.a[1]) * e.ty;
+        const da = Math.abs((cut.a[0] - e.a[0]) * e.nx + (cut.a[1] - e.a[1]) * e.ny), db = Math.abs((cut.b[0] - e.a[0]) * e.nx + (cut.b[1] - e.a[1]) * e.ny);
+        const c0 = Math.max(0, Math.min(sa, sb)), c1 = Math.min(e.len, Math.max(sa, sb));
+        if (da > 0.3 || db > 0.3 || c1 - c0 < 0.05) continue;
+        const list = cutsOf.get(e) ?? [];
+        list.push([c0, c1, cut.top]);
+        cutsOf.set(e, list);
+      }
+    }
+  }
+  if (env.passages && b.minH === 0 && opts.passages !== false) {
     for (const pass of env.passages(f)) {
       // The lane often ends on the wall itself, so it is carried on a little past both ends.
       const pts = pass.pts.map((q) => [q[0], q[1]] as Pt);
@@ -543,9 +590,10 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
     const a: Bytes4 = windows
       ? [look.style + 16 * run.ground, look.seed, run.balconies, run.stairs]
       : [STYLE.plain + 16 * GROUND.blank, look.seed, 0, 0];
-    const bb: Bytes4 = [levels, bayCode(run.bayW), look.material + 8 * (run.loggia ? FLAG_LOGGIA : 0), 0];
+    const bb: Bytes4 = [levels, bayCode(run.bayW), look.material + 8 * (run.loggia ? FLAG_LOGGIA : 0), windows ? opts.finish ?? 0 : 0];
     // A stone base (asked for in the corrections file) is the same wall, windows and all, in rusticated stone up to a floor line.
-    const stone: Bytes4 = [levels, bayCode(run.bayW), MAT.stone + 8 * (run.loggia ? FLAG_LOGGIA : 0), FINISH.ashlar];
+    const stone: Bytes4 = [levels, bayCode(run.bayW), (stoneBase?.bands ? MAT.plaster : MAT.stone) + 8 * (run.loggia ? FLAG_LOGGIA : 0),
+      FINISH.ashlar | (stoneBase?.bands ? FINISH.bands : 0) | (windows ? opts.finish ?? 0 : 0)];
     const split = stoneBase ? Math.min(wallTop, Math.max(bottom, base + stoneBase.levels * FLOOR)) : bottom;
     for (const e of run.edges) {
       const face = (x0: number, x1: number, y0: number, y1: number, color: Rgb, b4: Bytes4): void => {
@@ -608,6 +656,13 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
     for (const run of runs) {
       if (!run.bays || (run.ground !== GROUND.shops && run.ground !== GROUND.arcade)) continue;
       const taken = new Set<number>();
+      // No board hangs across an opening cut through the wall.
+      for (const e of run.edges) {
+        for (const [c0, c1, cutTop] of cutsOf.get(e) ?? []) {
+          if (cutTop < base + 0.7 * FLOOR) continue;
+          for (let i = 0; i < run.bays; i++) if ((i + 0.95) * run.bayW > e.s0 + c0 && (i + 0.05) * run.bayW < e.s0 + c1) taken.add(i);
+        }
+      }
       for (const e of run.edges) {
         for (const shop of env.shopNames(e.a, e.b)) {
           const along2 = Math.max(0, Math.min(e.len, (shop.p[0] - e.a[0]) * e.tx + (shop.p[1] - e.a[1]) * e.ty));
@@ -622,10 +677,11 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
           if (s - run.bayW * 0.45 < edge.s0 - 0.05 || s + run.bayW * 0.45 > edge.s0 + edge.len + 0.05) continue;
           taken.add(bay);
           const arcade = run.ground === GROUND.arcade;
+          const real = opts.signs?.[shop.id], tall = real?.tall ?? 1, height = FLOOR * (arcade ? 0.13 : 0.18);
           out.signs.push({
-            id: shop.id, dist: Math.abs(across), x: p[0], y: p[1], h: base + (arcade ? 0.565 : 0.85) * FLOOR,
-            w: run.bayW * (arcade ? 0.66 : 0.94), height: FLOOR * (arcade ? 0.13 : 0.18), nx: edge.nx, ny: edge.ny,
-            name: shop.name, sub: shop.sub, kind: shop.kind,
+            id: shop.id, dist: Math.abs(across), x: p[0], y: p[1], h: base + (arcade ? 0.565 : 0.85) * FLOOR + ((tall - 1) * height) / 2,
+            w: run.bayW * (arcade ? 0.66 : 0.94), height: height * tall, nx: edge.nx, ny: edge.ny,
+            name: real?.name ?? shop.name, sub: real?.name ? real.sub : real?.sub ?? shop.sub, kind: shop.kind, colors: real?.colors,
           });
         }
       }
@@ -684,10 +740,13 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
       const stair = inPattern(run.stairs, i), balcony = inPattern(run.balconies, i) && !stair;
       const gallery = run.balconies % 16 === 1;
 
+      // Nothing hangs in an opening cut through the wall.
+      const open = (cutsOf.get(e) ?? []).filter(([c0, c1]) => s - e.s0 + bayW * 0.4 > c0 && s - e.s0 - bayW * 0.4 < c1);
       for (let j = 1; j < levels; j++) {
         cell++;
         const yF = base + j * FLOOR;
         if (yF < bottom + 0.5) continue;
+        if (open.some((c) => c[2] > yF - 0.3)) continue;
         const r = chance(id, cell), r2 = chance(id, cell + 50000);
 
         if (balcony && !run.loggia) {
@@ -705,7 +764,7 @@ export function buildBuilding(f: Footprint, look: Look, env: Surroundings, out: 
           } else openBalcony(detail, rail, fr, Math.min(bayW * 0.8, 2.3), 0.95, yF, 0.12, CONCRETE, 0, IRON, false, false);
           continue;
         }
-        if (stair || !win.w) continue;
+        if (stair || !win.w || opts.tidy) continue;
         const sillY = yF + win.sill * FLOOR, halfW = (win.w * bayW) / 2;
         // Air conditioner beside or under the window.
         if (r < AC_SHARE[arch] && !(balcony && run.loggia)) {

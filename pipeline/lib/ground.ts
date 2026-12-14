@@ -122,23 +122,35 @@ export function buildGround(base: Heightfield, streets: Street[]): Raster {
 
 /** Levels the ground inside an outline to one height, easing back to the land around it over `margin` metres. */
 export function levelGround(r: Raster, ring: [number, number][], level: number, margin: number): void {
+  shapeGround(r, ring, () => level, margin);
+}
+
+/** How strongly a hand-shaped patch holds a point: 1 inside its outline, fading to 0 at `margin` metres outside it. */
+export function shapeWeight(ring: [number, number][], margin: number, x: number, y: number): number {
+  let inside = false, d = Infinity;
+  for (let a = 0, b = ring.length - 1; a < ring.length; b = a++) {
+    const [ax, ay] = ring[a], [bx, by] = ring[b];
+    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+    const ex = bx - ax, ey = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+    d = Math.min(d, Math.hypot(x - ax - ex * t, y - ay - ey * t));
+  }
+  if (inside) return 1;
+  if (d >= margin) return 0;
+  const u = d / margin;
+  return 1 - u * u * (3 - 2 * u);
+}
+
+/** Brings the ground inside an outline to the height `level` gives for each point (a terrace, a ramp), blending back over `margin` metres. */
+export function shapeGround(r: Raster, ring: [number, number][], level: (x: number, y: number) => number, margin: number): void {
   const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
   const i0 = Math.max(0, Math.floor((Math.min(...xs) - margin - r.originX) / r.cell)), i1 = Math.min(r.cols - 1, Math.ceil((Math.max(...xs) + margin - r.originX) / r.cell));
   const j0 = Math.max(0, Math.floor((Math.min(...ys) - margin - r.originY) / r.cell)), j1 = Math.min(r.rows - 1, Math.ceil((Math.max(...ys) + margin - r.originY) / r.cell));
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const x = r.originX + i * r.cell, y = r.originY + j * r.cell;
-      let inside = false, d = Infinity;
-      for (let a = 0, b = ring.length - 1; a < ring.length; b = a++) {
-        const [ax, ay] = ring[a], [bx, by] = ring[b];
-        if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
-        const ex = bx - ax, ey = by - ay;
-        const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
-        d = Math.min(d, Math.hypot(x - ax - ex * t, y - ay - ey * t));
-      }
-      if (!inside && d >= margin) continue;
-      const u = inside ? 0 : d / margin, k = 1 - u * u * (3 - 2 * u);
-      r.data[j * r.cols + i] += k * (level - r.data[j * r.cols + i]);
+      const k = shapeWeight(ring, margin, x, y);
+      if (k > 0) r.data[j * r.cols + i] += k * (level(x, y) - r.data[j * r.cols + i]);
     }
   }
 }

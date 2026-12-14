@@ -1083,7 +1083,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
       }
       // Yard lanes and streets without sidewalks that carry no traffic are walked down the middle; not the short
       // links kept for buses.
-      if ((s.cls === 'service' && !busLanes(s).all) || s.cls === 'living_street' || (carries(s) && !layout(s))) {
+      if (!s.noWalk && ((s.cls === 'service' && !busLanes(s).all) || s.cls === 'living_street' || (carries(s) && !layout(s)))) {
         raw.push({ pts: s.pts, ids: s.nodeIds, kind: YARD, room: Math.max(0.3, Math.min(1.2, Math.min(s.halfL, s.halfR) - 0.5)), weight: s.cls === 'service' ? 0.12 : 0.3, cross: 0, gen: false, beside: s });
       }
     } else if (s.kind === 'sidewalk') raw.push({ pts: s.pts, ids: s.nodeIds, kind: SIDE, room: 0.8, weight: 0.85, cross: 0, gen: false });

@@ -41,7 +41,7 @@ export function stepsOutline(s: Street): Pt[] {
 }
 
 /** Visible treads and risers, plus a smooth ramp for the physics. */
-export function buildSteps(s: Street, visual: Mesh, ramp: Mesh): void {
+export function buildSteps(s: Street, visual: Mesh, ramp: Mesh, ground?: Height): void {
   const path = new Path(s.line), z = s.z, len = path.length;
   if (len < 0.5) return;
   const L = offsetLine(s.line, s.halfL), R = offsetLine(s.line, -s.halfR);
@@ -89,6 +89,13 @@ export function buildSteps(s: Street, visual: Mesh, ramp: Mesh): void {
     const base = Math.min(prev.z, next.z) - 0.4;
     visual.quad([...prev.l, base], [...next.l, base], [...next.l, level], [...prev.l, level], [-dy, 0, -dx]);
     visual.quad([...prev.r, base], [...next.r, base], [...next.r, level], [...prev.r, level], [dy, 0, dx]);
+    // Where the stair is cut into a bank, a stone cheek closes the gap between the tread and the ground above it.
+    if (ground) {
+      for (const [a, b, n] of [[prev.l, next.l, [dy, 0, dx]], [prev.r, next.r, [-dy, 0, -dx]]] as [Pt, Pt, [number, number, number]][]) {
+        const ha = Math.max(level, ground(a[0], a[1])), hb = Math.max(level, ground(b[0], b[1]));
+        if (ha > level + 0.03 || hb > level + 0.03) visual.quad([...a, level], [...b, level], [...b, hb + 0.02], [...a, ha + 0.02], n);
+      }
+    }
     prev = next;
     prevLevel = level;
   }
