@@ -166,6 +166,8 @@ export class Vehicle {
   braking = false;
   /** Step 11.4: what shape the car is in, from 1 (sound) to 0 (the engine has died). */
   condition = 1;
+  /** Step S1.4: nothing to drive it with (an empty battery): the motor gives no push, the brakes and the wheel still work. */
+  noPower = false;
   /** Which tyres are flat: front left, front right, back left, back right. */
   readonly flat = [false, false, false, false];
   /** Step 15.2: a car of a mission; it is never cleared away with the cars left standing. */
@@ -280,7 +282,9 @@ export class Vehicle {
     this.throttle = input ? Math.max(-1, Math.min(1, input.throttle)) : 0;
     this.handbraking = !!input?.handbrake;
     if (input) {
-      const t = Math.max(-1, Math.min(1, input.throttle));
+      let t = Math.max(-1, Math.min(1, input.throttle));
+      // With nothing to drive it the pedals can only brake: the car slows as with the pedal let go, and stands.
+      if (this.noPower) t = speed > 0.6 ? Math.min(0, t) : speed < -0.6 ? Math.max(0, t) : 0;
       handbrake = input.handbrake;
       if (t > 0) {
         // Rolling backwards with the accelerator down: the brakes first.
@@ -305,7 +309,7 @@ export class Vehicle {
     // Step 11.4: a worn car is weaker and its steering pulls; a dead one has no engine at all; a flat tyre drags
     // the car towards its side. The pull is felt only while moving and with the wheel let go, as a real one is.
     const flats = this.flat.reduce((n, f) => n + (f ? 1 : 0), 0);
-    if (this.condition <= 0) engine = 0;
+    if (this.condition <= 0 || this.noPower) engine = 0;
     else engine *= (this.condition < WORN ? 0.75 : 1) * 0.85 ** flats;
     if (input && fast > 2 && Math.abs(input.steer) < 0.2) {
       let pull = this.condition < WORN ? this.drift * PULL_WORN * (1 - this.condition / WORN) : 0;

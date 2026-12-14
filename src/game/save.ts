@@ -18,6 +18,8 @@ export interface SaveData {
   at: { x: number; y: number; heading: number; name: string };
   /** Step S1.1: which working day it is and how much of it is left (a save from before has none: day 1 begins). */
   day?: DayState;
+  /** Step S1.4: how full the taxi's battery is, 0 to 1 (a save from before has none: full). */
+  battery?: number;
 }
 
 /** Step S1.3: what the driver has in their pocket on the first day, lari: a few days of the lease, not more. */

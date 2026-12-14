@@ -26,6 +26,7 @@ import type { Quality } from './game/quality.ts';
 import { Rides } from './game/rides.ts';
 import { TaxiApp } from './game/taxiApp.ts';
 import { Day } from './game/day.ts';
+import { Battery } from './game/battery.ts';
 import { Talk } from './game/talk.ts';
 import { STORIES } from './game/stories/index.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
@@ -266,6 +267,19 @@ async function start(): Promise<void> {
   let playing = false;
   let written = '';
 
+  // ---------------------------------------------------------------- things to do with E
+  const actions = new Actions();
+
+  // ---------------------------------------------------------------- the battery (step S1.4)
+  const battery = new Battery(scene, physics, world, markers, actions, money, words);
+  battery.onChange = () => keep();
+  battery.onEmpty = () => { if (!rides?.stranded()) words.message('Taxi', 'The battery is empty. Call a tow truck with E.'); };
+  battery.onTow = (x, y, heading) => {
+    const h = (heading * Math.PI) / 180;
+    driving.place(x, world.heightAt(x, -y) + 0.6, -y, h);
+    follow.heading = h;
+  };
+
   // ---------------------------------------------------------------- rides (step T2)
   // People of the street who want taking somewhere, one at a time. ?rides=0 turns them off.
   const rides = router && world.nav && params.get('rides') !== '0' ? new Rides(scene, world, physics, world.nav, router, {
@@ -356,6 +370,7 @@ async function start(): Promise<void> {
     progress.debt = money.debt;
     progress.hours = Math.round(atmosphere.hours * 100) / 100;
     if (day) progress.day = day.state;
+    progress.battery = Math.round(battery.level * 1000) / 1000;
     // Continue puts the taxi where it stands now.
     if (taxi && !taxiAt) {
       const o = taxi.object.position;
@@ -372,6 +387,7 @@ async function start(): Promise<void> {
   if (day) day.onRestart = () => {
     money.restore(START_MONEY, 0);
     taxi?.repair();
+    battery.restore(1);
     place(spawn.x, spawn.y, spawn.heading);
     taxiAt = { x: spawn.x, y: spawn.y, heading: spawn.heading, kerb: true };
   };
@@ -380,6 +396,7 @@ async function start(): Promise<void> {
     progress = d;
     money.restore(d.money, d.debt);
     day?.restore(d.day);
+    battery.restore(d.battery);
     if (!params.has('t')) atmosphere.setTime(d.hours);
     const at = params.has('x') && params.has('y') ? { x: Number(params.get('x')), y: Number(params.get('y')), heading: Number(params.get('h') ?? 0) } : d.at;
     place(at.x, at.y, at.heading);
@@ -423,9 +440,6 @@ async function start(): Promise<void> {
   else offerStart();
   // The time of day and where the taxi stands change without a payment: looked at every two seconds.
   window.setInterval(keep, 2000);
-
-  // ---------------------------------------------------------------- things to do with E
-  const actions = new Actions();
 
   // ---------------------------------------------------------------- the dogs and the player (step 14.5)
   const strays = population?.strays ?? null;
@@ -611,7 +625,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, battery, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -642,7 +656,11 @@ async function start(): Promise<void> {
     kiosks.update();
     sculptures.update();
     leash();
+    if (!rides) driving.hold = false;
     rides?.update(dt);
+    battery.update(dt, taxi, driving.stage === 'driving' && driving.car === taxi, playing && hudVisible);
+    // The car stands while it charges.
+    if (battery.charging) driving.hold = true;
     if (playing) day?.update(dt);
     // With the day's screen up the taxi stands.
     if (day?.showing) driving.hold = true;

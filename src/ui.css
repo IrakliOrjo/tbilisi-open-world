@@ -244,3 +244,13 @@ body.scene #day { visibility: hidden; }
 #day .review.low .stars { color: #c0483c; }
 #day .review .label { font-size: 12px; opacity: 0.75; }
 #day .warn { margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(192, 72, 60, 0.12); color: #a33a30; font-size: 13px; line-height: 1.4; }
+/* Step S1.4: the battery's gauge, over the car's bar. */
+#battery { position: fixed; right: 14px; bottom: 48px; display: flex; align-items: center; gap: 7px; pointer-events: none; font: 600 11px/1 system-ui, sans-serif; color: rgba(255, 255, 255, 0.85); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+#battery[hidden] { display: none; }
+#battery .bar { width: 112px; height: 7px; border-radius: 4px; background: rgba(0, 0, 0, 0.55); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); overflow: hidden; }
+#battery .bar div { width: 100%; height: 100%; background: #58d68d; transition: width 0.2s, background 0.3s; }
+#battery .bar div.worn { background: #e0a84f; }
+#battery .bar div.bad { background: #c62828; }
+#battery .bar div.charging { background: #7fd4ff; }
+#battery span:last-child { min-width: 2.6em; font-variant-numeric: tabular-nums; }
+body.scene #battery { visibility: hidden; }

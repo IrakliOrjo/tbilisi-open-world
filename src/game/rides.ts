@@ -315,13 +315,40 @@ export class Rides {
           this.record('paid', fare, net, commission);
           this.words.message('Taxi', `${this.first} paid ${lari(fare)} for ${(this.metres / 1000).toFixed(1)} km. The app keeps ${lari(commission)}; you get ${lari(net)}.`);
           this.finish(who);
-        } else this.lose(`${this.first} got tired of waiting and left without paying.`);
+        } else this.lose(this.leftWhy ?? `${this.first} got tired of waiting and left without paying.`);
+        this.leftWhy = null;
       }
     }
     this.show();
   }
 
   private paying = false;
+  /** Why whoever is getting out pays nothing, when it is not for being left alone. */
+  private leftWhy: string | null = null;
+
+  /**
+   * Step S1.4: the taxi can go no further (its battery is empty). Whoever is riding gets out and pays nothing; a
+   * ride only taken is lost too. Returns true when there was a ride to lose.
+   */
+  stranded(): boolean {
+    const who = this.passenger;
+    if (this.stage === 'riding' && who) {
+      this.leftWhy = `The battery is empty. ${this.first} got out and paid nothing.`;
+      who.alight();
+      this.stage = 'alighting';
+      this.paying = false;
+      this.clearMarker();
+      return true;
+    }
+    if (this.stage === 'pickup') {
+      this.record('lost', 0, 0, 0);
+      this.lost++;
+      this.words.message('Taxi', `The battery is empty. ${this.first} took another car.`);
+      this.release();
+      return true;
+    }
+    return false;
+  }
 
   /** The first name of whoever asked for the ride under way. */
   private get first(): string {
