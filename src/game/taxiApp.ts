@@ -2,6 +2,7 @@
 // T opens the app's screen: the sums of all rides (what passengers paid, what the app kept, what is left), how
 // many requests were taken, and the last rides one by one.
 import { clock } from './day.ts';
+import { hhmm } from './demand.ts';
 import type { Career } from './career.ts';
 import type { Day } from './day.ts';
 import { lari } from './money.ts';
@@ -49,14 +50,17 @@ export class TaxiApp {
 
   /** Call every frame. `visible`: in play, with the screen's panels showing. */
   update(visible: boolean): void {
-    const R = this.rides, D = this.day, shift = !D ? '' : D.over ? `Day ${D.number} · shift over` : `Day ${D.number} · ${clock(D.left)} left`;
+    const R = this.rides, D = this.day, now = D && !D.over ? D.demand : null;
+    // Step S4.1: the day of the week and the hour on the town's clock (the shift ends at one at night), and what the app multiplies fares by at a busy hour.
+    const shift = !D ? '' : D.over ? `Day ${D.number} · shift over` : `Day ${D.number} · ${D.weekdayName.slice(0, 3)} ${hhmm(D.hour)}`;
+    const busy = `${D && !D.over && D.raining ? 'Rain ' : ''}${now && now.surge > 1 ? `×${now.surge.toFixed(1)}` : ''}`;
     const paused = R.paused > 0 && !R.closed && R.online ? clock(R.paused) : '';
-    const mark = !visible ? '' : `${R.online && !R.closed && !paused ? 'on' : 'off'} ${R.rating.toFixed(1)} ${shift} ${R.blocked ? 'b' : ''}${paused}`;
+    const mark = !visible ? '' : `${R.online && !R.closed && !paused ? 'on' : 'off'} ${R.rating.toFixed(1)} ${shift} ${busy} ${R.blocked ? 'b' : ''}${paused}`;
     if (mark !== this.markShown) {
       this.markShown = mark;
       this.mark.hidden = !mark;
       this.mark.className = `panel ${mark.split(' ')[0]}`;
-      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), R.blocked ? 'Blocked ' : R.closed ? 'Closed ' : !R.online ? 'Offline ' : paused ? `Paused ${paused} ` : 'Online ', Object.assign(document.createElement('span'), { className: 'rating', textContent: `★ ${R.rating.toFixed(1)} ` }), ...(shift ? [Object.assign(document.createElement('span'), { className: 'shift', textContent: `· ${shift} ` })] : []), Object.assign(document.createElement('kbd'), { textContent: 'O' }));
+      this.mark.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), R.blocked ? 'Blocked ' : R.closed ? 'Closed ' : !R.online ? 'Offline ' : paused ? `Paused ${paused} ` : 'Online ', Object.assign(document.createElement('span'), { className: 'rating', textContent: `★ ${R.rating.toFixed(1)} ` }), ...(shift ? [Object.assign(document.createElement('span'), { className: 'shift', textContent: `· ${shift} ` })] : []), ...(busy ? [Object.assign(document.createElement('span'), { className: 'busy', textContent: `${busy} ` })] : []), Object.assign(document.createElement('kbd'), { textContent: 'O' }));
     }
     // A request needs the room.
     if (!visible || R.stage === 'request') { if (!this.screen.hidden) this.screen.hidden = true; return; }
@@ -94,6 +98,14 @@ export class TaxiApp {
       }
       goal.push(box);
     }
+    // Step S4.4: the day's goal: how far today's earnings have got, and the bonus for reaching it.
+    const today: HTMLElement[] = [];
+    if (D && !D.over) {
+      const t = D.target, box = el('div', 'goal today'), bar = el('div', 'bar');
+      bar.append(Object.assign(el('div', ''), { style: `width: ${Math.round((t.have / t.of) * 100)}%` }));
+      box.append(line("Today's goal", `${lari(Math.floor(t.have))} of ${lari(t.of)}`), bar, el('div', 'how', t.done ? `Reached: the app paid a bonus of ${lari(t.bonus)}.` : `Earn it today and the app pays a bonus of ${lari(t.bonus)}.`));
+      today.push(box);
+    }
     // Step S3.4: the level, and how far it is to the next.
     const level: HTMLElement[] = [];
     const C = this.career;
@@ -116,9 +128,21 @@ export class TaxiApp {
       }
       level.push(box);
     }
+    // Step S4.1: what the hour is like, and what comes next.
+    const hour: HTMLElement[] = [];
+    if (D && now) {
+      const next = D.coming, box = el('div', `hour${now.busy ? ' busy' : now.quiet ? ' quiet' : ''}`);
+      box.append(line(now.label, now.busy ? `fares ×${now.surge.toFixed(1)}` : now.quiet ? 'few requests' : 'ordinary fares'));
+      if (next) box.append(el('div', 'next', `From about ${hhmm(next.at)}: ${next.label.toLowerCase()}${next.surge > 1 ? `, fares ×${next.surge.toFixed(1)}` : ''}`));
+      // Step S4.3: the rain, while it falls and before it does.
+      if (D.raining) box.append(el('div', 'next rain', `Rain until about ${hhmm(D.rain!.to)}: more requests, slippery road`));
+      else if (D.rain && D.clock < D.rain.from) box.append(el('div', 'next rain', `Rain expected from about ${hhmm(D.rain.from)}`));
+      hour.push(box);
+    }
     this.screen.replaceChildren(
       el('div', 'head', APP_NAME),
-      ...(D ? [line(`Day ${D.number}`, D.over ? 'shift over' : `${clock(D.left)} of the shift left`)] : []),
+      ...(D ? [line(`Day ${D.number} · ${D.weekdayName}${D.over ? '' : ` ${hhmm(D.hour)}`}`, D.over ? 'shift over' : `${clock(D.left)} left`)] : []),
+      ...hour,
       line('Your rating', R.ratings.length ? `★ ${R.rating.toFixed(2)} · ${R.ratings.length} rating${R.ratings.length > 1 ? 's' : ''}` : '★ 5.00 · no ratings yet'),
       Object.assign(el('div', `standing ${standing}`, stands)),
       ...level,
@@ -127,6 +151,7 @@ export class TaxiApp {
       line(`The app kept (now ${Math.round(R.terms.commission * 100)}%)`, lari(T.commission)),
       line('Tips', lari(T.tips ?? 0)),
       line('You earned', lari(T.net)),
+      ...today,
       ...goal,
       line('Requests taken', R.answers.length ? `${Math.round((R.answers.filter(Boolean).length / R.answers.length) * 100)}% of the last ${R.answers.length}` : 'none yet'),
       ...(R.paused > 0 ? [line('Requests paused', clock(R.paused))] : []),

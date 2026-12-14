@@ -134,7 +134,9 @@ export interface Request {
   left: number;
   /** Step S3.3: a Comfort request (a top driver's): the fare is multiplied by `rate`. */
   comfort?: boolean;
+  /** What the fare is multiplied by in all: Comfort's share and the hour's (step S4.1: `surge`, when many are asking). */
   rate?: number;
+  surge?: number;
 }
 
 interface Place { x: number; y: number; street: string }
@@ -252,7 +254,8 @@ export class Rides {
     this.driving.hold = false;
     const o = taxi.object.position;
     if (this.stage === 'free') {
-      if (this.online && !this.closed && this.paused <= 0 && atWheel && !this.looking && (this.wait -= dt) <= 0) this.offer(o.x, -o.z, taxi.heading);
+      // (Step S4.1: the more people ask at this hour, the sooner the next one does.)
+      if (this.online && !this.closed && this.paused <= 0 && atWheel && !this.looking && (this.wait -= dt * (this.demand?.().rate ?? 1)) <= 0) this.offer(o.x, -o.z, taxi.heading);
     } else if (this.stage === 'request' && this.request && this.closed) {
       // The shift ended with the card up: it is nobody's fault.
       if (!this.looking) this.dismiss();
@@ -340,7 +343,8 @@ export class Rides {
           this.money.pay(net, 'Fare');
           this.paid++;
           this.record('paid', fare, net, commission);
-          this.words.message('Taxi', `${this.first} paid ${lari(fare)}${this.request?.comfort ? ' (Comfort)' : ''} for ${(this.metres / 1000).toFixed(1)} km. The app keeps ${lari(commission)}; you get ${lari(net)}.`);
+          const q = this.request, how = [q?.comfort ? 'Comfort' : '', q?.surge ? `busy hour ×${q.surge.toFixed(1)}` : ''].filter(Boolean).join(', ');
+          this.words.message('Taxi', `${this.first} paid ${lari(fare)}${how ? ` (${how})` : ''} for ${(this.metres / 1000).toFixed(1)} km. The app keeps ${lari(commission)}; you get ${lari(net)}.`);
           this.finish(who);
         } else this.lose(this.leftWhy ?? `${this.first} got tired of waiting and left without paying.`);
         this.leftWhy = null;
@@ -404,7 +408,9 @@ export class Rides {
       if (way && way.length >= least && way.length <= TRIP[1]) { destination = at; trip = way.length; }
     }
     if (!destination) return;
-    const comfort = wanted && trip >= COMFORT.least, rate = comfort ? COMFORT.rate : 1;
+    // Step S4.1: at a busy hour the app raises the fare: the request says by how much, and it holds for the whole ride.
+    const busy = this.demand?.().surge ?? 1, surge = busy > 1 ? busy : undefined;
+    const comfort = wanted && trip >= COMFORT.least, rate = (comfort ? COMFORT.rate : 1) * busy;
     const ids = PASSERSBY.filter((p) => !p.officer).map((p) => p.id).filter((id) => ![...this.leaving.keys()].some((a) => a.id === id));
     const id = this.forceId && NAMES[this.forceId] ? this.forceId : ids[Math.floor(Math.random() * ids.length)] ?? PASSERSBY[0].id;
     const names = NAMES[id] ?? [['Nika', 'ნიკა'] as [string, string]], pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
@@ -419,7 +425,9 @@ export class Rides {
       pickup, destination, away: toThem, trip,
       estimate: Math.round(Math.max(FARE.least, FARE.base + (trip / 1000) * FARE.perKm + (trip / TOWN_SPEED / 60) * FARE.perMinute) * rate * 2) / 2,
       left: ANSWER,
-      ...(comfort ? { comfort, rate } : {}),
+      ...(rate !== 1 ? { rate } : {}),
+      ...(comfort ? { comfort } : {}),
+      ...(surge ? { surge } : {}),
     };
     this.stage = 'request';
     this.heard?.('request');
@@ -479,7 +487,7 @@ export class Rides {
   regular: (() => { id: string; name: string; ka: string; rating: number; rides: number } | null) | null = null;
 
   /** Step S3.2: set by the talk: what the ride under way stands at, the stars it would get now and what it is marked down for. */
-  comfort: (() => { stars: number; why: string[] } | null) | null = null;
+  comfort: (() => { stars: number; why: string[]; tag?: string } | null) | null = null;
 
   /** The stars passengers have given, newest first (the last RATED of them), and the driver's rating: their mean (5 before anybody has rated). */
   ratings: number[] = [];
@@ -494,6 +502,8 @@ export class Rides {
    * the share of a fare the app keeps, how much longer the shortest ride is (m), and what tips are multiplied by.
    */
   terms = { sees: false, commission: COMMISSION, longer: 0, tips: 1 };
+  /** Step S4.1: set by the day: how many ask for a taxi at this hour (requests come this much quicker), and what the app multiplies fares by. */
+  demand: (() => { rate: number; surge: number }) | null = null;
   /** For the checks: the next requests are Comfort ones (true), or none is (false). */
   forceComfort: boolean | null = null;
   /** Step S3.3: whether each of the last requests was taken, newest first; the share taken (null while there are too few to judge). */
@@ -781,22 +791,23 @@ export class Rides {
         const row = (cls: string, ...parts: (string | HTMLElement)[]): HTMLElement => { const d = Object.assign(document.createElement('div'), { className: cls }); d.append(...parts); return d; };
         const kbd = (k: string): HTMLElement => Object.assign(document.createElement('kbd'), { textContent: k });
         const side = (text: string): HTMLElement => Object.assign(document.createElement('span'), { className: 'side', textContent: text });
-        this.card.className = `panel${q.comfort ? ' comfort' : ''}`;
+        const plus = [q.comfort ? `Comfort +${Math.round((COMFORT.rate - 1) * 100)}%` : '', q.surge ? `Busy ×${q.surge.toFixed(1)}` : ''].filter(Boolean).join(' · ');
+        this.card.className = `panel${q.comfort ? ' comfort' : ''}${q.surge ? ' surge' : ''}`;
         this.card.replaceChildren(
           row('head', q.comfort ? 'Comfort request' : 'Ride request', side(`${left} s`)),
           row('who', q.name, side(`★ ${q.rating.toFixed(1)} · ${q.known ? 'rode with you before' : `${q.rides} rides`}`)),
           row('from', `From ${q.pickup.street}`, side(far(q.away))),
           // Step S3.5: where the ride goes and what it pays show only to a driver who has that perk.
           ...(this.terms.sees
-            ? [row('to', `To ${q.destination.street}`, side(far(q.trip))), row('pay', `About ${lari(q.estimate)}`, ...(q.comfort ? [side(`Comfort +${Math.round((COMFORT.rate - 1) * 100)}%`)] : []))]
-            : [row('to hidden', 'Destination shown at pickup'), ...(q.comfort ? [row('pay', `Comfort +${Math.round((COMFORT.rate - 1) * 100)}%`)] : [])]),
+            ? [row('to', `To ${q.destination.street}`, side(far(q.trip))), row('pay', `About ${lari(q.estimate)}`, ...(plus ? [side(plus)] : []))]
+            : [row('to hidden', 'Destination shown at pickup'), ...(plus ? [row('pay', plus)] : [])]),
           row('keys', kbd('Y'), ' accept ', kbd('X'), ' decline'),
         );
       }
     }
     // Step S3.2: beside the meter, the comfort of the ride: five marks for the stars it stands at, and what took any away.
     const comfort = this.stage === 'riding' && this.alone <= 0 ? this.comfort?.() ?? null : null;
-    const stamp = comfort ? `${text}|${comfort.stars}|${comfort.why.join()}` : text;
+    const stamp = comfort ? `${text}|${comfort.stars}|${comfort.why.join()}|${comfort.tag ?? ''}` : text;
     if (stamp === this.shown) return;
     this.shown = stamp;
     this.meter.hidden = !text;
@@ -807,6 +818,8 @@ export class Rides {
       this.meter.append(bar);
       const why = comfort.why.slice(0, 2).map((w) => FAULTS[w] ?? w).join(', ');
       if (why) this.meter.append(Object.assign(document.createElement('span'), { className: 'why', textContent: why }));
+      // Step S4.2: under them, what kind of passenger this is (in a hurry, and how long is left; wants to sleep; …).
+      if (comfort.tag) this.meter.append(Object.assign(document.createElement('div'), { className: 'kind', textContent: comfort.tag }));
     }
   }
 }

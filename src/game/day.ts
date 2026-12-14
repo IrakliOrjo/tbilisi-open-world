@@ -8,7 +8,18 @@
 // Step S1.3: the taxi is leased. Each day's fee is taken at the summary, after any debt from earlier is paid off as
 // far as the money goes. What cannot be paid is debt, and a day that ends in debt is an unpaid day: after two in a
 // row the owner takes the car back and the driver starts again from day 1.
+//
+// Step S4.1: the shift runs on the town's clock, from seven in the morning until one at night, and the days are the
+// days of a week: the hour and the day say how many ask for a taxi (demand.ts).
+//
+// Step S4.3: on some days it rains for a few hours (decided in the morning, and said then): more people ask, and
+// the road is slippery.
+//
+// Step S4.4: each day has an earnings goal: what the rides bring (after the app's share, with tips) reaching it, the
+// app pays a small bonus at once.
 import type { Career } from './career.ts';
+import { SHIFT, WEEKDAYS, demandAt, hhmm, nextChange, weekdayOf } from './demand.ts';
+import type { Demand } from './demand.ts';
 import { lari } from './money.ts';
 import type { Money } from './money.ts';
 import { STANDING } from './rides.ts';
@@ -34,6 +45,17 @@ export const LEASE = { fee: 40, unpaidDays: 2 };
  * 60 ₾ after the lease and the charging, so this is some twenty days. A guess: the user has not set it.
  */
 export const CAR_PRICE = 1200;
+/**
+ * Step S4.4: the day's goal: what the driver must earn in the day, lari (the fares after the app's share, tips, and
+ * what the app pays for a wait), and the bonus the app pays when it is reached. A day is meant to earn 100 to 150 ₾,
+ * so the goal is a good day, not an ordinary one. (A first guess.)
+ */
+export const GOAL = { earn: 120, bonus: 15 };
+/**
+ * Step S4.3: the weather: the share of days on which it rains, from which day on (the first is dry), how many hours
+ * of the town's clock the rain lasts (between the two), and the hours between which it may begin. (A first guess.)
+ */
+export const WEATHER = { chance: 0.35, firstDay: 2, hours: [2, 5], begins: [7.5, 21] };
 
 /** What the save keeps of the day. */
 export interface DayState {
@@ -50,6 +72,10 @@ export interface DayState {
   unpaid?: number;
   settled?: boolean;
   owned?: boolean;
+  /** Step S4.3: the hours of the town's clock between which it rains today (after midnight counted on from 24); none on a dry day. */
+  rain?: { from: number; to: number } | null;
+  /** Step S4.4: the bonus paid today for reaching the day's goal, lari (none yet: 0). */
+  bonus?: number;
 }
 
 interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number; xp?: number }
@@ -88,6 +114,13 @@ export class Day {
   private readonly screen: HTMLElement;
   private pause = PAUSE;
   private warned = false;
+  /** What the app last called the hour (demand.ts), so that it says when that changes. */
+  private called = '';
+  /** Step S4.3: when it rains today (hours of the town's clock, on from 24 after midnight), if it does; and whether it was raining a moment ago. */
+  rain: { from: number; to: number } | null = null;
+  private wet = false;
+  /** Step S4.4: the bonus paid today for reaching the day's goal, lari (0: not reached yet). */
+  bonus = 0;
 
   constructor(rides: Rides, words: Words, money: Money, career: Career | null = null) {
     this.career = career;
@@ -105,8 +138,73 @@ export class Day {
     return this.left <= 0;
   }
 
+  /** Step S4.1: the hour on the town's clock, 0 to 24: the shift begins at SHIFT.from and its time runs through SHIFT.hours of the town's. */
+  get hour(): number {
+    return this.clock % 24;
+  }
+
+  /** The same, counted on past midnight (01:00 is 25), as the day's rain is written. */
+  get clock(): number {
+    return SHIFT.from + (1 - this.left / DAY.seconds) * SHIFT.hours;
+  }
+
+  /** Step S4.3: it is raining now. */
+  get raining(): boolean {
+    const r = this.rain, h = this.clock;
+    return !!r && h >= r.from && h < r.to;
+  }
+
+  /** The day's weather, decided in the morning. */
+  private forecast(): void {
+    const W = WEATHER;
+    this.rain = null;
+    if (this.number < W.firstDay || Math.random() >= W.chance) return;
+    const from = Math.round((W.begins[0] + Math.random() * (W.begins[1] - W.begins[0])) * 4) / 4;
+    this.rain = { from, to: Math.min(SHIFT.from + SHIFT.hours, from + W.hours[0] + Math.random() * (W.hours[1] - W.hours[0])) };
+  }
+
+  /** The day of the week, 0 for Monday (day 1 is a Monday), and its name. */
+  get weekday(): number {
+    return weekdayOf(this.number);
+  }
+  get weekdayName(): string {
+    return WEEKDAYS[this.weekday];
+  }
+
+  /** How many ask for a taxi now, and what the app makes of it. */
+  get demand(): Demand {
+    return demandAt(this.weekday, this.hour, this.raining);
+  }
+
+  /** What changes next today, and when: for the app's screen. */
+  get coming(): { at: number; label: string; surge: number } | null {
+    return nextChange(this.weekday, this.hour, this.raining);
+  }
+
+  /** The app says what the hour has become: a rush (and what it does to the fares, and until when), or the quiet after one. */
+  private announce(): void {
+    // Step S4.3: the rain beginning, and stopping.
+    const wet = this.raining;
+    if (wet !== this.wet) {
+      this.wet = wet;
+      if (!this.over) this.words.message('Taxi', wet ? 'It has started to rain: more people want a taxi, and the road is slippery. Brake early.' : 'The rain has stopped.');
+      // (What the hour is called may change with it: that is not said twice.)
+      this.called = this.demand.label;
+      return;
+    }
+    const d = this.demand, was = this.called;
+    if (d.label === was) return;
+    this.called = d.label;
+    // (Nothing is said of the hour the game is opened at, nor of an ordinary hour after a quiet one.)
+    if (!was || this.over) return;
+    const next = this.coming, until = next ? ` until about ${hhmm(next.at)}` : '';
+    if (d.busy) this.words.message('Taxi', `${d.label}: many requests and higher fares${until}.`);
+    else if (d.quiet) this.words.message('Taxi', `It has gone quiet: few requests${until}.`);
+    else if (was !== 'Quiet') this.words.message('Taxi', 'The rush is over: fares are ordinary again.');
+  }
+
   get state(): DayState {
-    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, times: this.times, unpaid: this.unpaid, settled: this.showing, owned: this.owned };
+    return { number: this.number, left: Math.ceil(this.left), from: this.from, costs: this.costs, times: this.times, unpaid: this.unpaid, settled: this.showing, owned: this.owned, rain: this.rain, bonus: this.bonus };
   }
 
   /** The app's sums and the rating at this moment. */
@@ -126,11 +224,26 @@ export class Day {
    * The day's sums so far, lari: what passengers paid, the app's share, tips, anything else the app paid (a fee for
    * a passenger who never came), what the driver earned in all, the costs in all, and what is left.
    */
-  get sums(): { rides: number; gross: number; commission: number; tips: number; fees: number; earned: number; costs: number; left: number } {
+  get sums(): { rides: number; gross: number; commission: number; tips: number; fees: number; earned: number; bonus: number; costs: number; left: number } {
     const a = this.from, b = this.now(), r = (n: number): number => Math.round(n * 100) / 100;
     const gross = r(b.gross - a.gross), commission = r(b.commission - a.commission), tips = r(b.tips - a.tips), earned = r(b.net - a.net);
     const costs = r(Object.values(this.costs).reduce((s, c) => s + c, 0));
-    return { rides: b.rides - a.rides, gross, commission, tips, fees: r(earned - (gross - commission) - tips), earned, costs, left: r(earned - costs) };
+    return { rides: b.rides - a.rides, gross, commission, tips, fees: r(earned - (gross - commission) - tips), earned, bonus: this.bonus, costs, left: r(earned + this.bonus - costs) };
+  }
+
+  /** Step S4.4: the day's goal: what has been earned towards it, what it is, the bonus, and whether it has been reached. */
+  get target(): { have: number; of: number; bonus: number; done: boolean } {
+    return { have: Math.min(GOAL.earn, Math.max(0, this.sums.earned)), of: GOAL.earn, bonus: GOAL.bonus, done: this.bonus > 0 };
+  }
+
+  /** The goal reached: the app pays the bonus, once a day. */
+  private reward(): void {
+    if (this.bonus > 0 || this.sums.earned < GOAL.earn) return;
+    this.bonus = GOAL.bonus;
+    this.money.pay(GOAL.bonus, 'Daily goal bonus');
+    this.words.message('Taxi', `Daily goal reached: you have earned ${lari(GOAL.earn)} today. The app pays you a bonus of ${lari(GOAL.bonus)}.`);
+    this.rides.changed++;
+    this.onChange?.();
   }
 
   /** Step S1.6: the savings goal: what the driver has towards the car's price, and whether it can be bought now (not while something is owed). */
@@ -163,6 +276,10 @@ export class Day {
     this.number = Math.max(1, Math.floor(s?.number ?? 1));
     this.left = Math.min(DAY.seconds, Math.max(0, s?.left ?? DAY.seconds));
     this.warned = this.left <= DAY.warn;
+    this.called = '';
+    this.rain = s?.rain && typeof s.rain.from === 'number' && typeof s.rain.to === 'number' ? { from: s.rain.from, to: s.rain.to } : null;
+    this.wet = this.raining;
+    this.bonus = Math.max(0, s?.bonus ?? 0);
     this.pause = PAUSE;
     this.showing = false;
     this.screen.hidden = true;
@@ -181,9 +298,11 @@ export class Day {
   /** Call every frame of play. */
   update(dt: number): void {
     if (this.showing) return;
+    this.reward();
     const R = this.rides, busy = R.stage !== 'free' && R.stage !== 'request';
     if (this.left > 0) {
       this.left = Math.max(0, this.left - dt);
+      this.announce();
       if (!this.warned && this.left <= DAY.warn) {
         this.warned = true;
         this.words.message('Taxi', `${Math.round(DAY.warn / 60)} minutes of your shift are left.`);
@@ -211,6 +330,7 @@ export class Day {
     this.left = 0;
     this.rides.closed = true;
     this.showing = true;
+    this.reward();
     // Old debt first, then today's fee; what the money does not cover is owed.
     this.money.settle('Debt paid');
     if (!this.owned) this.money.charge(LEASE.fee, 'Lease');
@@ -231,7 +351,7 @@ export class Day {
       for (const t of this.rides.history) delete t.day;
       this.rides.reinstate();
       this.restore(undefined);
-      this.words.message('Taxi', 'A new lease, a new start. Day 1: your shift has begun.');
+      this.words.message('Taxi', `A new lease, a new start. Day 1, Monday, ${hhmm(SHIFT.from)}: your shift has begun.`);
       this.onChange?.();
       return;
     }
@@ -248,7 +368,11 @@ export class Day {
     this.from = this.now();
     this.costs = {};
     this.times = {};
-    this.words.message('Taxi', `Day ${this.number}. Your shift has begun.`);
+    this.bonus = 0;
+    this.called = '';
+    this.forecast();
+    this.wet = this.raining;
+    this.words.message('Taxi', `Day ${this.number}, ${this.weekdayName}, ${hhmm(SHIFT.from)}. Your shift has begun.${this.rain ? ` Rain is expected from about ${hhmm(this.rain.from)}.` : ''}`);
     this.onChange?.();
   }
 
@@ -263,11 +387,13 @@ export class Day {
   protected fill(): void {
     const el = (cls: string, text: string, tag = 'div'): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
     const line = (label: string, value: string, cls = 'line'): HTMLElement => { const d = el(cls, label); d.append(el('side', value, 'span')); return d; };
-    const S = this.sums, R = this.rides, rows: HTMLElement[] = [el('head', `Day ${this.number} is over`)];
+    const S = this.sums, R = this.rides, rows: HTMLElement[] = [el('head', `Day ${this.number}, ${this.weekdayName}, is over`)];
     rows.push(line('Rides finished', String(S.rides)), line('Passengers paid', lari(S.gross)), line(`The app kept (${S.gross > 0 ? Math.round((S.commission / S.gross) * 100) : Math.round(R.terms.commission * 100)}%)`, `−${lari(S.commission)}`));
     if (S.tips) rows.push(line('Tips', `+${lari(S.tips)}`));
     if (S.fees > 0.005) rows.push(line('Paid by the app for waiting', `+${lari(S.fees)}`));
     rows.push(line('You earned', lari(S.earned)));
+    // Step S4.4: the day's goal: the bonus, or how far off it was.
+    rows.push(S.bonus ? line(`Daily goal of ${lari(GOAL.earn)} reached: bonus`, `+${lari(S.bonus)}`) : line(`Daily goal of ${lari(GOAL.earn)}`, `${lari(Math.max(0, Math.round((GOAL.earn - S.earned) * 100) / 100))} short`, 'line cost'));
     const costs = Object.entries(this.costs);
     rows.push(el('sub', 'Costs'));
     // (Step S2.4: the fines are costs like the others, each kind on its line with how many there were.)
