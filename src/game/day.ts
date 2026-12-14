@@ -24,6 +24,11 @@ const PAUSE = 3;
  * is two or three rides, some 8 to 10 ₾ after the app's share. The fee is about a third of that.)
  */
 export const LEASE = { fee: 3, unpaidDays: 2 };
+/**
+ * Step S1.6: the first big goal: what it costs to buy the car from its owner, lari. A careful day leaves about
+ * 5 ₾ after the lease and the charging, so this is some thirty days: seven or eight hours of play.
+ */
+export const CAR_PRICE = 150;
 
 /** What the save keeps of the day. */
 export interface DayState {
@@ -110,6 +115,21 @@ export class Day {
     const gross = r(b.gross - a.gross), commission = r(b.commission - a.commission), tips = r(b.tips - a.tips), earned = r(b.net - a.net);
     const costs = r(Object.values(this.costs).reduce((s, c) => s + c, 0));
     return { rides: b.rides - a.rides, gross, commission, tips, fees: r(earned - (gross - commission) - tips), earned, costs, left: r(earned - costs) };
+  }
+
+  /** Step S1.6: the savings goal: what the driver has towards the car's price, and whether it can be bought now (not while something is owed). */
+  get goal(): { have: number; price: number; can: boolean; owned: boolean } {
+    return { have: Math.min(this.money.value, CAR_PRICE), price: CAR_PRICE, can: !this.owned && this.money.debt <= 0 && this.money.value >= CAR_PRICE, owned: this.owned };
+  }
+
+  /** Buys the car: the lease ends. False when it cannot be bought. */
+  buy(): boolean {
+    if (!this.goal.can || !this.money.spend(CAR_PRICE, 'Your own car')) return false;
+    this.owned = true;
+    this.unpaid = 0;
+    this.words.message('Taxi', 'The car is yours. No more lease: what you earn from now on, you keep.');
+    this.onChange?.();
+    return true;
   }
 
   /** The day's rated rides: the best and the worst of them (the worst only when it is another ride and no better). */
@@ -233,6 +253,8 @@ export class Day {
         ? `${LEASE.unpaidDays} days in a row ended in debt. The owner has taken the car back. You start again from day 1 with a new lease.`
         : 'The day ended in debt. One more day like this and the owner takes the car back.'));
     }
+    const G = this.goal;
+    rows.push(G.owned ? line('The car', 'yours: no lease') : line('Towards your own car', `${lari(Math.floor(G.have))} of ${lari(G.price)}`));
     // The rating: where it stood in the morning and where it stands now.
     const was = this.from.rating, is = R.rating, moved = Math.round((is - was) * 100) / 100;
     rows.push(el('sub', 'Rating'), line('Your rating', `★ ${was.toFixed(2)} → ★ ${is.toFixed(2)}${moved ? ` (${moved > 0 ? '+' : '−'}${Math.abs(moved).toFixed(2)})` : ''}`));

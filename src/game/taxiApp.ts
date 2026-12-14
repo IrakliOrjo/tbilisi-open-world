@@ -32,6 +32,8 @@ export class TaxiApp {
 
   /** T opens and shuts the screen. True when the key was that. */
   key(e: KeyboardEvent): boolean {
+    // Step S1.6: with the screen open and the money there, B buys the car.
+    if (e.code === 'KeyB' && !e.repeat && this.open && this.day?.goal.can) { this.day.buy(); this.shown = -1; return true; }
     if (e.code !== 'KeyT' || e.repeat) return false;
     this.screen.hidden = !this.screen.hidden;
     this.shown = -1;
@@ -51,7 +53,8 @@ export class TaxiApp {
     // A request needs the room.
     if (!visible || R.stage === 'request') { if (!this.screen.hidden) this.screen.hidden = true; return; }
     // (The time left is part of what the screen shows: it is written again each second.)
-    const stamp = R.changed * 1000 + (D ? Math.ceil(D.left) : 0);
+    const G = D?.goal ?? null;
+    const stamp = R.changed * 1000 + (D ? Math.ceil(D.left) : 0) + (G ? Math.floor(G.have) * 1e7 + (G.owned ? 5e6 : 0) : 0);
     if (this.screen.hidden || this.shown === stamp) return;
     this.shown = stamp;
     const el = (tag: string, cls: string, text = ''): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
@@ -66,6 +69,22 @@ export class TaxiApp {
       list.append(row);
     }
     if (!R.history.length) list.append(el('div', 'empty', 'No rides yet.'));
+    // Step S1.6: the goal: the car's price, how far the money has got, and the key that buys it.
+    const goal: HTMLElement[] = [];
+    if (G) {
+      const box = el('div', 'goal');
+      if (G.owned) box.append(el('div', 'line', 'The car is yours. No lease.'));
+      else {
+        box.append(line('Your own car', `${lari(Math.floor(G.have))} of ${lari(G.price)}`));
+        const bar = el('div', 'bar');
+        bar.append(Object.assign(el('div', ''), { style: `width: ${Math.round((G.have / G.price) * 100)}%` }));
+        box.append(bar);
+        const how = el('div', 'how', G.can ? ' buy the car: the lease ends' : G.have >= G.price ? 'Pay what you owe first.' : 'Save the price and the car is yours: no more lease.');
+        if (G.can) how.prepend(el('kbd', '', 'B'));
+        box.append(how);
+      }
+      goal.push(box);
+    }
     this.screen.replaceChildren(
       el('div', 'head', APP_NAME),
       ...(D ? [line(`Day ${D.number}`, D.over ? 'shift over' : `${clock(D.left)} of the shift left`)] : []),
@@ -75,6 +94,7 @@ export class TaxiApp {
       line(`The app kept (${Math.round(COMMISSION * 100)}%)`, lari(T.commission)),
       line('Tips', lari(T.tips ?? 0)),
       line('You earned', lari(T.net)),
+      ...goal,
       line('Requests taken', asked ? `${Math.round((R.taken / asked) * 100)}% of ${asked}` : 'none yet'),
       line('Cancelled by you', String(R.cancelled)),
       el('div', 'sub', 'Last rides'),

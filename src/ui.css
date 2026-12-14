@@ -254,3 +254,8 @@ body.scene #day { visibility: hidden; }
 #battery .bar div.charging { background: #7fd4ff; }
 #battery span:last-child { min-width: 2.6em; font-variant-numeric: tabular-nums; }
 body.scene #battery { visibility: hidden; }
+/* Step S1.6: the savings goal in the app. */
+#app .goal { margin: 8px 0; padding: 8px 0; border-top: 1px solid rgba(128, 128, 128, 0.35); border-bottom: 1px solid rgba(128, 128, 128, 0.35); }
+#app .goal .bar { height: 7px; margin: 4px 0; border-radius: 4px; background: rgba(0, 0, 0, 0.12); overflow: hidden; }
+#app .goal .bar div { height: 100%; background: #3ecf6a; }
+#app .goal .how { font-size: 12px; opacity: 0.8; }
