@@ -66,6 +66,8 @@ export interface Trip {
   /** What the passenger gave the driver, 1 to 5 stars, and what they wrote, if anything. */
   stars?: number;
   review?: string;
+  /** Step S3.4: the experience it gave. */
+  xp?: number;
   /** How it ended: paid in full; the passenger never came (the app's fee); the driver cancelled; the passenger gave up or was left. */
   end: 'paid' | 'no-show' | 'cancelled' | 'lost';
   /** Step S1.2: the working day it was on. */
@@ -484,6 +486,8 @@ export class Rides {
     return this.ratings.length ? this.ratings.reduce((a, b) => a + b, 0) / this.ratings.length : 5;
   }
 
+  /** Step S3.4: set by the career: told of a paid ride once it is rated, it answers with the experience the ride gave. */
+  earned: ((trip: Trip) => number) | null = null;
   /** For the checks: the next requests are Comfort ones (true), or none is (false). */
   forceComfort: boolean | null = null;
   /** Step S3.3: whether each of the last requests was taken, newest first; the share taken (null while there are too few to judge). */
@@ -545,7 +549,8 @@ export class Rides {
     if (review) last.review = review;
     this.ratings.unshift(stars);
     this.ratings.length = Math.min(this.ratings.length, RATED);
-    this.words.message('Taxi', `${last.name} rated you ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}${review ? `: “${review}”` : '.'}`);
+    const xp = this.earned ? (last.xp = this.earned(last)) : 0;
+    this.words.message('Taxi', `${last.name} rated you ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}${review ? `: “${review}”` : '.'}${xp ? ` +${xp} XP` : ''}`);
     // Step S3.3: too low a rating, and the account is blocked until tomorrow.
     if (!this.blocked && this.ratings.length >= STANDING.after && this.rating < STANDING.block) {
       this.blocked = true;

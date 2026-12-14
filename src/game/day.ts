@@ -8,6 +8,7 @@
 // Step S1.3: the taxi is leased. Each day's fee is taken at the summary, after any debt from earlier is paid off as
 // far as the money goes. What cannot be paid is debt, and a day that ends in debt is an unpaid day: after two in a
 // row the owner takes the car back and the driver starts again from day 1.
+import type { Career } from './career.ts';
 import { lari } from './money.ts';
 import type { Money } from './money.ts';
 import { COMMISSION, STANDING } from './rides.ts';
@@ -51,7 +52,7 @@ export interface DayState {
   owned?: boolean;
 }
 
-interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number }
+interface Start { rides: number; gross: number; commission: number; net: number; tips: number; rating: number; xp?: number }
 
 /** 754 → "12:34". */
 export const clock = (seconds: number): string => {
@@ -83,11 +84,13 @@ export class Day {
   private readonly rides: Rides;
   private readonly words: Words;
   private readonly money: Money;
+  private readonly career: Career | null;
   private readonly screen: HTMLElement;
   private pause = PAUSE;
   private warned = false;
 
-  constructor(rides: Rides, words: Words, money: Money) {
+  constructor(rides: Rides, words: Words, money: Money, career: Career | null = null) {
+    this.career = career;
     this.rides = rides;
     this.words = words;
     this.money = money;
@@ -109,7 +112,7 @@ export class Day {
   /** The app's sums and the rating at this moment. */
   private now(): Start {
     const T = this.rides.totals;
-    return { rides: T.rides, gross: T.gross, commission: T.commission, net: T.net, tips: T.tips ?? 0, rating: this.rides.rating };
+    return { rides: T.rides, gross: T.gross, commission: T.commission, net: T.net, tips: T.tips ?? 0, rating: this.rides.rating, xp: this.career?.xp ?? 0 };
   }
 
   /** Told of every payment the player makes: it is one of the day's costs. */
@@ -289,6 +292,8 @@ export class Day {
       d.append(el('label', `${label} · ${t.name}`), el('stars', `${'★'.repeat(t.stars!)}${'☆'.repeat(5 - t.stars!)}${t.review ? ` “${t.review}”` : ''}`));
       return d;
     };
+    // Step S3.4: the level, and the experience the day brought.
+    if (this.career) rows.push(line(`Level ${this.career.level}`, `+${this.career.xp - (this.from.xp ?? this.career.xp)} XP today`));
     if (R.blocked) rows.push(el('warn', `The app blocked your account for the rest of the day: your rating fell under ★ ${STANDING.block.toFixed(1)}. Tomorrow you drive on probation, from ★ ${STANDING.probation.toFixed(1)}.`));
     const { best, worst } = this.reviews;
     if (best) rows.push(review(worst ? 'Best review' : 'Review of the day', best));

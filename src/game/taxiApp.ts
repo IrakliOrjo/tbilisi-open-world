@@ -2,6 +2,7 @@
 // T opens the app's screen: the sums of all rides (what passengers paid, what the app kept, what is left), how
 // many requests were taken, and the last rides one by one.
 import { clock } from './day.ts';
+import type { Career } from './career.ts';
 import type { Day } from './day.ts';
 import { lari } from './money.ts';
 import { ACCEPT, COMMISSION, STANDING } from './rides.ts';
@@ -13,6 +14,8 @@ export const APP_NAME = 'Taxi app';
 export class TaxiApp {
   /** Step S1.1: the working day, for the time left in the shift. */
   day: Day | null = null;
+  /** Step S3.4: the driver's level. */
+  career: Career | null = null;
   private readonly rides: Rides;
   private readonly mark: HTMLElement;
   private readonly screen: HTMLElement;
@@ -87,11 +90,21 @@ export class TaxiApp {
       }
       goal.push(box);
     }
+    // Step S3.4: the level, and how far it is to the next.
+    const level: HTMLElement[] = [];
+    const C = this.career;
+    if (C) {
+      const P = C.progress, box = el('div', 'level'), bar = el('div', 'bar');
+      bar.append(Object.assign(el('div', ''), { style: `width: ${Math.round((P.have / P.of) * 100)}%` }));
+      box.append(line(`Level ${C.level}`, `${P.have} of ${P.of} XP`), bar);
+      level.push(box);
+    }
     this.screen.replaceChildren(
       el('div', 'head', APP_NAME),
       ...(D ? [line(`Day ${D.number}`, D.over ? 'shift over' : `${clock(D.left)} of the shift left`)] : []),
       line('Your rating', R.ratings.length ? `★ ${R.rating.toFixed(2)} · ${R.ratings.length} rating${R.ratings.length > 1 ? 's' : ''}` : '★ 5.00 · no ratings yet'),
       Object.assign(el('div', `standing ${standing}`, stands)),
+      ...level,
       line('Rides finished', String(T.rides)),
       line('Passengers paid', lari(T.gross)),
       line(`The app kept (${Math.round(COMMISSION * 100)}%)`, lari(T.commission)),

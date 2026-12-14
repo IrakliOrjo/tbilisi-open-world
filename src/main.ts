@@ -25,6 +25,7 @@ import { pictures } from './game/pictures.ts';
 import type { Quality } from './game/quality.ts';
 import { Rides } from './game/rides.ts';
 import { TaxiApp } from './game/taxiApp.ts';
+import { Career } from './game/career.ts';
 import { Day } from './game/day.ts';
 import { Battery } from './game/battery.ts';
 import { Rules } from './game/rules.ts';
@@ -318,8 +319,10 @@ async function start(): Promise<void> {
   if (rides) rides.heard = (what) => { sound.play(what === 'request' ? 'phone-ring' : 'click'); };
   const taxiApp = rides ? new TaxiApp(rides) : null;
   // Step S1.1: the working day: a shift with an end.
-  const day = rides ? new Day(rides, words, money) : null;
-  if (taxiApp) taxiApp.day = day;
+  // Step S3.4: experience and levels.
+  const career = rides ? new Career(rides, words) : null;
+  const day = rides ? new Day(rides, words, money, career) : null;
+  if (taxiApp) { taxiApp.day = day; taxiApp.career = career; }
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
   if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
@@ -464,6 +467,7 @@ async function start(): Promise<void> {
       clearSave();
       rides?.reset();
       talk?.reset();
+      career?.reset();
       begin(freshGame(newGame(spawn, params.has('t') ? atmosphere.hours : 15)), true);
     };
     startEl.hidden = false;
@@ -473,7 +477,7 @@ async function start(): Promise<void> {
   // The key help opens by itself the first time, for a new game.
   const freshGame = (d: SaveData): SaveData => { $('help').hidden = false; return d; };
   const startParam = params.get('start');
-  if (startParam === 'new') { clearSave(); rides?.reset(); talk?.reset(); begin(newGame(spawn, atmosphere.hours), true); }
+  if (startParam === 'new') { clearSave(); rides?.reset(); talk?.reset(); career?.reset(); begin(newGame(spawn, atmosphere.hours), true); }
   else if (startParam === 'continue') { const saved = readSave(); begin(saved ?? newGame(spawn, atmosphere.hours), !saved); }
   else offerStart();
   // The time of day and where the taxi stands change without a payment: looked at every two seconds.
@@ -669,7 +673,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, battery, rules, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, career, battery, rules, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
