@@ -117,8 +117,9 @@ async function start(): Promise<void> {
     if (now - (knockedAt.get(car) ?? -1e9) < 150) return;
     knockedAt.set(car, now);
     const o = car.object.position, at = { x: o.x, y: o.y + 0.5, z: o.z };
-    if (strength < 3) sound.play('car-knock', { at, volume: 0.35 + 0.2 * strength });
-    else sound.play('car-crash', { at, volume: Math.min(1, 0.45 + strength / 12) });
+    // Step S1.7: a bump is a thud (it was a light metal click); a crash has the thud under it.
+    sound.play('car-bump', { at, volume: Math.min(1, 0.5 + 0.17 * strength) });
+    if (strength >= 3) sound.play('car-crash', { at, volume: Math.min(1, 0.45 + strength / 12) });
   };
   /**
    * Step S1.5: what running into another car costs, lari. It goes by how fast the two cars closed when they met
