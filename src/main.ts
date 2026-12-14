@@ -119,6 +119,13 @@ async function start(): Promise<void> {
     else sound.play('car-crash', { at, volume: Math.min(1, 0.45 + strength / 12) });
   };
   Vehicle.heard.burst = (car) => sound.play('tyre-burst', { at: car.object.position });
+  // A driver whose car is run into leans on the horn a moment after (wired below, once the streets have their people).
+  const angryHorn = (car: Vehicle): void => {
+    setTimeout(() => {
+      const o = car.object.position, horn = sound.loop(car.handling.mass >= 3000 ? 'horn-low' : 'horn', { volume: 0.5, at: { x: o.x, y: o.y + 0.8, z: o.z } });
+      if (horn) setTimeout(() => horn.stop(0.08), 500 + Math.random() * 900);
+    }, 350 + Math.random() * 400);
+  };
   let ringing: Playing | null = null;
   words.speak = (voice, phone) => sound.speak(voice, phone);
   words.onEvent = (e) => {
@@ -185,6 +192,7 @@ async function start(): Promise<void> {
   /** What the population is given: what the address asks for, thinned by the quality (it reads these as it goes, so they can change in play). */
   const amounts = { traffic: asked.traffic * look.crowd, people: asked.people * look.crowd, dogs: asked.dogs * look.crowd };
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, amounts) : null;
+  if (population) population.onRam = (car, parked) => { if (!parked) angryHorn(car); };
   /** The real cars there are (the one driven and those left about), for the smoke. */
   const realCars = (): Vehicle[] => (driving.car ? [driving.car, ...driving.left] : driving.left);
   const smoke = new Smoke(scene);

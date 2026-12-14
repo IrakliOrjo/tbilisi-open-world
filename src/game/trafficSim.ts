@@ -87,6 +87,8 @@ const RUN_OUT = 250;
 const PASS_ROOM = 4, PASS_SWING = 1.2;
 /** A driver getting away from gunfire (step 8.7): how far over the limit, how much harder on the accelerator, and for how many seconds. */
 const FLEE_SPEED = 1.4, FLEE_PULL = 1.8, FLEE_TIME = 12;
+/** A car going back into the traffic (rejoin): no farther than this from the middle of a lane, m; pointing along it at least this much (the cosine of the angle); this much lane clear of other cars each way, m. */
+const REJOIN = { aside: 1.6, along: 0.93, room: 6.5 };
 
 export class Car {
   id = 0;
@@ -293,6 +295,47 @@ export class TrafficSim {
     car.keen = 0.82 + this.random() * 0.26;
     return this.add(car, lane, s);
   }
+
+  /**
+   * A car that was knocked out of the traffic and has come to rest (map x and y, height, heading) goes back into it,
+   * standing: on the lane it stands in, if it is near the middle of one and points along it, and nothing is on top
+   * of it. Null when it cannot.
+   */
+  rejoin(x: number, y: number, z: number, heading: number, body: number, paint: number, plate: number): Car | null {
+    const nav = this.nav, L = nav.lanes;
+    if (!this.marks) {
+      this.marks = new Map();
+      for (let l = 0; l < L.count; l++) {
+        if (this.boxed(l)) continue;
+        for (let s = 0; s <= L.length[l]; s += 1.5) {
+          const p = L.at(l, s, this.spot), key = `${Math.floor(p.x / 8)},${Math.floor(p.y / 8)}`;
+          let list = this.marks.get(key);
+          if (!list) this.marks.set(key, (list = []));
+          list.push(p.x, p.y, p.z, p.dx, p.dy, l, s);
+        }
+      }
+    }
+    const sin = Math.sin(heading), cos = Math.cos(heading);
+    let best = REJOIN.aside, lane = -1, at = 0;
+    for (let a = Math.floor(x / 8) - 1; a <= Math.floor(x / 8) + 1; a++) for (let b = Math.floor(y / 8) - 1; b <= Math.floor(y / 8) + 1; b++) {
+      const list = this.marks.get(`${a},${b}`);
+      if (list) for (let i = 0; i < list.length; i += 7) {
+        const d = Math.hypot(list[i] - x, list[i + 1] - y);
+        if (d < best && Math.abs(list[i + 2] - z) < 3 && list[i + 3] * sin + list[i + 4] * cos > REJOIN.along) { best = d; lane = list[i + 5]; at = list[i + 6]; }
+      }
+    }
+    if (lane < 0 || !this.free(lane, at, REJOIN.room)) return null;
+    const car = new Car();
+    car.body = body;
+    car.paint = paint;
+    car.plate = plate;
+    car.keen = 0.9;
+    this.add(car, lane, at);
+    car.v = 0;
+    return car;
+  }
+  private marks: Map<string, number[]> | null = null;
+  private readonly spot: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
 
   /**
    * Puts a bus on its line, `at` metres from the start of it. `paint` is its

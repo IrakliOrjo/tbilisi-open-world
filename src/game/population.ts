@@ -58,7 +58,9 @@ const SOLID = 10, SOLID_RANGE = 45;
 /** Cars and people this near have their height taken from the real ground under them. */
 const GROUNDED = 60;
 /** The player's car makes a car of the traffic real when it is closing on it faster than this, m/s (a nudge in a queue does not). */
-const RAM = 2.5;
+const RAM = 1.5;
+/** A car that was run into drives on after standing this long, s; one that cannot (off its lane, across it) is given up on after this long. */
+const STRUCK = { stand: 4, giveUp: 45 };
 /** A traffic car slower than this can be taken, m/s. */
 const TAKE_SPEED = 2;
 /** How high above the road a car's headlamps are, metres. */
@@ -115,6 +117,16 @@ export class Population {
    * nothing is driving past the door. `at` is the time it was hit; `from` is what the driver runs from (map x, y; the player when null).
    */
   private readonly shaken: { car: Vehicle; at: number; from: [number, number] | null }[] = [];
+  /**
+   * Cars of the traffic that were run into, their drivers still at the wheel: when it was hit, since when it has
+   * stood (-1: still moving), when to try next to put it back in the traffic, and what it looks like.
+   */
+  private readonly struck: { car: Vehicle; at: number; still: number; next: number; body: number; paint: number; plate: number }[] = [];
+  /** Told when a car is run into: the real car it has become, and whether it was parked (nobody in it). */
+  onRam: ((car: Vehicle, parked: boolean) => void) | null = null;
+  /** For the checks: parked cars shoved out of their places, and struck cars that drove on. */
+  shoved = 0;
+  rejoined = 0;
   private readonly spot = new THREE.Vector3();
   private readonly world: World;
   private readonly physics: Physics;
@@ -378,34 +390,63 @@ export class Population {
   /**
    * The player's car, or a real car that has been sent rolling, is about to run into a car of the traffic: that
    * car is made real a moment before they touch, so the two meet as two real cars and both are thrown about.
+   * The same for a parked car, which till then is a box that cannot be moved, and for a real car that has come to
+   * rest and been fixed where it stands: each is let go, so that it is shoved as a standing car is.
    */
   private rams(): void {
     const d = this.driving, movers: Vehicle[] = [];
     if (d.car && d.stage === 'driving') movers.push(d.car);
     for (const v of d.left) if (v.moving && !v.body.isSleeping()) movers.push(v);
     if (!movers.length) return;
+    /** Is the mover about to meet a car standing or moving at (x, z), with that heading, size and speed? */
+    const meets = (m: Vehicle, x: number, y: number, z: number, heading: number, halfLength: number, halfWidth: number, vx: number, vz: number): boolean => {
+      const o = m.object.position, lv = m.body.linvel();
+      if (Math.hypot(lv.x, lv.z) < RAM || Math.abs(y - o.y) > 2.5) return false;
+      const dx = x - o.x, dz = z - o.z, far = Math.hypot(dx, dz);
+      if (far > halfLength + m.shape.halfLength + 4 || far < 1e-3) return false;
+      const closing = ((lv.x - vx) * dx + (lv.z - vz) * dz) / far;
+      if (closing < RAM) return false;
+      // How far apart the two outlines are: the nearest any corner of one comes to the other.
+      const h = m.heading;
+      let apart = Infinity;
+      for (const [cx, cz] of corners(x, z, heading, halfLength, halfWidth)) apart = Math.min(apart, gap(cx, cz, o.x, o.z, h, m.shape.halfWidth, m.shape.halfLength));
+      for (const [cx, cz] of corners(o.x, o.z, h, m.shape.halfLength, m.shape.halfWidth)) apart = Math.min(apart, gap(cx, cz, x, z, heading, halfWidth, halfLength));
+      return apart <= 0.25 + closing * 0.12;
+    };
     for (const s of this.solids) {
       const car = s.car;
       if (!car || !CAR_SHAPES[car.body]) continue;
-      const cvx = Math.sin(car.heading) * car.v, cvz = -Math.cos(car.heading) * car.v, cz = -car.y;
+      const cvx = Math.sin(car.heading) * car.v, cvz = -Math.cos(car.heading) * car.v;
       for (const m of movers) {
-        const o = m.object.position, lv = m.body.linvel();
-        if (Math.hypot(lv.x, lv.z) < 1.5 || Math.abs(car.z - o.y) > 2.5) continue;
-        const dx = car.x - o.x, dz = cz - o.z, far = Math.hypot(dx, dz);
-        if (far > car.halfLength + m.shape.halfLength + 4 || far < 1e-3) continue;
-        const closing = ((lv.x - cvx) * dx + (lv.z - cvz) * dz) / far;
-        if (closing < RAM) continue;
-        // How far apart the two outlines are: the nearest any corner of one comes to the other.
-        const h = m.heading;
-        let apart = Infinity;
-        for (const [x, z] of corners(car.x, cz, car.heading, car.halfLength, car.halfWidth)) apart = Math.min(apart, gap(x, z, o.x, o.z, h, m.shape.halfWidth, m.shape.halfLength));
-        for (const [x, z] of corners(o.x, o.z, h, m.shape.halfLength, m.shape.halfWidth)) apart = Math.min(apart, gap(x, z, car.x, cz, car.heading, car.halfWidth, car.halfLength));
-        if (apart > 0.25 + closing * 0.12) continue;
+        if (!meets(m, car.x, car.z, -car.y, car.heading, car.halfLength, car.halfWidth, cvx, cvz)) continue;
+        const livery = { body: car.body, paint: car.paint, plate: car.plate };
         const real = this.makeReal(car);
-        if (real) this.shaken.push({ car: real, at: this.time, from: null });
+        // (Its driver stays at the wheel, and drives on when the car has stood a while: see `afterwards`.)
+        if (real) { this.struck.push({ car: real, at: this.time, still: -1, next: 0, ...livery }); this.onRam?.(real, false); }
         break;
       }
     }
+    // A real car fixed where it came to rest.
+    for (const v of d.left) {
+      if (v.moving || v.pilot) continue;
+      const o = v.object.position;
+      if (this.world.groundState(o.x, o.z) !== 'ready') continue;
+      if (movers.some((m) => m !== v && meets(m, o.x, o.y, o.z, v.heading, v.shape.halfLength, v.shape.halfWidth, 0, 0))) v.setMoving(true);
+    }
+    // The parked car in the way of the car at the wheel.
+    const m = movers[0];
+    if (m !== d.car) return;
+    const o = m.object.position, lv = m.body.linvel(), fast = Math.hypot(lv.x, lv.z);
+    if (fast < RAM) return;
+    const cars = this.world.life.cars, ahead = m.shape.halfLength + 1.2;
+    const parked = cars.nearest(o.x + (lv.x / fast) * ahead, o.z + (lv.z / fast) * ahead, 4.5), shape = parked ? CAR_SHAPES[parked.body] : null;
+    if (!parked || !shape || !meets(m, parked.x, parked.ground, -parked.y, parked.heading, shape.halfLength, shape.halfWidth, 0, 0)) return;
+    this.world.life.takeCar(parked);
+    const real = new Vehicle(this.physics, cars.makeLive(parked.body, parked.paint, parked.plate), shape, parked.body, parked.x, parked.ground + 0.02, -parked.y, parked.heading, parked.pitch);
+    real.abandoned = true;
+    d.adopt(real);
+    this.shoved++;
+    this.onRam?.(real, true);
   }
 
   /**
@@ -414,6 +455,21 @@ export class Population {
    */
   private afterwards(hidden: (x: number, y: number) => boolean, px: number, py: number): void {
     const d = this.driving;
+    // A car that was run into: once it has stood a few seconds its driver drives on, if it stands in a lane and
+    // more or less along it. One knocked across the road or onto its side stays where it is.
+    for (let i = this.struck.length - 1; i >= 0; i--) {
+      const q = this.struck[i], car = q.car;
+      if (!d.left.includes(car) || !car.abandoned || car.upright < 0.9 || this.time - q.at > STRUCK.giveUp) { this.struck.splice(i, 1); continue; }
+      if (car.moving && Math.abs(car.speed) > 0.3) { q.still = -1; continue; }
+      if (q.still < 0) q.still = this.time;
+      if (this.time - q.still < STRUCK.stand || this.time < q.next) continue;
+      q.next = this.time + 1;
+      const o = car.object.position;
+      if (!this.traffic?.rejoin(o.x, -o.z, o.y, car.heading, q.body, q.paint, q.plate)) continue;
+      d.discard(car);
+      this.struck.splice(i, 1);
+      this.rejoined++;
+    }
     for (let i = this.shaken.length - 1; i >= 0; i--) {
       const { car, at, from } = this.shaken[i];
       const gone = !d.left.includes(car);
@@ -425,7 +481,7 @@ export class Population {
     }
     for (let i = d.left.length - 1; i >= 0; i--) {
       const car = d.left[i], o = car.object.position, far = Math.hypot(o.x - px, o.z + py);
-      if (car.abandoned && (far > 165 || (far > 60 && hidden(o.x, -o.z))) && !this.shaken.some((q) => q.car === car)) d.discard(car);
+      if (car.abandoned && (far > 165 || (far > 60 && hidden(o.x, -o.z))) && !this.shaken.some((q) => q.car === car) && !this.struck.some((q) => q.car === car)) d.discard(car);
       // A real car is five things to draw, and each is drawn again for every shadow picture: further off, its wheels
       // and then its body stop casting shadows (found in step 8.11: twelve such cars nearly doubled the drawing work).
       const parts = car.parts as CarParts, wheels = far < 22, body = far < 55;
