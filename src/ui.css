@@ -243,3 +243,4 @@ body.scene #day { visibility: hidden; }
 #day .review .stars { color: #c58a00; }
 #day .review.low .stars { color: #c0483c; }
 #day .review .label { font-size: 12px; opacity: 0.75; }
+#day .warn { margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: rgba(192, 72, 60, 0.12); color: #a33a30; font-size: 13px; line-height: 1.4; }

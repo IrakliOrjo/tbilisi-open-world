@@ -20,9 +20,12 @@ export interface SaveData {
   day?: DayState;
 }
 
-/** What a new game starts with: 200 ₾ and no debt. */
+/** Step S1.3: what the driver has in their pocket on the first day, lari: a few days of the lease, not more. */
+export const START_MONEY = 20;
+
+/** What a new game starts with: a little money and no debt. */
 export function newGame(at: SaveData['at'], hours: number): SaveData {
-  return { version: VERSION, savedAt: new Date().toISOString(), money: 200, debt: 0, hours, at };
+  return { version: VERSION, savedAt: new Date().toISOString(), money: START_MONEY, debt: 0, hours, at };
 }
 
 export function readSave(): SaveData | null {

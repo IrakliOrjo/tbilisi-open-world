@@ -31,7 +31,7 @@ import { STORIES } from './game/stories/index.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
 import { CAR_PAINTS, CAR_SHAPES } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
-import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
+import { START_MONEY, clearSave, newGame, readSave, writeSave } from './game/save.ts';
 import type { SaveData } from './game/save.ts';
 import { Actions, BOMBORA, PLACES, placeNamed } from './game/spots.ts';
 import { FOLLOW } from './game/strays.ts';
@@ -368,6 +368,13 @@ async function start(): Promise<void> {
   };
   money.onChange = keep;
   if (day) day.onChange = keep;
+  // Step S1.3: the car was taken back: the driver starts again on the avenue with the first day's money and a sound car.
+  if (day) day.onRestart = () => {
+    money.restore(START_MONEY, 0);
+    taxi?.repair();
+    place(spawn.x, spawn.y, spawn.heading);
+    taxiAt = { x: spawn.x, y: spawn.y, heading: spawn.heading, kerb: true };
+  };
   /** Starts play from saved data (or a new game). */
   const begin = (d: SaveData, kerb = false): void => {
     progress = d;
