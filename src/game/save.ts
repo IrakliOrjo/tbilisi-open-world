@@ -1,5 +1,7 @@
 // What the game keeps in the browser between visits: money, the debt, the time
-// of day and where the taxi stands. It is written whenever any of them changes.
+// of day, the working day and where the taxi stands. It is written whenever any of them changes.
+
+import type { DayState } from './day.ts';
 
 const KEY = 'taxi.save';
 const VERSION = 1;
@@ -14,6 +16,8 @@ export interface SaveData {
   hours: number;
   /** Where Continue puts the taxi, map metres, and what the place is called. */
   at: { x: number; y: number; heading: number; name: string };
+  /** Step S1.1: which working day it is and how much of it is left (a save from before has none: day 1 begins). */
+  day?: DayState;
 }
 
 /** What a new game starts with: 200 ₾ and no debt. */

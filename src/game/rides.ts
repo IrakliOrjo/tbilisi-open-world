@@ -136,6 +136,8 @@ export class Rides {
   wait = NEXT[0];
   /** Step T3.1: online, requests come in; offline, none do (a ride under way still goes on). O switches. */
   online = true;
+  /** Step S1.1: the shift is over (day.ts): no requests come, whatever the switch says. A ride under way still goes on. */
+  closed = false;
   /** Rides the driver cancelled after taking them. */
   cancelled = 0;
   /** Step T3.4: the last rides, newest first, and the sums of all of them, lari and metres. */
@@ -219,7 +221,10 @@ export class Rides {
     this.driving.hold = false;
     const o = taxi.object.position;
     if (this.stage === 'free') {
-      if (this.online && atWheel && !this.looking && (this.wait -= dt) <= 0) this.offer(o.x, -o.z, taxi.heading);
+      if (this.online && !this.closed && atWheel && !this.looking && (this.wait -= dt) <= 0) this.offer(o.x, -o.z, taxi.heading);
+    } else if (this.stage === 'request' && this.request && this.closed) {
+      // The shift ended with the card up: it is nobody's fault.
+      if (!this.looking) this.dismiss();
     } else if (this.stage === 'request' && this.request) {
       // Unanswered, or the driver has got out: it goes to somebody else.
       if ((this.request.left -= dt) <= 0 || !atWheel) { this.missed++; this.dismiss(); this.keep(); }

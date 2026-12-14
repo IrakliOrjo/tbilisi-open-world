@@ -25,6 +25,7 @@ import { pictures } from './game/pictures.ts';
 import type { Quality } from './game/quality.ts';
 import { Rides } from './game/rides.ts';
 import { TaxiApp } from './game/taxiApp.ts';
+import { Day } from './game/day.ts';
 import { Talk } from './game/talk.ts';
 import { STORIES } from './game/stories/index.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
@@ -276,6 +277,9 @@ async function start(): Promise<void> {
   }, markers, words, money, driving, () => taxi) : null;
   if (rides) rides.heard = (what) => { sound.play(what === 'request' ? 'phone-ring' : 'click'); };
   const taxiApp = rides ? new TaxiApp(rides) : null;
+  // Step S1.1: the working day: a shift with an end.
+  const day = rides ? new Day(rides, words) : null;
+  if (taxiApp) taxiApp.day = day;
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
   if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
@@ -351,6 +355,7 @@ async function start(): Promise<void> {
     progress.money = money.value;
     progress.debt = money.debt;
     progress.hours = Math.round(atmosphere.hours * 100) / 100;
+    if (day) progress.day = day.state;
     // Continue puts the taxi where it stands now.
     if (taxi && !taxiAt) {
       const o = taxi.object.position;
@@ -362,10 +367,12 @@ async function start(): Promise<void> {
     writeSave(progress);
   };
   money.onChange = keep;
+  if (day) day.onChange = keep;
   /** Starts play from saved data (or a new game). */
   const begin = (d: SaveData, kerb = false): void => {
     progress = d;
     money.restore(d.money, d.debt);
+    day?.restore(d.day);
     if (!params.has('t')) atmosphere.setTime(d.hours);
     const at = params.has('x') && params.has('y') ? { x: Number(params.get('x')), y: Number(params.get('y')), heading: Number(params.get('h') ?? 0) } : d.at;
     place(at.x, at.y, at.heading);
@@ -503,6 +510,8 @@ async function start(): Promise<void> {
     if (words.key(e)) { e.preventDefault(); return; }
     // The shop's list takes E, Esc and the number keys while it is open.
     if (shop.key(e)) { e.preventDefault(); return; }
+    // The day's screen waits for Enter and lets nothing else through.
+    if (day?.key(e)) { e.preventDefault(); return; }
     if (e.code === 'KeyE' && !e.repeat) {
       const a = actions.at(character.position.x, -character.position.z, driving.stage === 'driving');
       if (a && (driving.stage === 'foot' || (a.inCar && driving.stage === 'driving'))) { shopAt.copy(character.position); a.act(); }
@@ -595,7 +604,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -611,7 +620,7 @@ async function start(): Promise<void> {
     input.jump = held.has('Space') || auto.jump;
     // At the start screen, or with a list open: nothing the player presses does anything.
     if (shop.isOpen && character.position.distanceTo(shopAt) > 9) shop.close();
-    if (!playing || shop.isOpen || words.choosing) { input.forward = input.right = 0; input.run = input.jump = false; }
+    if (!playing || shop.isOpen || words.choosing || day?.showing) { input.forward = input.right = 0; input.run = input.jump = false; }
     follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
     const p = character.position;
@@ -627,6 +636,9 @@ async function start(): Promise<void> {
     sculptures.update();
     leash();
     rides?.update(dt);
+    if (playing) day?.update(dt);
+    // With the day's screen up the taxi stands.
+    if (day?.showing) driving.hold = true;
     taxiApp?.update(playing && hudVisible);
     talk?.update(dt);
     driving.update(dt, input, follow.heading);
