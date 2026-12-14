@@ -228,6 +228,12 @@ body.scene #request, body.scene #leash-note { visibility: hidden; }
 #app .level { margin-bottom: 4px; }
 #app .level .bar { clear: both; height: 5px; margin: 3px 0 5px; border-radius: 3px; background: rgba(0, 0, 0, 0.12); overflow: hidden; }
 #app .level .bar div { height: 100%; background: #4f8fe8; }
+/* Step S3.5: the perks taken, and the ones to choose from. */
+#app .level .perks { font-size: 12px; opacity: 0.8; line-height: 1.35; margin-bottom: 4px; }
+#app .level .choose { font-size: 12px; font-weight: 700; color: #2f6fd0; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px; }
+#app .level .perk { font-weight: 600; margin-top: 3px; }
+#app .level .perk .what { font-size: 12px; font-weight: 400; opacity: 0.75; line-height: 1.3; padding-left: 24px; }
+#request .to.hidden { opacity: 0.65; font-style: italic; }
 /* Step S3.3: where the driver stands with the app; and a top driver's Comfort request. */
 #app .standing { clear: both; font-size: 12px; opacity: 0.8; margin: 0 0 4px; line-height: 1.3; }
 #app .standing.top { color: #2e9e52; opacity: 1; font-weight: 600; }

@@ -11,7 +11,7 @@
 import type { Career } from './career.ts';
 import { lari } from './money.ts';
 import type { Money } from './money.ts';
-import { COMMISSION, STANDING } from './rides.ts';
+import { STANDING } from './rides.ts';
 import type { Rides, Trip } from './rides.ts';
 import type { Words } from './words.ts';
 
@@ -264,7 +264,7 @@ export class Day {
     const el = (cls: string, text: string, tag = 'div'): HTMLElement => Object.assign(document.createElement(tag), { className: cls, textContent: text });
     const line = (label: string, value: string, cls = 'line'): HTMLElement => { const d = el(cls, label); d.append(el('side', value, 'span')); return d; };
     const S = this.sums, R = this.rides, rows: HTMLElement[] = [el('head', `Day ${this.number} is over`)];
-    rows.push(line('Rides finished', String(S.rides)), line('Passengers paid', lari(S.gross)), line(`The app kept (${Math.round(COMMISSION * 100)}%)`, `−${lari(S.commission)}`));
+    rows.push(line('Rides finished', String(S.rides)), line('Passengers paid', lari(S.gross)), line(`The app kept (${S.gross > 0 ? Math.round((S.commission / S.gross) * 100) : Math.round(R.terms.commission * 100)}%)`, `−${lari(S.commission)}`));
     if (S.tips) rows.push(line('Tips', `+${lari(S.tips)}`));
     if (S.fees > 0.005) rows.push(line('Paid by the app for waiting', `+${lari(S.fees)}`));
     rows.push(line('You earned', lari(S.earned)));

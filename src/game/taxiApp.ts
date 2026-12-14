@@ -5,7 +5,8 @@ import { clock } from './day.ts';
 import type { Career } from './career.ts';
 import type { Day } from './day.ts';
 import { lari } from './money.ts';
-import { ACCEPT, COMMISSION, STANDING } from './rides.ts';
+import { PERKS } from './career.ts';
+import { ACCEPT, STANDING } from './rides.ts';
 import type { Rides } from './rides.ts';
 
 /** The app has no name yet (the user will choose one). */
@@ -37,6 +38,9 @@ export class TaxiApp {
   key(e: KeyboardEvent): boolean {
     // Step S1.6: with the screen open and the money there, B buys the car.
     if (e.code === 'KeyB' && !e.repeat && this.open && this.day?.goal.can) { this.day.buy(); this.shown = -1; return true; }
+    // Step S3.5: with the screen open and a point to spend, the number keys choose a perk.
+    const n = /^Digit([1-9])$/.exec(e.code), choice = n && this.open && !e.repeat ? this.career?.choices[Number(n[1]) - 1] : undefined;
+    if (choice) { this.career!.choose(choice.id); this.shown = -1; return true; }
     if (e.code !== 'KeyT' || e.repeat) return false;
     this.screen.hidden = !this.screen.hidden;
     this.shown = -1;
@@ -97,6 +101,19 @@ export class TaxiApp {
       const P = C.progress, box = el('div', 'level'), bar = el('div', 'bar');
       bar.append(Object.assign(el('div', ''), { style: `width: ${Math.round((P.have / P.of) * 100)}%` }));
       box.append(line(`Level ${C.level}`, `${P.have} of ${P.of} XP`), bar);
+      // Step S3.5: the perks taken, and those to choose from while there is a point to spend.
+      const have = PERKS.filter((p) => C.perks[p.id] > 0);
+      if (have.length) box.append(el('div', 'perks', `Perks: ${have.map((p) => p.what(C.perks[p.id])).join('; ')}.`));
+      const choices = C.choices;
+      if (choices.length) {
+        box.append(el('div', 'choose', `Choose a perk (${C.points} to choose)`));
+        choices.forEach((p, i) => {
+          const row = el('div', 'perk', ` ${p.name}`);
+          row.prepend(el('kbd', '', String(i + 1)));
+          row.append(el('div', 'what', p.what(C.perks[p.id] + 1)));
+          box.append(row);
+        });
+      }
       level.push(box);
     }
     this.screen.replaceChildren(
@@ -107,7 +124,7 @@ export class TaxiApp {
       ...level,
       line('Rides finished', String(T.rides)),
       line('Passengers paid', lari(T.gross)),
-      line(`The app kept (${Math.round(COMMISSION * 100)}%)`, lari(T.commission)),
+      line(`The app kept (now ${Math.round(R.terms.commission * 100)}%)`, lari(T.commission)),
       line('Tips', lari(T.tips ?? 0)),
       line('You earned', lari(T.net)),
       ...goal,

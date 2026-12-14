@@ -336,7 +336,7 @@ export class Rides {
       if (!who.riding) {
         if (this.paying) {
           // The app keeps its share of the fare.
-          const fare = this.fare, commission = Math.round(fare * COMMISSION * 10) / 10, net = Math.round((fare - commission) * 10) / 10;
+          const fare = this.fare, commission = Math.round(fare * this.terms.commission * 10) / 10, net = Math.round((fare - commission) * 10) / 10;
           this.money.pay(net, 'Fare');
           this.paid++;
           this.record('paid', fare, net, commission);
@@ -396,7 +396,8 @@ export class Rides {
     // Step S3.3: a top driver's request may be a Comfort one, which is a longer ride (the first tries look for one that long).
     const wanted = this.forceComfort ?? (this.standing === 'top' && Math.random() < COMFORT.share);
     for (let tries = 0; tries < 16 && !destination; tries++) {
-      const least = wanted && tries < 10 ? COMFORT.least : TRIP[0];
+      // (Step S3.5: and the Longer rides perk raises the least for everybody's.)
+      const least = tries < 10 ? Math.max(wanted ? COMFORT.least : 0, TRIP[0] + this.terms.longer) : TRIP[0];
       const at = this.kerbside(pickup.x, pickup.y, least * 0.7, TRIP[1] * 0.8);
       if (!at || at.street === pickup.street) continue;
       const way = R.find(pickup.laneX, pickup.laneY, at.laneX, at.laneY, true, pickup.heading);
@@ -488,6 +489,11 @@ export class Rides {
 
   /** Step S3.4: set by the career: told of a paid ride once it is rated, it answers with the experience the ride gave. */
   earned: ((trip: Trip) => number) | null = null;
+  /**
+   * Step S3.5: the terms the driver has earned with their level (career.ts): whether a request shows where it goes,
+   * the share of a fare the app keeps, how much longer the shortest ride is (m), and what tips are multiplied by.
+   */
+  terms = { sees: false, commission: COMMISSION, longer: 0, tips: 1 };
   /** For the checks: the next requests are Comfort ones (true), or none is (false). */
   forceComfort: boolean | null = null;
   /** Step S3.3: whether each of the last requests was taken, newest first; the share taken (null while there are too few to judge). */
@@ -511,7 +517,7 @@ export class Rides {
 
   /** What a tip is multiplied by. */
   get tipRate(): number {
-    return this.standing === 'top' ? COMFORT.tips : 1;
+    return (this.standing === 'top' ? COMFORT.tips : 1) * this.terms.tips;
   }
 
   /** The standing was `was` before something changed: the app says what is different now. */
@@ -780,8 +786,10 @@ export class Rides {
           row('head', q.comfort ? 'Comfort request' : 'Ride request', side(`${left} s`)),
           row('who', q.name, side(`★ ${q.rating.toFixed(1)} · ${q.known ? 'rode with you before' : `${q.rides} rides`}`)),
           row('from', `From ${q.pickup.street}`, side(far(q.away))),
-          row('to', `To ${q.destination.street}`, side(far(q.trip))),
-          row('pay', `About ${lari(q.estimate)}`, ...(q.comfort ? [side(`Comfort +${Math.round((COMFORT.rate - 1) * 100)}%`)] : [])),
+          // Step S3.5: where the ride goes and what it pays show only to a driver who has that perk.
+          ...(this.terms.sees
+            ? [row('to', `To ${q.destination.street}`, side(far(q.trip))), row('pay', `About ${lari(q.estimate)}`, ...(q.comfort ? [side(`Comfort +${Math.round((COMFORT.rate - 1) * 100)}%`)] : []))]
+            : [row('to hidden', 'Destination shown at pickup'), ...(q.comfort ? [row('pay', `Comfort +${Math.round((COMFORT.rate - 1) * 100)}%`)] : [])]),
           row('keys', kbd('Y'), ' accept ', kbd('X'), ' decline'),
         );
       }
