@@ -24,7 +24,7 @@ export class Money {
   /** Called after every change, e.g. to save. */
   onChange: (() => void) | null = null;
   /** Told of each payment, in (positive) or out (negative), for its sound (Phase S). */
-  onMoved: ((amount: number) => void) | null = null;
+  onMoved: ((amount: number, why: string) => void) | null = null;
 
   private readonly sumEl: HTMLElement;
   private readonly debtEl: HTMLElement;
@@ -55,6 +55,33 @@ export class Money {
     return true;
   }
 
+  /**
+   * Step S1: something that must be paid whether the money is there or not (the lease, the other driver's damage):
+   * it is taken from what the player has, and what is missing becomes debt. Returns how much became debt.
+   */
+  charge(amount: number, why: string): number {
+    if (amount <= 0) return 0;
+    const paid = Math.min(this.value, amount), owed = Math.round((amount - paid) * 100) / 100;
+    this.value = Math.round((this.value - paid) * 100) / 100;
+    this.debt = Math.round((this.debt + owed) * 100) / 100;
+    this.shown = '';
+    this.record(-amount, owed > 0 ? `${why} (${lari(owed)} owed)` : why, why);
+    return owed;
+  }
+
+  /** Pays off as much of the debt as the money allows. Returns what was paid. */
+  settle(why: string): number {
+    const paid = Math.min(this.value, this.debt);
+    if (paid <= 0) return 0;
+    this.value = Math.round((this.value - paid) * 100) / 100;
+    this.debt = Math.round((this.debt - paid) * 100) / 100;
+    this.shown = '';
+    this.note(`−${lari(paid)}`, why, 'lost');
+    this.show();
+    this.onChange?.();
+    return paid;
+  }
+
   /** Sets what the player owes, with a note of why when it changes. */
   owe(debt: number, why = ''): void {
     if (debt === this.debt) return;
@@ -72,9 +99,9 @@ export class Money {
     this.show();
   }
 
-  private record(amount: number, why: string): void {
+  private record(amount: number, why: string, kind = why): void {
     this.history.push({ amount, why });
-    this.onMoved?.(amount);
+    this.onMoved?.(amount, kind);
     this.note(`${amount > 0 ? '+' : '−'}${lari(Math.abs(amount))}`, why, amount > 0 ? 'got' : 'lost');
     this.show();
     this.onChange?.();

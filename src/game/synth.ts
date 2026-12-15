@@ -187,6 +187,14 @@ export function click(): Float32Array {
     .level();
 }
 
+/** Phase S2: caught by a camera: a shutter, two quick clicks. */
+export function shutter(): Float32Array {
+  return new Track(0.16)
+    .noise(0, { length: 0.012, centre: 4200, q: 1.5, decay: 0.006, gain: 2.5 })
+    .noise(0.07, { length: 0.016, centre: 2600, q: 1.5, decay: 0.008, gain: 2 })
+    .level();
+}
+
 /** Refused (not enough money, not allowed): two short low buzzes. */
 export function refuse(): Float32Array {
   return new Track(0.25)
@@ -444,6 +452,15 @@ export function tyreRoll(seed = 1): Float32Array {
   return peakTo(loopify(d, n));
 }
 
+/** Step S4.3: rain falling on the street, three seconds going round: a wide hiss with a little body under it. */
+export function rain(seed = 7): Float32Array {
+  const n = 3 * RATE, fade = Math.round(0.4 * RATE), d = new Float32Array(n + fade), r = random(seed);
+  const body = bandpass(700, 0.5), hiss = bandpass(2600, 0.5), air = bandpass(6500, 0.6);
+  for (let i = 0; i < d.length; i++) { const x = r() * 2 - 1; d[i] = body(x) * 0.3 + hiss(x) * 0.7 + air(x) * 0.5; }
+  settle(d);
+  return peakTo(loopify(d, n));
+}
+
 /** A flat tyre slapping the road, five times a second (played faster or slower with the wheel). */
 export function tyreFlap(seed = 1): Float32Array {
   const t = new Track(1), r = random(seed);
@@ -515,6 +532,24 @@ export function engineCough(seed = 1): Float32Array {
   t.tone(0, 70 + r() * 15, { length: 0.08, partials: [[1, 1], [2.3, 0.4, 2]], attack: 0.001, decay: 0.035, release: 0.04, gain: 1 });
   t.noise(0, { length: 0.08, centre: 600, q: 0.7, decay: 0.02, gain: 1.4, seed });
   t.noise(0.1 + r() * 0.04, { length: 0.05, centre: 900, q: 0.8, decay: 0.012, gain: 0.5, seed: seed + 1 });
+  return t.level();
+}
+
+/**
+ * Step S1.7: a car bumping into something: the dull thud of a bumper and a body panel taking it, a short crunch of
+ * plastic, and a piece of trim rattling after. Low and soft-edged: nothing of a click in it.
+ */
+export function bump(seed = 1): Float32Array {
+  const t = new Track(0.55), r = random(seed);
+  // The weight of the car: a low thump, with enough above it to be heard on small speakers.
+  t.tone(0, 82 + r() * 16, { length: 0.16, partials: [[1, 1], [1.62, 0.7, 1.5], [2.45, 0.5, 2], [3.4, 0.3, 2.6], [4.7, 0.15, 3.2]], attack: 0.004, decay: 0.06, release: 0.08, gain: 0.7 });
+  // The panel: a hollow knock in the low middle.
+  t.noise(0, { length: 0.12, centre: 300 + r() * 80, q: 1, attack: 0.002, decay: 0.04, gain: 4.5, seed });
+  // Plastic giving: a short crunch that falls in pitch.
+  t.noise(0.004, { length: 0.08, centre: 1100 + r() * 250, to: 480, q: 0.7, attack: 0.002, decay: 0.025, gain: 2.2, seed: seed + 1 });
+  // Something loose inside settles.
+  t.noise(0.07 + r() * 0.02, { length: 0.03, centre: 1300 + r() * 300, q: 1.4, attack: 0.002, decay: 0.01, gain: 0.5, seed: seed + 2 });
+  t.noise(0.13 + r() * 0.03, { length: 0.03, centre: 1000 + r() * 300, q: 1.4, attack: 0.002, decay: 0.01, gain: 0.3, seed: seed + 3 });
   return t.level();
 }
 

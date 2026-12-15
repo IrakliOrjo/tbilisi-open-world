@@ -166,8 +166,12 @@ export class Vehicle {
   braking = false;
   /** Step 11.4: what shape the car is in, from 1 (sound) to 0 (the engine has died). */
   condition = 1;
+  /** Step S1.4: nothing to drive it with (an empty battery): the motor gives no push, the brakes and the wheel still work. */
+  noPower = false;
   /** Which tyres are flat: front left, front right, back left, back right. */
   readonly flat = [false, false, false, false];
+  /** Step S4.3: how much of their grip the tyres keep on the road as it is now: 1 dry, less in the rain. */
+  wet = 1;
   /** Step 15.2: a car of a mission; it is never cleared away with the cars left standing. */
   story = false;
   /** Step 15.2: what a mission has made wrong with it. */
@@ -280,7 +284,9 @@ export class Vehicle {
     this.throttle = input ? Math.max(-1, Math.min(1, input.throttle)) : 0;
     this.handbraking = !!input?.handbrake;
     if (input) {
-      const t = Math.max(-1, Math.min(1, input.throttle));
+      let t = Math.max(-1, Math.min(1, input.throttle));
+      // With nothing to drive it the pedals can only brake: the car slows as with the pedal let go, and stands.
+      if (this.noPower) t = speed > 0.6 ? Math.min(0, t) : speed < -0.6 ? Math.max(0, t) : 0;
       handbrake = input.handbrake;
       if (t > 0) {
         // Rolling backwards with the accelerator down: the brakes first.
@@ -305,7 +311,7 @@ export class Vehicle {
     // Step 11.4: a worn car is weaker and its steering pulls; a dead one has no engine at all; a flat tyre drags
     // the car towards its side. The pull is felt only while moving and with the wheel let go, as a real one is.
     const flats = this.flat.reduce((n, f) => n + (f ? 1 : 0), 0);
-    if (this.condition <= 0) engine = 0;
+    if (this.condition <= 0 || this.noPower) engine = 0;
     else engine *= (this.condition < WORN ? 0.75 : 1) * 0.85 ** flats;
     if (input && fast > 2 && Math.abs(input.steer) < 0.2) {
       let pull = this.condition < WORN ? this.drift * PULL_WORN * (1 - this.condition / WORN) : 0;
@@ -323,7 +329,7 @@ export class Vehicle {
       c.setWheelEngineForce(i, (front ? drivenFront : drivenRear) ? share : 0);
       // The engine takes a force; a brake is given as the most it may take off the car's motion in one step. The handbrake holds the back pair.
       c.setWheelBrake(i, ((brake * m) / 4 + (!front && handbrake ? (T.handbrake * m) / 2 : 0)) * dt);
-      c.setWheelFrictionSlip(i, H.grip * (!front && handbrake && input ? T.locked : 1) * (this.flat[i] ? FLAT_GRIP : 1));
+      c.setWheelFrictionSlip(i, H.grip * this.wet * (!front && handbrake && input ? T.locked : 1) * (this.flat[i] ? FLAT_GRIP : 1));
       if (front) c.setWheelSteering(i, -this.steering);
     }
     c.updateVehicle(dt, RAPIER.QueryFilterFlags.ONLY_FIXED);

@@ -23,8 +23,11 @@ import type { World } from './world.ts';
 /** Nobody; a request is on the screen; somebody waits at a kerb; they are getting in; they are being driven; they are getting out. */
 export type RideStage = 'free' | 'request' | 'pickup' | 'boarding' | 'riding' | 'alighting';
 
-/** The fare, lari: to start, a kilometre, a minute; and the least a ride costs. A first guess at Tbilisi's prices. */
-export const FARE = { base: 2, perKm: 0.8, perMinute: 0.2, least: 4 };
+/**
+ * The fare, lari: to start, a kilometre, a minute; and the least a ride costs. Tbilisi's prices, with the start raised
+ * by 2.50 ₾ on the user's word (2026-12-14): the usual ride of 1.6 km now pays about 7 ₾.
+ */
+export const FARE = { base: 4.5, perKm: 0.8, perMinute: 0.2, least: 6.5 };
 /** Seconds free at the wheel before the next passenger turns up (between the two). */
 const NEXT = [8, 20];
 /** How far off a passenger waits, metres in a straight line (within the streets that are loaded, so the parked cars there are known); how long a ride is along the streets, metres. */
@@ -63,12 +66,34 @@ export interface Trip {
   /** What the passenger gave the driver, 1 to 5 stars, and what they wrote, if anything. */
   stars?: number;
   review?: string;
+  /** Step S3.4: the experience it gave. */
+  xp?: number;
   /** How it ended: paid in full; the passenger never came (the app's fee); the driver cancelled; the passenger gave up or was left. */
   end: 'paid' | 'no-show' | 'cancelled' | 'lost';
+  /** Step S1.2: the working day it was on. */
+  day?: number;
 }
 
 /** The driver's rating is the mean of this many ratings, the newest. */
 const RATED = 40;
+/** Step S3.2: what the comfort bar calls each thing a passenger marks a ride down for (talk.ts). */
+const FAULTS: Record<string, string> = { knock: 'a knock', red: 'red light', fast: 'speeding', brake: 'hard braking', slow: 'slow ride', late: 'late pickup' };
+/**
+ * Step S3.3: the rating matters. With `topAfter` ratings or more and a mean of `top` or better the driver is a top
+ * driver: some requests are Comfort ones (longer and dearer) and tips are bigger. With `after` ratings or more: under
+ * `warn` the app warns, and under `block` it blocks the account for the rest of the day; the next day begins on
+ * probation, with the record replaced by `probationOf` ratings of `probation`. (The numbers are a first guess.)
+ */
+export const STANDING = { top: 4.8, topAfter: 10, warn: 4.5, block: 4.0, after: 5, probation: 4.2, probationOf: 10 };
+/** A top driver's Comfort requests: the share of requests that are, what the fare is multiplied by, the least such a ride is long (m), and what tips are multiplied by. */
+export const COMFORT = { share: 0.4, rate: 1.3, least: 1000, tips: 1.5 };
+/**
+ * Declining counts: of the last `of` requests (once there are `after`), a request turned down, left unanswered or
+ * cancelled after taking is one not taken. Under `warn` taken the app warns and the driver is no top driver; under
+ * `pause` each further one not taken stops the requests for `seconds`.
+ */
+export const ACCEPT = { of: 20, after: 8, warn: 0.7, pause: 0.5, seconds: 300 };
+export type Standing = 'top' | 'good' | 'warned' | 'blocked';
 /** A request stays on the screen this long, s. */
 const ANSWER = 15;
 /** What the fare is guessed from before the ride: the speed a ride through town averages, m/s. */
@@ -107,6 +132,11 @@ export interface Request {
   estimate: number;
   /** Seconds left to answer. */
   left: number;
+  /** Step S3.3: a Comfort request (a top driver's): the fare is multiplied by `rate`. */
+  comfort?: boolean;
+  /** What the fare is multiplied by in all: Comfort's share and the hour's (step S4.1: `surge`, when many are asking). */
+  rate?: number;
+  surge?: number;
 }
 
 interface Place { x: number; y: number; street: string }
@@ -136,6 +166,10 @@ export class Rides {
   wait = NEXT[0];
   /** Step T3.1: online, requests come in; offline, none do (a ride under way still goes on). O switches. */
   online = true;
+  /** Step S1.1: the shift is over (day.ts): no requests come, whatever the switch says. A ride under way still goes on. */
+  closed = false;
+  /** Which working day it is (set by day.ts), written on each ride. */
+  day = 1;
   /** Rides the driver cancelled after taking them. */
   cancelled = 0;
   /** Step T3.4: the last rides, newest first, and the sums of all of them, lari and metres. */
@@ -202,7 +236,7 @@ export class Rides {
 
   /** What the ride costs so far, lari. */
   get fare(): number {
-    return Math.max(FARE.least, Math.round((FARE.base + (this.metres / 1000) * FARE.perKm + (this.seconds / 60) * FARE.perMinute) * 10) / 10);
+    return Math.round(Math.max(FARE.least, FARE.base + (this.metres / 1000) * FARE.perKm + (this.seconds / 60) * FARE.perMinute) * (this.request?.rate ?? 1) * 10) / 10;
   }
 
   /** Call every frame, before the cars are moved. */
@@ -213,16 +247,21 @@ export class Rides {
       const p = this.streets.player(), far = Math.hypot(a.x - p.x, a.y - p.y);
       if (t + dt > GONE.seconds || far > GONE.metres) { a.object.visible = false; this.leaving.delete(a); } else this.leaving.set(a, t + dt);
     }
+    if (this.paused > 0 && (this.paused -= dt) <= 0) { this.paused = 0; this.words.message('Taxi', 'Requests are coming in again.'); }
     if (!taxi) return;
     const atWheel = this.driving.stage === 'driving' && this.driving.car === taxi, who = this.passenger;
     who?.update(dt);
     this.driving.hold = false;
     const o = taxi.object.position;
     if (this.stage === 'free') {
-      if (this.online && atWheel && !this.looking && (this.wait -= dt) <= 0) this.offer(o.x, -o.z, taxi.heading);
+      // (Step S4.1: the more people ask at this hour, the sooner the next one does.)
+      if (this.online && !this.closed && this.paused <= 0 && atWheel && !this.looking && (this.wait -= dt * (this.demand?.().rate ?? 1)) <= 0) this.offer(o.x, -o.z, taxi.heading);
+    } else if (this.stage === 'request' && this.request && this.closed) {
+      // The shift ended with the card up: it is nobody's fault.
+      if (!this.looking) this.dismiss();
     } else if (this.stage === 'request' && this.request) {
       // Unanswered, or the driver has got out: it goes to somebody else.
-      if ((this.request.left -= dt) <= 0 || !atWheel) { this.missed++; this.dismiss(); this.keep(); }
+      if ((this.request.left -= dt) <= 0 || !atWheel) { this.missed++; this.dismiss(); this.answered(false); }
     } else if (this.stage === 'pickup' && this.pickup) {
       const P = this.pickup, stopped = atWheel && Math.abs(taxi.speed) < STOP.speed, fromMark = Math.hypot(P.laneX - o.x, P.laneY + o.z);
       if (this.confirm > 0) this.confirm -= dt;
@@ -300,19 +339,47 @@ export class Rides {
       if (!who.riding) {
         if (this.paying) {
           // The app keeps its share of the fare.
-          const fare = this.fare, commission = Math.round(fare * COMMISSION * 10) / 10, net = Math.round((fare - commission) * 10) / 10;
+          const fare = this.fare, commission = Math.round(fare * this.terms.commission * 10) / 10, net = Math.round((fare - commission) * 10) / 10;
           this.money.pay(net, 'Fare');
           this.paid++;
           this.record('paid', fare, net, commission);
-          this.words.message('Taxi', `${this.first} paid ${lari(fare)} for ${(this.metres / 1000).toFixed(1)} km. The app keeps ${lari(commission)}; you get ${lari(net)}.`);
+          const q = this.request, how = [q?.comfort ? 'Comfort' : '', q?.surge ? `busy hour ×${q.surge.toFixed(1)}` : ''].filter(Boolean).join(', ');
+          this.words.message('Taxi', `${this.first} paid ${lari(fare)}${how ? ` (${how})` : ''} for ${(this.metres / 1000).toFixed(1)} km. The app keeps ${lari(commission)}; you get ${lari(net)}.`);
           this.finish(who);
-        } else this.lose(`${this.first} got tired of waiting and left without paying.`);
+        } else this.lose(this.leftWhy ?? `${this.first} got tired of waiting and left without paying.`);
+        this.leftWhy = null;
       }
     }
     this.show();
   }
 
   private paying = false;
+  /** Why whoever is getting out pays nothing, when it is not for being left alone. */
+  private leftWhy: string | null = null;
+
+  /**
+   * Step S1.4: the taxi can go no further (its battery is empty). Whoever is riding gets out and pays nothing; a
+   * ride only taken is lost too. Returns true when there was a ride to lose.
+   */
+  stranded(): boolean {
+    const who = this.passenger;
+    if (this.stage === 'riding' && who) {
+      this.leftWhy = `The battery is empty. ${this.first} got out and paid nothing.`;
+      who.alight();
+      this.stage = 'alighting';
+      this.paying = false;
+      this.clearMarker();
+      return true;
+    }
+    if (this.stage === 'pickup') {
+      this.record('lost', 0, 0, 0);
+      this.lost++;
+      this.words.message('Taxi', `The battery is empty. ${this.first} took another car.`);
+      this.release();
+      return true;
+    }
+    return false;
+  }
 
   /** The first name of whoever asked for the ride under way. */
   private get first(): string {
@@ -330,13 +397,20 @@ export class Rides {
       if (at && way) { pickup = at; toThem = way.length; }
     }
     if (!pickup) return;
-    for (let tries = 0; tries < 12 && !destination; tries++) {
-      const at = this.kerbside(pickup.x, pickup.y, TRIP[0] * 0.7, TRIP[1] * 0.8);
+    // Step S3.3: a top driver's request may be a Comfort one, which is a longer ride (the first tries look for one that long).
+    const wanted = this.forceComfort ?? (this.standing === 'top' && Math.random() < COMFORT.share);
+    for (let tries = 0; tries < 16 && !destination; tries++) {
+      // (Step S3.5: and the Longer rides perk raises the least for everybody's.)
+      const least = tries < 10 ? Math.max(wanted ? COMFORT.least : 0, TRIP[0] + this.terms.longer) : TRIP[0];
+      const at = this.kerbside(pickup.x, pickup.y, least * 0.7, TRIP[1] * 0.8);
       if (!at || at.street === pickup.street) continue;
       const way = R.find(pickup.laneX, pickup.laneY, at.laneX, at.laneY, true, pickup.heading);
-      if (way && way.length >= TRIP[0] && way.length <= TRIP[1]) { destination = at; trip = way.length; }
+      if (way && way.length >= least && way.length <= TRIP[1]) { destination = at; trip = way.length; }
     }
     if (!destination) return;
+    // Step S4.1: at a busy hour the app raises the fare: the request says by how much, and it holds for the whole ride.
+    const busy = this.demand?.().surge ?? 1, surge = busy > 1 ? busy : undefined;
+    const comfort = wanted && trip >= COMFORT.least, rate = (comfort ? COMFORT.rate : 1) * busy;
     const ids = PASSERSBY.filter((p) => !p.officer).map((p) => p.id).filter((id) => ![...this.leaving.keys()].some((a) => a.id === id));
     const id = this.forceId && NAMES[this.forceId] ? this.forceId : ids[Math.floor(Math.random() * ids.length)] ?? PASSERSBY[0].id;
     const names = NAMES[id] ?? [['Nika', 'ნიკა'] as [string, string]], pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
@@ -349,8 +423,11 @@ export class Rides {
       id, name: `${called[0]} ${pick(SURNAMES)}.`, ka: called[1], rating, rides: 3 + Math.floor(Math.random() ** 2 * 600),
       ...(known ? { ...known, known: true } : {}),
       pickup, destination, away: toThem, trip,
-      estimate: Math.max(FARE.least, Math.round((FARE.base + (trip / 1000) * FARE.perKm + (trip / TOWN_SPEED / 60) * FARE.perMinute) * 2) / 2),
+      estimate: Math.round(Math.max(FARE.least, FARE.base + (trip / 1000) * FARE.perKm + (trip / TOWN_SPEED / 60) * FARE.perMinute) * rate * 2) / 2,
       left: ANSWER,
+      ...(rate !== 1 ? { rate } : {}),
+      ...(comfort ? { comfort } : {}),
+      ...(surge ? { surge } : {}),
     };
     this.stage = 'request';
     this.heard?.('request');
@@ -376,6 +453,7 @@ export class Rides {
     if (!who) { this.dismiss(); return; }
     const pickup = q.pickup, first = q.name.split(' ')[0];
     this.taken++;
+    this.answered(true);
     // Most stand at the kerb at once; some are not there when the taxi arrives, and of those some never come (step T3.3).
     const late = this.forceLate ?? (Math.random() < LATE.comes + LATE.never ? (Math.random() < LATE.comes / (LATE.comes + LATE.never) ? 'comes' : 'never') : 'no');
     this.arrived = this.coming = false;
@@ -408,21 +486,103 @@ export class Rides {
   /** Set by the talk: the regular passenger who would ask for this driver now, if there is one (and the dice say so). */
   regular: (() => { id: string; name: string; ka: string; rating: number; rides: number } | null) | null = null;
 
+  /** Step S3.2: set by the talk: what the ride under way stands at, the stars it would get now and what it is marked down for. */
+  comfort: (() => { stars: number; why: string[]; tag?: string } | null) | null = null;
+
   /** The stars passengers have given, newest first (the last RATED of them), and the driver's rating: their mean (5 before anybody has rated). */
   ratings: number[] = [];
   get rating(): number {
     return this.ratings.length ? this.ratings.reduce((a, b) => a + b, 0) / this.ratings.length : 5;
   }
 
+  /** Step S3.4: set by the career: told of a paid ride once it is rated, it answers with the experience the ride gave. */
+  earned: ((trip: Trip) => number) | null = null;
+  /**
+   * Step S3.5: the terms the driver has earned with their level (career.ts): whether a request shows where it goes,
+   * the share of a fare the app keeps, how much longer the shortest ride is (m), and what tips are multiplied by.
+   */
+  terms = { sees: false, commission: COMMISSION, longer: 0, tips: 1 };
+  /** Step S4.1: set by the day: how many ask for a taxi at this hour (requests come this much quicker), and what the app multiplies fares by. */
+  demand: (() => { rate: number; surge: number }) | null = null;
+  /** For the checks: the next requests are Comfort ones (true), or none is (false). */
+  forceComfort: boolean | null = null;
+  /** Step S3.3: whether each of the last requests was taken, newest first; the share taken (null while there are too few to judge). */
+  answers: boolean[] = [];
+  get acceptance(): number | null {
+    return this.answers.length >= ACCEPT.after ? this.answers.filter(Boolean).length / this.answers.length : null;
+  }
+  /** The app has blocked the account until the next day (day.ts ends the shift, and opens the account again in the morning). */
+  blocked = false;
+  onBlocked: (() => void) | null = null;
+  /** Seconds for which no requests come, for having turned too many down. */
+  paused = 0;
+
+  /** Step S3.3: where the driver stands with the app. */
+  get standing(): Standing {
+    const n = this.ratings.length, r = this.rating, a = this.acceptance;
+    if (this.blocked) return 'blocked';
+    if (n >= STANDING.after && r < STANDING.warn) return 'warned';
+    return n >= STANDING.topAfter && r >= STANDING.top && (a === null || a >= ACCEPT.warn) ? 'top' : 'good';
+  }
+
+  /** What a tip is multiplied by. */
+  get tipRate(): number {
+    return (this.standing === 'top' ? COMFORT.tips : 1) * this.terms.tips;
+  }
+
+  /** The standing was `was` before something changed: the app says what is different now. */
+  private moved(was: Standing): void {
+    const now = this.standing, r = `★ ${this.rating.toFixed(2)}`, plus = Math.round((COMFORT.rate - 1) * 100);
+    if (now === was) return;
+    if (now === 'top') this.words.message('Taxi', `Your rating is ${r}: you are a top driver. Comfort requests come to you now (longer rides, ${plus}% dearer), and tips are bigger.`);
+    else if (was === 'top') this.words.message('Taxi', `You are no longer a top driver: no Comfort requests for now. It takes ★ ${STANDING.top.toFixed(1)} and ${Math.round(ACCEPT.warn * 100)}% of requests taken.`);
+    if (now === 'warned') this.words.message('Taxi', `Warning: your rating is ${r}. Under ★ ${STANDING.block.toFixed(1)} the app blocks your account for the rest of the day.`);
+  }
+
+  /** A request was taken, or not (turned down, left unanswered, or cancelled after taking). */
+  private answered(took: boolean): void {
+    const was = this.standing, before = this.acceptance;
+    this.answers.unshift(took);
+    this.answers.length = Math.min(this.answers.length, ACCEPT.of);
+    const a = this.acceptance;
+    if (a !== null && !took) {
+      const share = `${Math.round(a * 100)}% of your last ${this.answers.length} requests`;
+      if (a < ACCEPT.pause) {
+        this.paused = ACCEPT.seconds;
+        this.words.message('Taxi', `You have taken only ${share}. The app has paused your requests for ${Math.round(ACCEPT.seconds / 60)} minutes.`);
+      } else if (a < ACCEPT.warn && (before === null || before >= ACCEPT.warn)) this.words.message('Taxi', `You have taken only ${share}. Under ${Math.round(ACCEPT.pause * 100)}% the app pauses your requests.`);
+    }
+    this.moved(was);
+    this.keep();
+  }
+
   /** The passenger of the last ride rates the driver (talk.ts decides what for). */
   rate(stars: number, review: string): void {
     const last = this.history[0];
     if (last?.end !== 'paid') return;
+    const was = this.standing;
     last.stars = stars;
     if (review) last.review = review;
     this.ratings.unshift(stars);
     this.ratings.length = Math.min(this.ratings.length, RATED);
-    this.words.message('Taxi', `${last.name} rated you ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}${review ? `: “${review}”` : '.'}`);
+    const xp = this.earned ? (last.xp = this.earned(last)) : 0;
+    this.words.message('Taxi', `${last.name} rated you ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}${review ? `: “${review}”` : '.'}${xp ? ` +${xp} XP` : ''}`);
+    // Step S3.3: too low a rating, and the account is blocked until tomorrow.
+    if (!this.blocked && this.ratings.length >= STANDING.after && this.rating < STANDING.block) {
+      this.blocked = true;
+      this.paused = 0;
+      this.words.message('Taxi', `Your rating has fallen to ★ ${this.rating.toFixed(2)}. The app has blocked your account for the rest of the day.`);
+      this.onBlocked?.();
+    } else this.moved(was);
+    this.keep();
+  }
+
+  /** The next day: a blocked account is open again, on probation. */
+  reinstate(): void {
+    if (!this.blocked) return;
+    this.blocked = false;
+    this.ratings = new Array<number>(STANDING.probationOf).fill(STANDING.probation);
+    this.words.message('Taxi', `Your account is open again, on probation: your rating starts from ★ ${STANDING.probation.toFixed(1)}.`);
     this.keep();
   }
 
@@ -446,7 +606,7 @@ export class Rides {
     this.declined++;
     this.heard?.('declined');
     this.dismiss();
-    this.keep();
+    this.answered(false);
   }
 
   /** Step T3.1: goes online or offline. Offline, a request on the screen goes to somebody else. */
@@ -466,6 +626,9 @@ export class Rides {
     this.record('cancelled', 0, 0, 0);
     this.words.message('Taxi', `You cancelled ${this.first}'s ride.`);
     this.release();
+    // (It counts as a request not taken after all.)
+    if (this.answers[0]) this.answers.shift();
+    this.answered(false);
   }
 
   /** The ride is over before it began: whoever stands at the kerb goes their way, and the taxi is free. */
@@ -484,7 +647,7 @@ export class Rides {
   /** Writes a ride into the history and the sums, and keeps them. */
   private record(end: Trip['end'], fare: number, net: number, commission: number): void {
     const q = this.request;
-    this.history.unshift({ name: q?.name ?? '?', from: q?.pickup.street ?? '', to: q?.destination.street ?? '', metres: end === 'paid' ? Math.round(this.metres) : 0, fare, commission, net, end });
+    this.history.unshift({ name: q?.name ?? '?', from: q?.pickup.street ?? '', to: q?.destination.street ?? '', metres: end === 'paid' ? Math.round(this.metres) : 0, fare, commission, net, end, day: this.day });
     this.history.length = Math.min(this.history.length, 30);
     const T = this.totals;
     if (end === 'paid') { T.rides++; T.metres += this.metres; }
@@ -496,17 +659,19 @@ export class Rides {
   private keep(): void {
     this.changed++;
     try {
-      localStorage.setItem(KEPT, JSON.stringify({ online: this.online, history: this.history, totals: this.totals, ratings: this.ratings, taken: this.taken, declined: this.declined, missed: this.missed, cancelled: this.cancelled, paid: this.paid, lost: this.lost }));
+      localStorage.setItem(KEPT, JSON.stringify({ online: this.online, history: this.history, totals: this.totals, ratings: this.ratings, answers: this.answers, blocked: this.blocked, taken: this.taken, declined: this.declined, missed: this.missed, cancelled: this.cancelled, paid: this.paid, lost: this.lost }));
     } catch { /* private browsing: it lasts for this visit */ }
   }
 
   private restore(): void {
     try {
-      const k = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as Partial<Pick<Rides, 'online' | 'history' | 'totals' | 'ratings' | 'taken' | 'declined' | 'missed' | 'cancelled' | 'paid' | 'lost'>> | null;
+      const k = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as Partial<Pick<Rides, 'online' | 'history' | 'totals' | 'ratings' | 'answers' | 'blocked' | 'taken' | 'declined' | 'missed' | 'cancelled' | 'paid' | 'lost'>> | null;
       if (!k || !Array.isArray(k.history) || !k.totals) return;
       this.online = k.online !== false;
       this.history = k.history;
       if (Array.isArray(k.ratings)) this.ratings = k.ratings;
+      if (Array.isArray(k.answers)) this.answers = k.answers;
+      this.blocked = !!k.blocked;
       this.totals = { ...this.totals, ...k.totals };
       this.taken = k.taken ?? 0; this.declined = k.declined ?? 0; this.missed = k.missed ?? 0; this.cancelled = k.cancelled ?? 0; this.paid = k.paid ?? 0; this.lost = k.lost ?? 0;
     } catch { /* nothing kept, or it cannot be read */ }
@@ -517,6 +682,9 @@ export class Rides {
     this.online = true;
     this.history = [];
     this.ratings = [];
+    this.answers = [];
+    this.blocked = false;
+    this.paused = 0;
     this.totals = { rides: 0, gross: 0, commission: 0, net: 0, metres: 0 };
     this.taken = this.declined = this.missed = this.cancelled = this.paid = this.lost = 0;
     this.keep();
@@ -623,19 +791,35 @@ export class Rides {
         const row = (cls: string, ...parts: (string | HTMLElement)[]): HTMLElement => { const d = Object.assign(document.createElement('div'), { className: cls }); d.append(...parts); return d; };
         const kbd = (k: string): HTMLElement => Object.assign(document.createElement('kbd'), { textContent: k });
         const side = (text: string): HTMLElement => Object.assign(document.createElement('span'), { className: 'side', textContent: text });
+        const plus = [q.comfort ? `Comfort +${Math.round((COMFORT.rate - 1) * 100)}%` : '', q.surge ? `Busy ×${q.surge.toFixed(1)}` : ''].filter(Boolean).join(' · ');
+        this.card.className = `panel${q.comfort ? ' comfort' : ''}${q.surge ? ' surge' : ''}`;
         this.card.replaceChildren(
-          row('head', 'Ride request', side(`${left} s`)),
+          row('head', q.comfort ? 'Comfort request' : 'Ride request', side(`${left} s`)),
           row('who', q.name, side(`★ ${q.rating.toFixed(1)} · ${q.known ? 'rode with you before' : `${q.rides} rides`}`)),
           row('from', `From ${q.pickup.street}`, side(far(q.away))),
-          row('to', `To ${q.destination.street}`, side(far(q.trip))),
-          row('pay', `About ${lari(q.estimate)}`),
+          // Step S3.5: where the ride goes and what it pays show only to a driver who has that perk.
+          ...(this.terms.sees
+            ? [row('to', `To ${q.destination.street}`, side(far(q.trip))), row('pay', `About ${lari(q.estimate)}`, ...(plus ? [side(plus)] : []))]
+            : [row('to hidden', 'Destination shown at pickup'), ...(plus ? [row('pay', plus)] : [])]),
           row('keys', kbd('Y'), ' accept ', kbd('X'), ' decline'),
         );
       }
     }
-    if (text === this.shown) return;
-    this.shown = text;
+    // Step S3.2: beside the meter, the comfort of the ride: five marks for the stars it stands at, and what took any away.
+    const comfort = this.stage === 'riding' && this.alone <= 0 ? this.comfort?.() ?? null : null;
+    const stamp = comfort ? `${text}|${comfort.stars}|${comfort.why.join()}|${comfort.tag ?? ''}` : text;
+    if (stamp === this.shown) return;
+    this.shown = stamp;
     this.meter.hidden = !text;
     this.meter.textContent = text;
+    if (comfort) {
+      const bar = Object.assign(document.createElement('span'), { className: `comfort s${comfort.stars}`, title: 'Comfort' });
+      for (let i = 0; i < 5; i++) bar.append(Object.assign(document.createElement('i'), { className: i < comfort.stars ? '' : 'off' }));
+      this.meter.append(bar);
+      const why = comfort.why.slice(0, 2).map((w) => FAULTS[w] ?? w).join(', ');
+      if (why) this.meter.append(Object.assign(document.createElement('span'), { className: 'why', textContent: why }));
+      // Step S4.2: under them, what kind of passenger this is (in a hurry, and how long is left; wants to sleep; …).
+      if (comfort.tag) this.meter.append(Object.assign(document.createElement('div'), { className: 'kind', textContent: comfort.tag }));
+    }
   }
 }

@@ -38,6 +38,8 @@ export const SOUNDS = {
   'money-in': { bus: 'phone', make: one(synth.moneyIn), volume: 0.45, priority: 8 },
   'money-out': { bus: 'phone', make: one(synth.moneyOut), volume: 0.35, priority: 8 },
   'click': { bus: 'phone', make: one(synth.click), volume: 0.3, pitch: 0.04, priority: 8 },
+  /** Phase S2: a camera has caught the taxi. */
+  'camera-flash': { bus: 'phone', make: one(synth.shutter), volume: 0.5, priority: 8 },
   'refuse': { bus: 'phone', make: one(synth.refuse), volume: 0.25, priority: 8 },
   'objective': { bus: 'phone', make: one(synth.objective), volume: 0.3, priority: 7 },
 
@@ -70,12 +72,16 @@ export const SOUNDS = {
   'door-open': { bus: 'cars', make: () => [synth.doorOpen(1), synth.doorOpen(2)], volume: 0.5, pitch: 0.05, near: 2, reach: 30, priority: 6 },
   'door-shut': { bus: 'cars', make: () => [synth.doorShut(1), synth.doorShut(2)], volume: 0.7, pitch: 0.05, near: 2, reach: 40, priority: 6 },
   'tyre-burst': { bus: 'cars', make: () => [synth.tyreBurst(1), synth.tyreBurst(2)], volume: 0.9, pitch: 0.05, near: 4, reach: 150, priority: 7, echo: 0.3 },
+  /** Step S1.7: a car bumping into something: a dull thud, made in code. */
+  'car-bump': { bus: 'cars', make: () => [synth.bump(1), synth.bump(2), synth.bump(3), synth.bump(4)], volume: 0.9, pitch: 0.07, near: 3, reach: 90, priority: 6 },
   /** A light knock (recordings: Kenney's Impact Sounds), and a crash. */
   'car-knock': { bus: 'cars', volume: 0.6, pitch: 0.08, near: 3, reach: 80, priority: 6 },
   'car-crash': { bus: 'cars', volume: 1, pitch: 0.06, near: 4, reach: 200, priority: 8, echo: 0.25 },
 
   // Step S.6: the street's background, played by streetSound.ts (made with ElevenLabs' Sound Effects, chosen by ear).
   /** Slow, dense traffic between the buildings of an avenue by day; by night fewer, faster cars and more echo. */
+  /** Step S4.3: rain on the street, made in code. */
+  'rain': { bus: 'background', make: one(synth.rain), volume: 0.4 },
   'street-traffic-day': { bus: 'background', volume: 0.55 },
   'street-traffic-night': { bus: 'background', volume: 0.5 },
   /** People walking past and talking, words not made out. */

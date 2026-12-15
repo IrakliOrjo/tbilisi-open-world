@@ -14,7 +14,7 @@ import { Physics } from './game/physics.ts';
 import { DOG_FOOD_PRICE, KIOSKS, Kiosks, counter } from './game/kiosks.ts';
 import { Sculptures } from './game/sculptures.ts';
 import { Ropeways } from './game/ropeway.ts';
-import { Money } from './game/money.ts';
+import { Money, lari } from './game/money.ts';
 import { Minimap } from './game/minimap.ts';
 import { Markers } from './game/markers.ts';
 import { Router } from './game/route.ts';
@@ -26,12 +26,18 @@ import { pictures } from './game/pictures.ts';
 import type { Quality } from './game/quality.ts';
 import { Rides } from './game/rides.ts';
 import { TaxiApp } from './game/taxiApp.ts';
+import { Career } from './game/career.ts';
+import { Day } from './game/day.ts';
+import { Battery } from './game/battery.ts';
+import { Rain, WET_GRIP } from './game/weather.ts';
+import { Rules } from './game/rules.ts';
+import { drawSpeedCameras } from './game/speedCameras.ts';
 import { Talk } from './game/talk.ts';
 import { STORIES } from './game/stories/index.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
 import { CAR_PAINTS, CAR_SHAPES } from './game/cars.ts';
 import type { CarParts } from './game/cars.ts';
-import { clearSave, newGame, readSave, writeSave } from './game/save.ts';
+import { START_MONEY, clearSave, newGame, readSave, writeSave } from './game/save.ts';
 import type { SaveData } from './game/save.ts';
 import { Actions, BOMBORA, PLACES, placeNamed } from './game/spots.ts';
 import { FOLLOW } from './game/strays.ts';
@@ -116,9 +122,23 @@ async function start(): Promise<void> {
     if (now - (knockedAt.get(car) ?? -1e9) < 150) return;
     knockedAt.set(car, now);
     const o = car.object.position, at = { x: o.x, y: o.y + 0.5, z: o.z };
-    if (strength < 3) sound.play('car-knock', { at, volume: 0.35 + 0.2 * strength });
-    else sound.play('car-crash', { at, volume: Math.min(1, 0.45 + strength / 12) });
+    // Step S1.7: a bump is a thud (it was a light metal click); a crash has the thud under it.
+    sound.play('car-bump', { at, volume: Math.min(1, 0.5 + 0.17 * strength) });
+    if (strength >= 3) sound.play('car-crash', { at, volume: Math.min(1, 0.45 + strength / 12) });
   };
+  /**
+   * Step S1.5: what running into another car costs, lari, by how fast the two cars closed when they met. The user's
+   * figures: a little hit is 100 to 200 ₾, a hard one 400 to 600 ₾. Under `hard` km/h it is a little hit, growing from
+   * `gentle` km/h up; from `hard` on it is a hard one, growing up to `worst` km/h. Each car run into is paid for once.
+   */
+  const DAMAGE = { gentle: 5, hard: 25, worst: 55, little: [100, 200], heavy: [400, 600] };
+  const damage = (kmh: number): number => {
+    const [from, to, low, high] = kmh < DAMAGE.hard ? [DAMAGE.gentle, DAMAGE.hard, ...DAMAGE.little] : [DAMAGE.hard, DAMAGE.worst, ...DAMAGE.heavy];
+    const t = Math.min(1, Math.max(0, (kmh - from) / (to - from)));
+    return Math.round((low + (high - low) * t) / 10) * 10;
+  };
+  /** For the checks: what has been paid for other cars, how many, and the last time. */
+  const damages: { paid: number; cars: number; last: { kmh: number; sum: number; parked: boolean } | null } = { paid: 0, cars: 0, last: null };
   Vehicle.heard.burst = (car) => sound.play('tyre-burst', { at: car.object.position });
   // A driver whose car is run into leans on the horn a moment after (wired below, once the streets have their people).
   const angryHorn = (car: Vehicle): void => {
@@ -193,7 +213,17 @@ async function start(): Promise<void> {
   /** What the population is given: what the address asks for, thinned by the quality (it reads these as it goes, so they can change in play). */
   const amounts = { traffic: asked.traffic * look.crowd, people: asked.people * look.crowd, dogs: asked.dogs * look.crowd };
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, amounts) : null;
-  if (population) population.onRam = (car, parked) => { if (!parked) angryHorn(car); };
+  if (population) population.onRam = (car, parked) => {
+    if (!parked) angryHorn(car);
+    if (!taxi || driving.stage !== 'driving' || driving.car !== taxi) return;
+    // The taxi ran into it: its driver is paid by how fast the two met.
+    const a = taxi.body.linvel(), b = car.body.linvel(), kmh = Math.hypot(a.x - b.x, a.z - b.z) * 3.6;
+    const sum = damage(kmh);
+    money.charge(sum, parked ? 'Damage to a parked car' : 'Damage to another car');
+    damages.paid += sum;
+    damages.cars++;
+    damages.last = { kmh: Math.round(kmh), sum, parked };
+  };
   /** The real cars there are (the one driven and those left about), for the smoke. */
   const realCars = (): Vehicle[] => (driving.car ? [driving.car, ...driving.left] : driving.left);
   const smoke = new Smoke(scene);
@@ -206,7 +236,7 @@ async function start(): Promise<void> {
   };
   if (population) population.onPasserby = (_id, figure) => { if (figure.report.credit) peopleCredits([figure.report.credit]); };
   const money = new Money($('money'));
-  money.onMoved = (amount) => sound.play(amount > 0 ? 'money-in' : 'money-out');
+  money.onMoved = (amount, why) => { sound.play(amount > 0 ? 'money-in' : 'money-out'); if (amount < 0) day?.spent(why, -amount); };
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);
   const pickEl = $('pick');
   let pickTimer = 0;
@@ -266,6 +296,19 @@ async function start(): Promise<void> {
   let playing = false;
   let written = '';
 
+  // ---------------------------------------------------------------- things to do with E
+  const actions = new Actions();
+
+  // ---------------------------------------------------------------- the battery (step S1.4)
+  const battery = new Battery(scene, physics, world, markers, actions, money, words);
+  battery.onChange = () => keep();
+  battery.onEmpty = () => { if (!rides?.stranded()) words.message('Taxi', 'The battery is empty. Call a tow truck with E.'); };
+  battery.onTow = (x, y, heading) => {
+    const h = (heading * Math.PI) / 180;
+    driving.place(x, world.heightAt(x, -y) + 0.6, -y, h);
+    follow.heading = h;
+  };
+
   // ---------------------------------------------------------------- rides (step T2)
   // People of the street who want taking somewhere, one at a time. ?rides=0 turns them off.
   const rides = router && world.nav && params.get('rides') !== '0' ? new Rides(scene, world, physics, world.nav, router, {
@@ -277,9 +320,27 @@ async function start(): Promise<void> {
   }, markers, words, money, driving, () => taxi) : null;
   if (rides) rides.heard = (what) => { sound.play(what === 'request' ? 'phone-ring' : 'click'); };
   const taxiApp = rides ? new TaxiApp(rides) : null;
+  // Step S1.1: the working day: a shift with an end.
+  // Step S3.4: experience and levels.
+  const career = rides ? new Career(rides, words) : null;
+  const day = rides ? new Day(rides, words, money, career) : null;
+  if (taxiApp) { taxiApp.day = day; taxiApp.career = career; }
+  // Step S4.1: the hour and the day of the week say how many ask for a taxi; and the shift's clock is the time of day (?t=… holds the sky at an hour all the same).
+  if (rides && day) rides.demand = () => day.demand;
+  const skyHeld = params.has('t') || !day;
+  // Step S4.3: rain, when the day has it (?rain=1 makes it rain all the time, for looking at it).
+  const rain = new Rain(scene, sound);
   // Step T8.2: what passengers say on the way. ?story=<id> makes the next request come from somebody who tells that story.
   const talk = rides ? new Talk(rides, words, () => taxi, () => limit) : null;
   if (rides && talk && params.has('story')) { rides.forceId = STORIES.find((s) => s.id === params.get('story'))?.who[0] ?? null; talk.force = params.get('story'); }
+  // Step S4.2: who gets in depends on the hour; and a drunk passenger who is sick leaves the driver a seat to clean.
+  if (talk) { talk.hour = () => day?.hour ?? atmosphere.hours; talk.onMess = (cost) => { money.charge(cost, 'Cleaning the back seat'); words.message('Taxi', `Your passenger was sick in the car. Cleaning the back seat cost ${lari(cost)}.`); }; }
+  // Phase S2: the rules of the road: red lights are watched, and the fine comes by message.
+  const rules = world.nav && population?.traffic ? new Rules(world.nav, words, money, () => population.traffic?.time ?? null, (x, y) => world.streets.nearest(x, y)?.nameEn ?? '', (x, y) => world.groundState(x, -y) !== 'none') : null;
+  // Step S2.2: the speed cameras: a pole each, and a red mark with the limit on the map.
+  if (rules) { drawSpeedCameras(scene, rules.cameras); for (const c of rules.cameras) minimap.blips.push({ x: c.x, y: c.y, colour: '#d8362b', letter: String(c.limit) }); }
+  // (Step S2.3: a passenger on board has something to say about it.)
+  if (rules) rules.onCaught = (o) => { sound.play('camera-flash'); talk?.caught(o.kind); };
   /**
    * The driver stays with the taxi: on foot they can go no further than this from it (metres). Walking on is not
    * stopped dead: the part of each step that leads away is taken off, so they slide along the edge.
@@ -341,6 +402,9 @@ async function start(): Promise<void> {
       // (The player's own, and never cleared away.)
       taxi.story = taxi.owned = true;
       taxi.abandoned = false;
+      // Step S1.5: as it was left: a visit to the page mends nothing.
+      if (typeof progress.condition === 'number') taxi.condition = Math.min(1, Math.max(0, progress.condition));
+      progress.flat?.forEach((flat, i) => { if (flat) taxi!.deflate(i); });
     }
     driving.board(taxi);
     driving.place(x, z, -y, heading);
@@ -352,6 +416,9 @@ async function start(): Promise<void> {
     progress.money = money.value;
     progress.debt = money.debt;
     progress.hours = Math.round(atmosphere.hours * 100) / 100;
+    if (day) progress.day = day.state;
+    progress.battery = Math.round(battery.level * 1000) / 1000;
+    if (taxi) { progress.condition = Math.round(taxi.condition * 1000) / 1000; progress.flat = taxi.flat.some(Boolean) ? [...taxi.flat] : undefined; }
     // Continue puts the taxi where it stands now.
     if (taxi && !taxiAt) {
       const o = taxi.object.position;
@@ -363,10 +430,23 @@ async function start(): Promise<void> {
     writeSave(progress);
   };
   money.onChange = keep;
+  if (day) day.onChange = keep;
+  // Step S1.3: the car was taken back: the driver starts again on the avenue with the first day's money and a sound car.
+  if (day) day.onRestart = () => {
+    money.restore(START_MONEY, 0);
+    taxi?.repair();
+    progress.condition = 1;
+    progress.flat = undefined;
+    battery.restore(1);
+    place(spawn.x, spawn.y, spawn.heading);
+    taxiAt = { x: spawn.x, y: spawn.y, heading: spawn.heading, kerb: true };
+  };
   /** Starts play from saved data (or a new game). */
   const begin = (d: SaveData, kerb = false): void => {
     progress = d;
     money.restore(d.money, d.debt);
+    day?.restore(d.day);
+    battery.restore(d.battery);
     if (!params.has('t')) atmosphere.setTime(d.hours);
     const at = params.has('x') && params.has('y') ? { x: Number(params.get('x')), y: Number(params.get('y')), heading: Number(params.get('h') ?? 0) } : d.at;
     place(at.x, at.y, at.heading);
@@ -396,6 +476,7 @@ async function start(): Promise<void> {
       clearSave();
       rides?.reset();
       talk?.reset();
+      career?.reset();
       begin(freshGame(newGame(spawn, params.has('t') ? atmosphere.hours : 15)), true);
     };
     startEl.hidden = false;
@@ -405,14 +486,11 @@ async function start(): Promise<void> {
   // The key help opens by itself the first time, for a new game.
   const freshGame = (d: SaveData): SaveData => { $('help').hidden = false; return d; };
   const startParam = params.get('start');
-  if (startParam === 'new') { clearSave(); rides?.reset(); talk?.reset(); begin(newGame(spawn, atmosphere.hours), true); }
+  if (startParam === 'new') { clearSave(); rides?.reset(); talk?.reset(); career?.reset(); begin(newGame(spawn, atmosphere.hours), true); }
   else if (startParam === 'continue') { const saved = readSave(); begin(saved ?? newGame(spawn, atmosphere.hours), !saved); }
   else offerStart();
   // The time of day and where the taxi stands change without a payment: looked at every two seconds.
   window.setInterval(keep, 2000);
-
-  // ---------------------------------------------------------------- things to do with E
-  const actions = new Actions();
 
   // ---------------------------------------------------------------- the dogs and the player (step 14.5)
   const strays = population?.strays ?? null;
@@ -467,14 +545,20 @@ async function start(): Promise<void> {
     return parts && world.life.cars.paintable(parts as CarParts) ? (parts as CarParts) : null;
   };
   const noCar = (): string | null => (driving.stage === 'driving' ? null : 'Drive a car onto the mark first.');
+  /** Step S1.5: a repair costs by what is wrong: so much for a car worn right down, and so much a flat tyre. */
+  const REPAIR = { whole: 40, tyre: 4, least: 1 };
+  const repairPrice = (): number => {
+    const car = driving.stage === 'driving' ? driving.car : null;
+    return car ? Math.max(REPAIR.least, Math.round((1 - car.condition) * REPAIR.whole) + REPAIR.tyre * car.flat.filter(Boolean).length) : REPAIR.least;
+  };
   const openGarage = (): void => shop.open('Garage', [
-    { label: 'Repair', price: 150, blocked: () => noCar() ?? (driving.car!.condition >= 1 && !driving.car!.flat.includes(true) ? 'There is nothing wrong with it. Yet.' : null), buy: () => {
+    { label: 'Repair', price: repairPrice(), blocked: () => noCar() ?? (driving.car!.condition >= 1 && !driving.car!.flat.includes(true) ? 'There is nothing wrong with it. Yet.' : null), buy: () => {
       const car = driving.car!, o = car.object.position;
       car.repair();
       driving.place(o.x, world.heightAt(o.x, o.z) + 0.6, o.z, car.heading);
       return 'Repaired. It drives like new. Well. Like it did.';
     } },
-    { label: 'Respray', price: 300, blocked: () => noCar() ?? (paintable() ? null : 'That one cannot be resprayed here.'), buy: () => {
+    { label: 'Respray', price: 25, blocked: () => noCar() ?? (paintable() ? null : 'That one cannot be resprayed here.'), buy: () => {
       const parts = paintable()!, was = world.life.cars.paintOf(parts);
       let next = Math.floor(Math.random() * (CAR_PAINTS.length - 1));
       if (next >= was) next++;
@@ -499,13 +583,16 @@ async function start(): Promise<void> {
     held.add(e.code);
     if (e.code === 'KeyN' && !e.repeat) sound.toggleMute();
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-    if (e.code === 'BracketRight') atmosphere.setTime(atmosphere.hours + 1);
-    if (e.code === 'BracketLeft') atmosphere.setTime(atmosphere.hours - 1);
+    // (The hour is the shift's own unless the address holds it: then the brackets move it.)
+    if (e.code === 'BracketRight' && skyHeld) atmosphere.setTime(atmosphere.hours + 1);
+    if (e.code === 'BracketLeft' && skyHeld) atmosphere.setTime(atmosphere.hours - 1);
     if (!playing) return;
     // A list to pick from (Retry or Leave) takes every key while it is up.
     if (words.key(e)) { e.preventDefault(); return; }
     // The shop's list takes E, Esc and the number keys while it is open.
     if (shop.key(e)) { e.preventDefault(); return; }
+    // The day's screen waits for Enter and lets nothing else through.
+    if (day?.key(e)) { e.preventDefault(); return; }
     if (e.code === 'KeyE' && !e.repeat) {
       const a = actions.at(character.position.x, -character.position.z, driving.stage === 'driving');
       if (a && (driving.stage === 'foot' || (a.inCar && driving.stage === 'driving'))) { shopAt.copy(character.position); a.act(); }
@@ -598,7 +685,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, day, career, battery, rules, rain, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -614,7 +701,7 @@ async function start(): Promise<void> {
     input.jump = held.has('Space') || auto.jump;
     // At the start screen, or with a list open: nothing the player presses does anything.
     if (shop.isOpen && character.position.distanceTo(shopAt) > 9) shop.close();
-    if (!playing || shop.isOpen || words.choosing) { input.forward = input.right = 0; input.run = input.jump = false; }
+    if (!playing || shop.isOpen || words.choosing || day?.showing) { input.forward = input.right = 0; input.run = input.jump = false; }
     follow.rotate((key('ArrowRight') - key('ArrowLeft')) * 1.8 * dt, (key('ArrowUp') - key('ArrowDown')) * 1.2 * dt);
 
     const p = character.position;
@@ -630,7 +717,21 @@ async function start(): Promise<void> {
     sculptures.update();
     ropeways.update(dt);
     leash();
+    if (!rides) driving.hold = false;
     rides?.update(dt);
+    battery.update(dt, taxi, driving.stage === 'driving' && driving.car === taxi, playing && hudVisible);
+    // The car stands while it charges.
+    if (battery.charging) driving.hold = true;
+    // (Before the day: a fine still on its way when the shift ends comes at once, so that it is in the day's summary.)
+    if (playing) rules?.update(dt, driving.stage === 'driving' && driving.car === taxi ? taxi : null, !!day?.over);
+    if (playing) day?.update(dt);
+    if (day && playing && !skyHeld && Math.abs(day.hour - atmosphere.hours) > 0.002) atmosphere.setTime(day.hour);
+    // Step S4.3: the rain: seen and heard, the sky grey with it, and the taxi's tyres holding less.
+    rain.update(dt, playing && (params.get('rain') === '1' || (!!day?.raining && !day.showing)), camera, driving.stage === 'driving' || driving.stage === 'in');
+    if (Math.abs(rain.amount - atmosphere.overcast) > 0.01 || (rain.amount === 0) !== (atmosphere.overcast === 0)) { atmosphere.overcast = rain.amount; atmosphere.setTime(atmosphere.hours); }
+    if (taxi) taxi.wet = 1 - (1 - WET_GRIP) * rain.amount;
+    // With the day's screen up the taxi stands.
+    if (day?.showing) driving.hold = true;
     taxiApp?.update(playing && hudVisible);
     talk?.update(dt);
     driving.update(dt, input, follow.heading);
