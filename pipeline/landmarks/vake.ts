@@ -11,10 +11,15 @@ import type { Footprint } from '../lib/features.ts';
 import type { Landmark, Pads, Pits } from '../lib/landmarks.ts';
 import type { Bytes4, P3 } from '../lib/mesh.ts';
 import { antreHouse } from './vake-antre.ts';
+import { chavchavadze37 } from './vake-chavchavadze37.ts';
 import { chavchavadze23, chavchavadze23Pits, luiPavilion } from './vake-chavchavadze23.ts';
+import { axisPodium } from './vake-axis-podium.ts';
+import { czechEmbassy, whiteHouse } from './vake-czech-embassy.ts';
+import { hausart } from './vake-hausart.ts';
 import { house11 } from './vake-house11.ts';
 import { school55 } from './vake-school55.ts';
 import { taktakishvili16 } from './vake-taktakishvili16.ts';
+import { trinity } from './vake-trinity.ts';
 import { tsu1, tsu2, tsu2Dome } from './vake-tsu2.ts';
 
 /** The window grid stores bay widths in one byte; this is the width that byte really stands for. */
@@ -135,6 +140,12 @@ export const landmarks: Record<string, Landmark> = {
   r2233679: school55, // Public School No. 55, 38 Chavchavadze Avenue: the entrance terrace, the door and the name over it
   r17840563: tsu2, // Tbilisi State University, Building 2, 3 Chavchavadze Avenue: tall storeys, the columned porch and steps; Coffeesta before its west end
   w1301595675: tsu2Dome, // its low dome on the roof behind the porch
+  ...chavchavadze37, // 37 Chavchavadze Avenue across from Hausart: the old yard houses' gabled roofs and wooden verandas, TESSUTO
+  r20084524: axisPodium, // the Axis Towers podium's front on Chavchavadze Avenue: the glass arch, the brands' pier, Carrefour
+  w78390125: trinity, // Vake Holy Trinity Church, 37 Chavchavadze Avenue: the cross-domed church; its gates and shrine on the avenue
+  w1237381099: whiteHouse, // the little white house with the red roof seen through the Czech Embassy's gate
+  w572041280: czechEmbassy, // the Czech Embassy, 37 Chavchavadze Avenue: louvres and antenna; its gate, guard booth, flags and bicycle stand on the avenue
+  w1144545919: hausart, // Hausart Plaza, 60b Chavchavadze Avenue: the tower over the east part of its glass base, in its three bands
   r17840557: tsu1, // Tbilisi State University, Building 1, 1 Chavchavadze Avenue: grey stone ground storey, cream blocks above
 };
 
