@@ -115,6 +115,9 @@ export class Talk {
   private fair = { ride: 0, wait: 0 };
   /** Seconds of the ride that do not count against the driver (step S5.3). */
   private spare = 0;
+  /** Step S5.1: the story whose companion has come to the kerb with the passenger, and the request they were sought for. */
+  private along: Story | null = null;
+  private sought: unknown = null;
   /** For the checks: the last rating given, and why. */
   last: { stars: number; review: string; why: string[] } | null = null;
 
@@ -163,6 +166,8 @@ export class Talk {
       this.hooked = taxi;
     }
     if (R.stage === 'pickup' && R.waitLeft <= 0) this.came += dt;
+    // Step S5.1: somebody who rides along for the story a regular has come back to tell waits at the kerb with them.
+    if (R.stage === 'pickup' && R.passenger && R.request && this.sought !== R.request) this.bring();
     if (R.stage !== this.stage) {
       const from = this.stage;
       if (R.stage === 'pickup') this.came = 0;
@@ -213,6 +218,8 @@ export class Talk {
     for (const s of STORIES) {
       // (Step S5.1: or of somebody that passenger has sent.)
       const person = s.after ? (this.people[s.after] ? s.as ?? this.people[s.after] : undefined) : undefined;
+      // (Not while whoever rides along for it is still walking off from a ride of their own.)
+      if (s.with && this.rides.walkingOff(s.with.id)) continue;
       if (person && !this.told.has(s.id) && this.told.has(s.after!) && this.since >= (s.gap ?? 2)) return { story: s, person };
     }
     return null;
@@ -224,7 +231,22 @@ export class Talk {
     return d && Math.random() < REGULAR ? d.person : null;
   }
 
+  /** Step S5.1: a regular has asked for this driver to go on with a story somebody rides along for: they come to the kerb too. */
+  private bring(): void {
+    const R = this.rides, q = R.request!;
+    this.along = null;
+    const s = q.known ? STORIES.find((s) => s.with && s.after && s.who.includes(q.id) && !this.told.has(s.id) && this.told.has(s.after) && (s.as ?? this.people[s.after])?.name === q.name) : undefined;
+    // (Somebody still walking off from a ride of their own comes when they can: asked again next frame.)
+    if (s && R.walkingOff(s.with!.id)) return;
+    this.sought = q;
+    if (!s) return;
+    void R.join(s.with!.id).then((ok) => { if (ok && R.request === q && R.stage === 'pickup') this.along = s; });
+  }
+
   private begin(id: string, name: string, first: string): void {
+    const along = this.along;
+    this.along = null;
+    if (along) { const w = along.with!; this.other = (w.teller && this.people[w.teller]?.ka) || w.ka; }
     this.who = { id, name, first };
     this.manner = MANNER[id] ?? 'adult';
     this.mood = 0;
@@ -245,8 +267,9 @@ export class Talk {
     const sent = STORIES.some((s) => s.as?.name === name && !this.told.has(s.id) && !!s.after && this.told.has(s.after));
     if (!this.rides.request?.hail && !sent) this.say('hello');
     // A story that goes on from an earlier one is for the passenger who told that one, and comes before any other.
-    const forced = STORIES.find((s) => s.id === this.force && s.who.includes(id));
-    const mine = STORIES.filter((s) => s.who.includes(id) && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && (s.as ?? this.people[s.after])?.name === name)));
+    // (Step S5.1: a story somebody rides along for is told whenever they came, and never without them.)
+    const forced = along ?? STORIES.find((s) => s.id === this.force && s.who.includes(id) && !s.with);
+    const mine = STORIES.filter((s) => s.who.includes(id) && !s.with && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && (s.as ?? this.people[s.after])?.name === name)));
     const next = mine.filter((s) => s.after), pool = next.length ? next : mine;
     // Step S4.2: what kind of passenger this is. Somebody come back to go on with their story is as they were.
     this.kind = forced || script || next.length ? 'plain' : this.forceKind ?? kindAt(this.hour?.() ?? 12, this.manner, Math.random());
@@ -473,8 +496,15 @@ export class Talk {
     if (pleased) this.mood = Math.max(0, this.mood) + KINDS[kind].thanks;
     else if (kind === 'drunk') this.mood = 0;
     const ending = kind === 'plain' || kind === 'talkative' || (kind === 'drunk' && this.sick) ? null : ENDINGS[kind][pleased ? 'good' : 'bad'];
-    if (last) void this.line(who.first, last, this.finished ? story?.endVoice : story?.cutVoice);
-    else if (ending) void this.line(who.first, ending[Math.floor(Math.random() * ending.length)]);
+    if (last && story) {
+      // (Step S5.1: said by whoever rides along, or by both of them, one after the other.)
+      const by = (b?: 'other'): string => (b === 'other' ? this.other : who.first);
+      const more = this.finished ? story.endMore ?? [] : [];
+      void (async () => {
+        await this.line(by(this.finished ? story.endBy : story.cutBy), last, this.finished ? story.endVoice : story.cutVoice);
+        for (const m of more) await this.line(by(m.by), m.say, m.voice);
+      })();
+    } else if (ending) void this.line(who.first, ending[Math.floor(Math.random() * ending.length)]);
     else this.say('bye');
     // (Step S3.3: a top driver's tips are bigger. To the half lari.)
     const tip = Math.round(Math.min(TIP_MOST, Math.max(0, this.mood)) * this.rides.tipRate * 2) / 2;

@@ -46,10 +46,20 @@ export interface Story {
    * the app (one of the people of the street, a name, a rating), and what the request says of them.
    */
   as?: { id: string; name: string; ka: string; rating: number; rides: number; note?: string };
+  /**
+   * Somebody who rides along for this story: one of the people of the street, waiting at the kerb beside the
+   * passenger. The lines marked `by: 'other'` are theirs. They are called by the first name they had when they told
+   * the story `teller` (if it was told to this driver), or else `ka`. The story is told only if they came.
+   */
+  with?: { id: string; teller?: string; ka: string };
   beats: Beat[];
   /** Said on arriving when the story was told to its end, and when the ride ended before it was. */
   end?: string;
   cut?: string;
   endVoice?: string;
   cutVoice?: string;
+  /** Who says `end` and `cut`: the passenger, or (`other`) whoever rides along; and what is said after `end`, line by line. */
+  endBy?: 'other';
+  cutBy?: 'other';
+  endMore?: { say: string; voice?: string; by?: 'other' }[];
 }

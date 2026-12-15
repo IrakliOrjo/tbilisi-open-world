@@ -145,7 +145,8 @@ const [mission, scene] = target.split('/');
 const list = readList();
 const source = option('--source') ?? 'ElevenLabs (Eleven v4)';
 const licence = option('--licence') ?? 'ElevenLabs terms';
-for (const id of Object.keys(list.voices)) if (id.startsWith(`${target}-`)) delete list.voices[id];
+// (Only this scene's own clips, <scene>-<n>: not those of a scene whose name begins the same, such as pot-home after pot.)
+for (const id of Object.keys(list.voices)) if (id.startsWith(`${target}-`) && /^\d+$/.test(id.slice(target.length + 1))) delete list.voices[id];
 const bounds = [0, ...cuts, data.length / RATE];
 for (let k = 0; k + 1 < bounds.length; k++) {
   const loud: number[] = [];
