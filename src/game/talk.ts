@@ -77,6 +77,17 @@ export class Talk {
   onMess: ((cost: number) => void) | null = null;
   /** The drunk passenger of this ride has been sick. */
   sick = false;
+  /**
+   * Step S5.3: set before a ride begins, for that ride only: a conversation it is to have whatever else would be told
+   * (two people arguing: `other` is what the second of them is called); and no story at all (something else is to happen).
+   */
+  script: Story | null = null;
+  other = '';
+  noStory = false;
+  /** Step S5.3: the passenger of this ride has no money on them: no tip, whatever their mood. */
+  broke = false;
+  /** Step S5.3: what the passenger of this ride writes on the app, with five stars, whatever the ride was like (for something the driver did for them). */
+  praise: string | null = null;
   /** For the checks: every line said, newest last. */
   readonly log: string[] = [];
 
@@ -102,6 +113,8 @@ export class Talk {
   private seen = { brake: 0, fast: 0, knock: 0, red: 0 };
   private came = 0;
   private fair = { ride: 0, wait: 0 };
+  /** Seconds of the ride that do not count against the driver (step S5.3). */
+  private spare = 0;
   /** For the checks: the last rating given, and why. */
   last: { stars: number; review: string; why: string[] } | null = null;
 
@@ -154,14 +167,18 @@ export class Talk {
       const from = this.stage;
       if (R.stage === 'pickup') this.came = 0;
       this.stage = R.stage;
-      if (R.stage === 'riding' && R.request) this.begin(R.request.id, R.request.name, R.request.ka);
-      else if (from === 'riding') this.stop();
+      // (Step S5.3: somebody who gets out for a moment and back in is still on the same ride.)
+      if (R.stage === 'riding' && from !== 'errand' && R.request) this.begin(R.request.id, R.request.name, R.request.ka);
+      else if ((from === 'riding' && R.stage !== 'errand') || (from === 'errand' && R.stage !== 'riding')) this.stop();
     }
     if (R.paid !== this.paid) {
-      // Paid: the last words, and the tip.
+      // Paid: the last words, and the tip. (Step S5.3: not for a fare that was owed and has only now come.)
       this.paid = R.paid;
-      this.farewell();
+      if (R.quiet) R.quiet = false;
+      else this.farewell();
     }
+    // (Step S5.3: the time they are out of the car is their own, not the driver's.)
+    if (R.stage === 'errand') this.spare += dt;
     if (R.stage === 'riding' && taxi && this.who) this.remarks(dt, taxi);
     else { this.braking = this.over = 0; this.knocked = false; }
     this.before = taxi?.speed ?? 0;
@@ -216,13 +233,19 @@ export class Talk {
     this.fair = { ride: (q?.trip ?? 0) / TOWN_SPEED, wait: (q?.away ?? 0) / TOWN_SPEED };
     this.rest = 6;
     this.sick = false;
+    this.spare = 0;
+    this.broke = false;
+    this.praise = null;
+    const script = this.script, quiet = this.noStory;
+    this.script = null;
+    this.noStory = false;
     this.say('hello');
     // A story that goes on from an earlier one is for the passenger who told that one, and comes before any other.
     const forced = STORIES.find((s) => s.id === this.force && s.who.includes(id));
     const mine = STORIES.filter((s) => s.who.includes(id) && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && this.people[s.after]?.name === name)));
     const next = mine.filter((s) => s.after), pool = next.length ? next : mine;
     // Step S4.2: what kind of passenger this is. Somebody come back to go on with their story is as they were.
-    this.kind = forced || next.length ? 'plain' : this.forceKind ?? kindAt(this.hour?.() ?? 12, this.manner, Math.random());
+    this.kind = forced || script || next.length ? 'plain' : this.forceKind ?? kindAt(this.hour?.() ?? 12, this.manner, Math.random());
     const ways = KINDS[this.kind], opener = this.kind === 'plain' ? [] : OPENERS[this.kind][this.manner];
     if (opener.length) void this.line(first, opener[Math.floor(Math.random() * opener.length)]);
     this.story = forced ?? (ways.story && pool.length && Math.random() < CHANCE ? pool[Math.floor(Math.random() * pool.length)] : null);
@@ -231,6 +254,9 @@ export class Talk {
     // (Somebody who knows the driver already is glad to see them.)
     if (this.story?.after) this.mood = 1;
     const my = ++this.run;
+    // (Step S5.3: a conversation this ride was given is had, and nothing of it is remembered; or nothing is told at all.)
+    if (script) { void this.tell(this.story = script, my); return; }
+    if (quiet) { this.story = null; if (this.kind === 'talkative') this.kind = 'plain'; }
     // (Somebody who wants to talk and has no story makes small talk; somebody drunk talks to themselves.)
     if (!this.story && this.kind === 'talkative') void this.tell(this.story = CHATS[Math.floor(Math.random() * CHATS.length)], my);
     else if (this.kind === 'drunk') void this.ramble(my);
@@ -266,10 +292,10 @@ export class Talk {
         if ('when' in b) { await play(this.facts.has(b.when) ? b.then : b.else ?? [], answering && i === 0); continue; }
         await this.sleep((answering && i === 0) || 'you' in b || (i > 0 && 'you' in beats[i - 1]) ? PACE.turn : gap);
         if (!alive()) return;
-        if ('say' in b) await this.line(this.who!.first, b.say, b.voice);
+        if ('say' in b) await this.line(b.by === 'other' ? this.other : this.who!.first, b.say, b.voice);
         else if ('you' in b) await this.line(YOU, b.you, b.voice);
         else {
-          await this.line(this.who!.first, b.ask, b.voice);
+          await this.line(b.by === 'other' ? this.other : this.who!.first, b.ask, b.voice);
           if (!alive()) return;
           const n = await this.ask(b.ask, b.replies);
           if (!alive()) return;
@@ -311,7 +337,37 @@ export class Talk {
   /** The ride is too long for this passenger after this many seconds. */
   private get allowed(): number {
     const K = KINDS[this.kind];
-    return this.fair.ride * K.slow + K.grace;
+    return this.fair.ride * K.slow + K.grace + this.spare;
+  }
+
+  /** Step S5.3: the passenger has changed where they are going: the ride is fair from here on by the new way (`metres` by road). */
+  rerouted(metres: number): void {
+    this.spare += this.rides.seconds;
+    this.fair.ride = metres / TOWN_SPEED;
+  }
+
+  /** Step S5.3: the passenger of the ride under way says something that is no part of a story; false when nobody is riding. */
+  async speak(text: string): Promise<boolean> {
+    if (!this.who) return false;
+    await this.line(this.who.first, text);
+    return true;
+  }
+
+  /**
+   * Step S5.3: the passenger asks the driver something that is no part of a story (which is cut short: they have other
+   * things on their mind now). Gives the answer picked, -1 for none; the driver's words are said.
+   */
+  async question(text: string, replies: Reply[]): Promise<number> {
+    if (!this.who) return -1;
+    this.stop();
+    const my = this.run;
+    await this.line(this.who.first, text);
+    if (my !== this.run) return -1;
+    const n = await this.ask(text, replies);
+    if (my !== this.run || !replies[n]) return -1;
+    this.mood += replies[n].mood ?? 0;
+    await this.line(YOU, replies[n].text);
+    return n;
   }
 
   private line(speaker: string, text: string, voice?: string): Promise<void> {
@@ -404,7 +460,7 @@ export class Talk {
     else this.say('bye');
     // (Step S3.3: a top driver's tips are bigger. To the half lari.)
     const tip = Math.round(Math.min(TIP_MOST, Math.max(0, this.mood)) * this.rides.tipRate * 2) / 2;
-    if (tip > 0) this.rides.tip(tip, `${who.name} left a tip of ${lari(tip)}.`);
+    if (tip > 0 && !this.broke) this.rides.tip(tip, `${who.name} left a tip of ${lari(tip)}.`);
     this.rate();
     this.who = null;
     this.story = null;
@@ -438,6 +494,7 @@ export class Talk {
     const pick = (list: string[]): string => list[Math.floor(Math.random() * list.length)];
     const liked = this.mood > 0 && this.story;
     const review = why.length ? why.slice(0, 2).map((w) => pick(REVIEWS[w])).join(' ') : Math.random() < RATING.kind || liked ? pick(liked ? REVIEWS.chat : REVIEWS.kind) : '';
+    if (this.praise) { this.last = { stars: 5, review: this.praise, why: [] }; this.rides.rate(5, this.praise); return; }
     this.last = { stars, review, why };
     this.rides.rate(stars, review);
   }

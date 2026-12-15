@@ -3,8 +3,8 @@
 
 /** One step of a story. */
 export type Beat =
-  /** The passenger says something. */
-  | { say: string; voice?: string }
+  /** The passenger says something (step S5.3: or, with `by`, whoever rides with them). */
+  | { say: string; voice?: string; by?: 'other' }
   /** The driver says something (nobody chooses it). */
   | { you: string; voice?: string }
   /**
@@ -12,7 +12,7 @@ export type Beat =
    * the passenger takes it (`mood`: 1 pleased, -1 put out; left out, neither), and what follows. With no answer in
    * time, `silent` follows (or nothing).
    */
-  | { ask: string; voice?: string; replies: Reply[]; silent?: Beat[]; silentFact?: string }
+  | { ask: string; voice?: string; by?: 'other'; replies: Reply[]; silent?: Beat[]; silentFact?: string }
   /**
    * What follows depends on what the driver answered before, in this story or in an earlier one with the same
    * passenger: `when` names a fact as '<story>.<fact>' (a reply's `fact`, or a question's `silentFact`).

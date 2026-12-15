@@ -205,6 +205,13 @@ body.scene #fare { visibility: hidden; }
 #request .who .side { font-size: 13px; font-weight: 400; color: #f2c14e; opacity: 1; margin-top: 4px; }
 #request .pay { font-weight: 700; margin-top: 4px; }
 #request .keys { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(128, 128, 128, 0.35); }
+/* Step S5.3: something left in the taxi: a card where a request's would be. */
+#errand { right: 12px; top: 140px; width: 270px; font-size: 14px; line-height: 1.5; }
+#errand .side { float: right; opacity: 0.75; margin-left: 10px; }
+#errand .head { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.75; }
+#errand .who { font-size: 17px; font-weight: 700; margin: 2px 0 4px; }
+#errand .keys { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(128, 128, 128, 0.35); }
+body.scene #errand { visibility: hidden; }
 #leash-note { bottom: 60px; left: 50%; transform: translateX(-50%); font-size: 14px; white-space: nowrap; }
 body.scene #request, body.scene #leash-note { visibility: hidden; }
 

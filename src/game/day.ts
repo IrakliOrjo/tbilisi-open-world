@@ -299,7 +299,7 @@ export class Day {
   update(dt: number): void {
     if (this.showing) return;
     this.reward();
-    const R = this.rides, busy = R.stage !== 'free' && R.stage !== 'request';
+    const R = this.rides, busy = (R.stage !== 'free' && R.stage !== 'request') || R.held;
     if (this.left > 0) {
       this.left = Math.max(0, this.left - dt);
       this.announce();
