@@ -215,11 +215,10 @@ async function start(): Promise<void> {
   /** What the population is given: what the address asks for, thinned by the quality (it reads these as it goes, so they can change in play). */
   const amounts = { traffic: asked.traffic * look.crowd, people: asked.people * look.crowd, dogs: asked.dogs * look.crowd };
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, amounts) : null;
-  if (population) population.onRam = (car, parked) => {
+  if (population) population.onRam = (car, parked, kmh) => {
     if (!parked) angryHorn(car);
     if (!taxi || driving.stage !== 'driving' || driving.car !== taxi) return;
     // The taxi ran into it: its driver is paid by how fast the two met.
-    const a = taxi.body.linvel(), b = car.body.linvel(), kmh = Math.hypot(a.x - b.x, a.z - b.z) * 3.6;
     const sum = damage(kmh);
     money.charge(sum, parked ? 'Damage to a parked car' : 'Damage to another car');
     damages.paid += sum;

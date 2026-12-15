@@ -185,6 +185,8 @@ export class Vehicle {
   static heard: { knock?: (car: Vehicle, strength: number) => void; burst?: (car: Vehicle, wheel: number) => void } = {};
   /** Told of each knock and bullet: how much it took (a share of the whole), and what did it. */
   onDamage: ((amount: number, cause: 'crash' | 'bullet' | 'tyre') => void) | null = null;
+  /** Every knock this car has had, added up: how hard each was, m/s beyond what brakes can do. */
+  knocked = 0;
   /** The way a worn car's steering pulls when nothing else does: -1 left, 1 right. */
   private readonly drift = Math.random() < 0.5 ? -1 : 1;
   /** The car's motion after the last step, to find a knock by; null when it was just placed or let go. */
@@ -367,6 +369,7 @@ export class Vehicle {
       const excess = dv - Math.max(KNOCK_FLOOR, KNOCK_ACCEL * dt);
       if (excess > 0) {
         Vehicle.heard.knock?.(this, excess);
+        this.knocked += excess;
         this.damage(knockDamage(excess) * this.handling.frailty, 'crash');
       }
     }

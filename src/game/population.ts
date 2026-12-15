@@ -61,6 +61,8 @@ const GROUNDED = 60;
 const RAM = 1.5;
 /** A meeting of two cars is foreseen this far ahead, s, tried every so many metres of the way; they meet when their outlines would come this near, m. */
 const FORESEE = { ahead: 0.12, step: 0.4, near: 0.15 };
+/** A meeting foreseen is a real one when, in the next `watch` seconds, the car at the wheel is knocked with the two outlines within `near` metres of each other; how hard the knock was is added up for `after` seconds more. */
+const TOUCH = { near: 0.3, watch: 1, after: 0.3 };
 /** A car that was run into drives on after standing this long, s; one that cannot (off its lane, across it) is given up on after this long. */
 const STRUCK = { stand: 4, giveUp: 45 };
 /** A traffic car slower than this can be taken, m/s. */
@@ -125,7 +127,18 @@ export class Population {
    */
   private readonly struck: { car: Vehicle; at: number; still: number; next: number; body: number; paint: number; plate: number }[] = [];
   /** Told when a car is run into: the real car it has become, and whether it was parked (nobody in it). */
-  onRam: ((car: Vehicle, parked: boolean) => void) | null = null;
+  /**
+   * Told when a car at the wheel has run into another car: called when the car at the wheel is knocked (the same
+   * knock that is heard) with the two outlines all but touching, not when the meeting is only foreseen: a car
+   * brushed past without a bump is nobody's damage. `kmh`: how hard the knock was, by how suddenly it changed the
+   * way the car at the wheel was going (a scrape along a parked car is a small knock; running into its back is the
+   * whole speed).
+   */
+  onRam: ((car: Vehicle, parked: boolean, kmh: number) => void) | null = null;
+  /** Cars made real because a meeting was foreseen: watched for a moment to see whether they are really touched. */
+  private foreseen: { car: Vehicle; parked: boolean; at: number; knocked: number; hit: number }[] = [];
+  /** For the checks: meetings foreseen, and those that ended in a touch. */
+  readonly meetings = { foreseen: 0, touched: 0 };
   /** For the checks: parked cars shoved out of their places, and struck cars that drove on. */
   shoved = 0;
   rejoined = 0;
@@ -267,6 +280,7 @@ export class Population {
       this.ground(traffic.cars, px, py);
       this.solid(traffic.cars, px, py, p.y);
       this.rams();
+      this.touches();
       if (onFoot) this.shove(traffic.cars);
       this.world.life.cars.drawMoving(traffic.cars, (c) => this.carLift.get(c as Car) ?? 0, (nightAmount.value as number) > 0.3);
     }
@@ -429,7 +443,10 @@ export class Population {
         const livery = { body: car.body, paint: car.paint, plate: car.plate };
         const real = this.makeReal(car);
         // (Its driver stays at the wheel, and drives on when the car has stood a while: see `afterwards`.)
-        if (real) { this.struck.push({ car: real, at: this.time, still: -1, next: 0, ...livery }); this.onRam?.(real, false); }
+        if (real) {
+          this.struck.push({ car: real, at: this.time, still: -1, next: 0, ...livery });
+          if (m === d.car) this.foresee(real, false, m);
+        }
         break;
       }
     }
@@ -453,7 +470,36 @@ export class Population {
     real.abandoned = true;
     d.adopt(real);
     this.shoved++;
-    this.onRam?.(real, true);
+    this.foresee(real, true, m);
+  }
+
+  private foresee(car: Vehicle, parked: boolean, m: Vehicle): void {
+    this.foreseen.push({ car, parked, at: this.time, knocked: m.knocked, hit: -1 });
+    this.meetings.foreseen++;
+  }
+
+  /** Of the meetings foreseen: has the car at the wheel really touched the other one? Watched for a second, then forgotten. */
+  private touches(): void {
+    if (!this.foreseen.length) return;
+    const m = this.driving.stage === 'driving' ? this.driving.car : null;
+    this.foreseen = this.foreseen.filter((f) => {
+      if (!m) return false;
+      if (f.hit >= 0) {
+        // Knocked: a moment later, how hard it was in all.
+        if (this.time - f.hit < TOUCH.after) return true;
+        this.onRam?.(f.car, f.parked, (m.knocked - f.knocked) * 3.6);
+        return false;
+      }
+      if (this.time - f.at > TOUCH.watch) return false;
+      const a = m.object.position, b = f.car.object.position;
+      let apart = Infinity;
+      for (const [cx, cz] of corners(b.x, b.z, f.car.heading, f.car.shape.halfLength, f.car.shape.halfWidth)) apart = Math.min(apart, gap(cx, cz, a.x, a.z, m.heading, m.shape.halfWidth, m.shape.halfLength));
+      for (const [cx, cz] of corners(a.x, a.z, m.heading, m.shape.halfLength, m.shape.halfWidth)) apart = Math.min(apart, gap(cx, cz, b.x, b.z, f.car.heading, f.car.shape.halfWidth, f.car.shape.halfLength));
+      if (apart > TOUCH.near || m.knocked <= f.knocked) return true;
+      this.meetings.touched++;
+      f.hit = this.time;
+      return true;
+    });
   }
 
   /**
