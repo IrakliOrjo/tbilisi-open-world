@@ -135,8 +135,9 @@ export interface Request {
   name: string;
   /** Their first name in Georgian, for what they say. */
   ka: string;
-  /** Somebody who has ridden with this driver before and asked for them (talk.ts). */
+  /** Somebody who has ridden with this driver before and asked for them (talk.ts); or (step S5.1) somebody such a passenger sent: `note` says so on the card. */
   known?: boolean;
+  note?: string;
   /** Their rating as a passenger, 1 to 5, and how many rides they have taken. */
   rating: number;
   rides: number;
@@ -798,7 +799,7 @@ export class Rides {
   /** For the checks: who the next request comes from (a folder of public/characters). */
   forceId: string | null = null;
   /** Set by the talk: the regular passenger who would ask for this driver now, if there is one (and the dice say so). */
-  regular: (() => { id: string; name: string; ka: string; rating: number; rides: number } | null) | null = null;
+  regular: (() => { id: string; name: string; ka: string; rating: number; rides: number; note?: string } | null) | null = null;
 
   /** Step S3.2: set by the talk: what the ride under way stands at, the stars it would get now and what it is marked down for. */
   comfort: (() => { stars: number; why: string[]; tag?: string } | null) | null = null;
@@ -1129,7 +1130,8 @@ export class Rides {
         this.card.className = `panel${q.comfort ? ' comfort' : ''}${q.surge ? ' surge' : ''}`;
         this.card.replaceChildren(
           row('head', q.comfort ? 'Comfort request' : 'Ride request', side(`${left} s`)),
-          row('who', q.name, side(`★ ${q.rating.toFixed(1)} · ${q.known ? 'rode with you before' : `${q.rides} rides`}`)),
+          row('who', q.name, side(`★ ${q.rating.toFixed(1)} · ${q.known && !q.note ? 'rode with you before' : `${q.rides} rides`}`)),
+          ...(q.note ? [row('to hidden', q.note)] : []),
           row('from', `From ${q.pickup.street}`, side(far(q.away))),
           // Step S3.5: where the ride goes and what it pays show only to a driver who has that perk.
           ...(this.terms.sees

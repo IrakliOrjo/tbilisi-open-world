@@ -41,6 +41,11 @@ export interface Story {
    */
   after?: string;
   gap?: number;
+  /**
+   * Step S5.1: the later ride is not with whoever told the story before but with somebody they sent: who that is on
+   * the app (one of the people of the street, a name, a rating), and what the request says of them.
+   */
+  as?: { id: string; name: string; ka: string; rating: number; rides: number; note?: string };
   beats: Beat[];
   /** Said on arriving when the story was told to its end, and when the ride ended before it was. */
   end?: string;

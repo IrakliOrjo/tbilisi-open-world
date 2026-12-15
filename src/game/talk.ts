@@ -51,7 +51,7 @@ export type Fault = 'knock' | 'red' | 'fast' | 'brake' | 'slow' | 'late';
 const KEPT = 'taxi.talk', REGULAR = 0.6;
 
 /** A passenger who has told this driver a story: who they are on the app. */
-interface Person { id: string; name: string; ka: string; rating: number; rides: number }
+interface Person { id: string; name: string; ka: string; rating: number; rides: number; note?: string }
 
 export class Talk {
   /** The story being told, whether it was told to its end, and the mood of the passenger so far. */
@@ -211,7 +211,8 @@ export class Talk {
   /** The story that goes on from one already told, by the passenger who told it, once enough rides have passed. */
   private due(): { story: Story; person: Person } | null {
     for (const s of STORIES) {
-      const person = s.after ? this.people[s.after] : undefined;
+      // (Step S5.1: or of somebody that passenger has sent.)
+      const person = s.after ? (this.people[s.after] ? s.as ?? this.people[s.after] : undefined) : undefined;
       if (person && !this.told.has(s.id) && this.told.has(s.after!) && this.since >= (s.gap ?? 2)) return { story: s, person };
     }
     return null;
@@ -240,10 +241,12 @@ export class Talk {
     this.script = null;
     this.noStory = false;
     // (Step S5.4: somebody taken up in the street has said their hello at the window.)
-    if (!this.rides.request?.hail) this.say('hello');
+    // (Step S5.1: nor does somebody who was sent to this driver and has their first words ready.)
+    const sent = STORIES.some((s) => s.as?.name === name && !this.told.has(s.id) && !!s.after && this.told.has(s.after));
+    if (!this.rides.request?.hail && !sent) this.say('hello');
     // A story that goes on from an earlier one is for the passenger who told that one, and comes before any other.
     const forced = STORIES.find((s) => s.id === this.force && s.who.includes(id));
-    const mine = STORIES.filter((s) => s.who.includes(id) && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && this.people[s.after]?.name === name)));
+    const mine = STORIES.filter((s) => s.who.includes(id) && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && (s.as ?? this.people[s.after])?.name === name)));
     const next = mine.filter((s) => s.after), pool = next.length ? next : mine;
     // Step S4.2: what kind of passenger this is. Somebody come back to go on with their story is as they were.
     this.kind = forced || script || next.length ? 'plain' : this.forceKind ?? kindAt(this.hour?.() ?? 12, this.manner, Math.random());
