@@ -239,7 +239,8 @@ export class Talk {
     const script = this.script, quiet = this.noStory;
     this.script = null;
     this.noStory = false;
-    this.say('hello');
+    // (Step S5.4: somebody taken up in the street has said their hello at the window.)
+    if (!this.rides.request?.hail) this.say('hello');
     // A story that goes on from an earlier one is for the passenger who told that one, and comes before any other.
     const forced = STORIES.find((s) => s.id === this.force && s.who.includes(id));
     const mine = STORIES.filter((s) => s.who.includes(id) && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && this.people[s.after]?.name === name)));
@@ -344,6 +345,20 @@ export class Talk {
   rerouted(metres: number): void {
     this.spare += this.rides.seconds;
     this.fair.ride = metres / TOWN_SPEED;
+  }
+
+  /**
+   * Step S5.4: somebody who is no passenger (yet) says something to the driver through the window, and the driver may
+   * answer by number key: `shown` is what stands over the answers. Gives the answer picked, -1 for none; the driver's
+   * words are said. With no `replies`, only the line is said.
+   */
+  async put(speaker: string, text: string, replies: Reply[] = [], shown = text): Promise<number> {
+    await this.line(speaker, text);
+    if (!replies.length) return -1;
+    this.answer(-1);
+    const n = await this.ask(shown, replies);
+    if (replies[n]) await this.line(YOU, replies[n].text);
+    return n;
   }
 
   /** Step S5.3: the passenger of the ride under way says something that is no part of a story; false when nobody is riding. */

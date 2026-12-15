@@ -86,6 +86,8 @@ export interface Trip {
   end: 'paid' | 'no-show' | 'cancelled' | 'lost';
   /** Step S1.2: the working day it was on. */
   day?: number;
+  /** Step S5.4: a fare taken on the street for a price agreed, in cash: the app had no part in it (no share, no rating). */
+  hail?: boolean;
 }
 
 /** The driver's rating is the mean of this many ratings, the newest. */
@@ -151,10 +153,18 @@ export interface Request {
   /** What the fare is multiplied by in all: Comfort's share and the hour's (step S4.1: `surge`, when many are asking). */
   rate?: number;
   surge?: number;
+  /** Step S5.4: somebody who waved the taxi down in the street, and the price agreed with them, lari: that is the fare, whatever the meter would say. */
+  hail?: boolean;
+  agreed?: number;
+}
+
+/** What a ride of so many metres by road should cost on the meter, lari. */
+export function fairFare(metres: number): number {
+  return Math.max(FARE.least, FARE.base + (metres / 1000) * FARE.perKm + (metres / TOWN_SPEED / 60) * FARE.perMinute);
 }
 
 export interface Place { x: number; y: number; street: string }
-export interface Kerb extends Place { laneX: number; laneY: number; heading: number }
+export interface Kerb extends Place { laneX: number; laneY: number; heading: number; /** The street's name in Georgian, where it has one. */ ka?: string }
 
 export class Rides {
   stage: RideStage = 'free';
@@ -263,6 +273,7 @@ export class Rides {
 
   /** What the ride costs so far, lari. */
   get fare(): number {
+    if (this.request?.agreed !== undefined) return this.request.agreed;
     return Math.round((Math.max(FARE.least, FARE.base + (this.metres / 1000) * FARE.perKm + (this.seconds / 60) * FARE.perMinute) * (this.request?.rate ?? 1) + this.extra) * 10) / 10;
   }
 
@@ -380,7 +391,16 @@ export class Rides {
     else if (this.stage === 'alighting' && who) {
       this.driving.hold = atWheel;
       if (!who.riding && !also?.riding) {
-        if (this.owing) { this.owing = false; this.finish(who); }
+        if (this.owing && this.onOut) {
+          // (Step S5.4: off on their own, and no longer the rides' to look after.)
+          const then = this.onOut;
+          this.owing = false;
+          this.onOut = null;
+          this.others.add(who);
+          this.passenger = null;
+          this.release();
+          then(who);
+        } else if (this.owing) { this.owing = false; this.finish(who); }
         else if (this.paying) this.collect(who);
         else this.lose(this.leftWhy ?? `${this.first} got tired of waiting and left without paying.`);
         this.leftWhy = null;
@@ -397,6 +417,16 @@ export class Rides {
       this.paid++;
       this.record('paid', 0, 0, 0);
       this.words.message('Taxi', `You let ${this.first} ride for nothing.`);
+      this.finish(who);
+      return;
+    }
+    if (this.request?.hail) {
+      // Step S5.4: a street fare: the price agreed, in cash, and all of it the driver's.
+      const cash = this.fare;
+      this.money.pay(cash, 'Fare');
+      this.paid++;
+      this.record('paid', cash, cash, 0);
+      this.words.message('Street', `${this.first} paid the ${lari(cash)} you agreed, in cash.`);
       this.finish(who);
       return;
     }
@@ -447,12 +477,50 @@ export class Rides {
     this.words.message('Taxi', `${d.q.name} sent the fare they owed: ${lari(d.fare)}. The app keeps ${lari(commission)}; you get ${lari(net)}.`);
   }
 
-  /** Step S5.3: a fare promised never came. */
-  unpaid(d: Debt): void {
+  /** Step S5.3: a fare promised never came. (Step S5.4: or somebody got away without paying: `why` says so.) */
+  unpaid(d: Debt, why?: string): void {
     this.lost++;
     this.record('lost', 0, 0, 0, d.q, 0);
-    this.words.message('Taxi', `${d.q.name} never sent the ${lari(d.fare)} they owed.`);
+    this.words.message(why ? 'Street' : 'Taxi', why ?? `${d.q.name} never sent the ${lari(d.fare)} they owed.`);
   }
+
+  /**
+   * Step S5.4: somebody who waved the taxi down gets in for the price agreed (`q.agreed`): they stand at `q.pickup`,
+   * beside the taxi, having been put there by `summon`. False when the taxi is not free.
+   */
+  hailed(q: Request, who: Actor): boolean {
+    if ((this.stage !== 'free' && this.stage !== 'request') || this.looking || !this.others.delete(who)) return false;
+    this.request = q;
+    this.passenger = who;
+    this.guest = null;
+    this.pickup = q.pickup;
+    this.destination = { x: q.destination.laneX, y: q.destination.laneY, street: q.destination.street };
+    this.arrived = this.coming = false;
+    this.waitLeft = this.confirm = this.waited = 0;
+    this.stage = 'pickup';
+    this.changed++;
+    return true;
+  }
+
+  /**
+   * Step S5.4: the passenger gets out and runs for it without paying. Once they are out of the car they are handed to
+   * `then`, the taxi is free, and what they owe is the caller's to collect (`paidCash`) or to give up (`unpaid`).
+   */
+  bolt(then: (who: Actor) => void): Debt | null {
+    const debt = this.later();
+    if (debt) this.onOut = then;
+    return debt;
+  }
+
+  /** Step S5.4: caught, they pay what they owe, in cash. */
+  paidCash(d: Debt): void {
+    this.money.pay(d.fare, 'Fare');
+    this.paid++;
+    this.quiet = true;
+    this.record('paid', d.fare, d.fare, 0, d.q, d.metres);
+  }
+
+  private onOut: ((who: Actor) => void) | null = null;
 
   /**
    * Step S5.3: the passenger gets out for a moment and the taxi waits: they walk off along the pavement, are gone a
@@ -806,6 +874,8 @@ export class Rides {
   rate(stars: number, review: string): void {
     const last = this.history[0];
     if (last?.end !== 'paid') return;
+    // (Step S5.4: a street fare is nothing to the app: no stars, only the experience.)
+    if (last.hail) { if (this.earned) last.xp = this.earned(last); this.keep(); return; }
     const was = this.standing;
     last.stars = stars;
     if (review) last.review = review;
@@ -892,7 +962,7 @@ export class Rides {
 
   /** Writes a ride into the history and the sums, and keeps them. */
   private record(end: Trip['end'], fare: number, net: number, commission: number, q: Request | null = this.request, metres = this.metres): void {
-    this.history.unshift({ name: q?.name ?? '?', from: q?.pickup.street ?? '', to: q?.destination.street ?? '', metres: end === 'paid' ? Math.round(metres) : 0, fare, commission, net, end, day: this.day });
+    this.history.unshift({ name: q?.name ?? '?', from: q?.pickup.street ?? '', to: q?.destination.street ?? '', metres: end === 'paid' ? Math.round(metres) : 0, fare, commission, net, end, day: this.day, ...(q?.hail ? { hail: true } : {}) });
     this.history.length = Math.min(this.history.length, 30);
     const T = this.totals;
     if (end === 'paid') { T.rides++; T.metres += metres; }
@@ -976,7 +1046,7 @@ export class Rides {
     const street = this.world.streets.nearest(laneX, laneY, 30);
     const name = street?.nameEn || street?.name;
     if (!name) return null;
-    return { x: k.x, y: k.y, street: name, laneX, laneY, heading };
+    return { x: k.x, y: k.y, street: name, laneX, laneY, heading, ...(street?.name && street.name !== name ? { ka: street.name } : {}) };
   }
 
   /** They are in: the meter starts and the way leads to where they are going. */
@@ -1045,7 +1115,7 @@ export class Rides {
     if (this.stage === 'pickup' && this.confirm > 0) text = 'Press X again to cancel this ride';
     else if (this.stage === 'pickup' && this.waitLeft > 0) text = `Waiting for ${this.first}: 0:${String(Math.ceil(this.waitLeft)).padStart(2, '0')}`;
     else if (this.stage === 'errand' && this.errand) { const w = Math.floor(this.errand.waited); text = `${this.errand.then === 'board' ? `${lari(this.fare)} · ` : ''}${this.errand.label} · ${Math.floor(w / 60)}:${String(w % 60).padStart(2, '0')}`; }
-    else if (this.stage === 'riding') text = this.alone > 0 ? `Passenger waiting: ${Math.max(0, Math.ceil(PATIENCE - this.alone))} s` : `${lari(this.fare)} · ${(this.metres / 1000).toFixed(1)} km · ${Math.floor(this.seconds / 60)}:${String(Math.floor(this.seconds % 60)).padStart(2, '0')}`;
+    else if (this.stage === 'riding') text = this.alone > 0 ? `Passenger waiting: ${Math.max(0, Math.ceil(PATIENCE - this.alone))} s` : `${lari(this.fare)}${this.request?.hail ? ' agreed' : ''} · ${(this.metres / 1000).toFixed(1)} km · ${Math.floor(this.seconds / 60)}:${String(Math.floor(this.seconds % 60)).padStart(2, '0')}`;
     const q = this.stage === 'request' ? this.request : null, left = q ? Math.ceil(q.left) : 0, key = q ? `${q.name}|${left}` : '';
     if (key !== this.cardShown) {
       this.cardShown = key;

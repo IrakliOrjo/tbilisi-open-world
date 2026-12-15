@@ -1,0 +1,19 @@
+{
+  "gestures": [
+    {
+      "id": "catching-breath",
+      "name": "Catching Breath",
+      "seconds": 7,
+      "loop": false,
+      "from": "tako_Catching_Breath_31.glb"
+    },
+    {
+      "id": "wave-one-hand",
+      "name": "Wave One Hand",
+      "seconds": 4.1,
+      "loop": true,
+      "from": "tako_Wave_One_Hand_290.glb"
+    }
+  ],
+  "credit": "Gestures, made with Meshy AI (meshy.ai)"
+}

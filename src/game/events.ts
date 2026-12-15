@@ -145,12 +145,13 @@ export class Events {
     this.forced = this.force !== null;
     let plan = this.force;
     this.force = null;
-    if (!plan && q && !q.known && !this.phone) {
+    // (Step S5.4: not on a street fare: those have their own turn of events.)
+    if (!plan && q && !q.known && !q.hail && !this.phone) {
       let roll = Math.random();
       for (const [kind, share] of Object.entries(EVENTS.share) as [EventKind, number][]) if ((roll -= share) < 0) { plan = kind; break; }
     }
-    this.plan = plan;
-    if (!q || !plan) return;
+    this.plan = q?.hail ? null : plan;
+    if (!q || !this.plan) return;
     if (plan === 'couple') {
       // Somebody stands with them at the kerb, and the two of them have their argument ready.
       const partner = PARTNERS[q.id];
@@ -228,7 +229,7 @@ export class Events {
       const taxi = this.taxi();
       if (!taxi) return null;
       const o = taxi.object.position, W = EVENTS.redirect.way;
-      for (let tries = 0; tries < 12; tries++) {
+      for (let tries = 0; tries < 80; tries++) {
         const to = R.kerbside(o.x, -o.z, W[0] * 0.7, W[1] * 0.7);
         if (!to || to.street === q.destination.street || to.street === q.pickup.street) continue;
         const way = this.router.find(o.x, -o.z, to.laneX, to.laneY, true, taxi.heading);
