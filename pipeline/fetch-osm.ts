@@ -1,14 +1,18 @@
 // Step 0.3: download a dated OpenStreetMap snapshot for a district.
-// Usage: node pipeline/fetch-osm.ts [districtId] [--api]
+// Usage: node pipeline/fetch-osm.ts [districtId] [--api] [--keep]
+//
+// --keep: the box has grown (a district added beside it). The new download is merged into the district's newest
+// snapshot, and every element that snapshot already has keeps its old version, so the streets and buildings already
+// corrected by hand do not change under their overrides; only what lies in the new part arrives.
 //
 // Tries the Overpass API first (one request). Public Overpass servers are often
 // overloaded, so it falls back to the main OSM API, which is fetched in small
 // boxes and merged. Both give the same element format:
 //   node {id, lat, lon, tags?}, way {id, nodes[], tags?}, relation {id, members[], tags?}
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { gzipSync } from 'node:zlib';
-import { districtArg, loadDistrict, rawDir } from './lib/config.ts';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { districtArg, loadDistrict, osmSnapshotPath, rawDir } from './lib/config.ts';
 
 const UA = 'open-world-map-pipeline/0.1';
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
@@ -126,6 +130,13 @@ if (process.argv.includes('--api')) {
 
 const dir = rawDir(district.id);
 mkdirSync(dir, { recursive: true });
+if (process.argv.includes('--keep')) {
+  const old = JSON.parse(gunzipSync(readFileSync(osmSnapshotPath(district))).toString()) as Snapshot;
+  const have = new Set(old.elements.map((el) => el.type + el.id));
+  const added = snapshot.elements.filter((el) => !have.has(el.type + el.id));
+  console.log(`Kept ${old.elements.length} elements of ${old.fetchedAt.slice(0, 10)}, added ${added.length} new ones.`);
+  snapshot = { ...snapshot, dataAsOf: old.dataAsOf, kept: old.fetchedAt, elements: [...old.elements, ...added] } as Snapshot;
+}
 const file = resolve(dir, `osm-${snapshot.fetchedAt.slice(0, 10)}.json.gz`);
 const text = JSON.stringify(snapshot);
 writeFileSync(file, gzipSync(text, { level: 9 }));
