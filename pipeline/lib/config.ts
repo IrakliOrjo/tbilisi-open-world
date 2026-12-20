@@ -20,8 +20,8 @@ export interface DistrictConfig {
   fetchBBox: [number, number, number, number];
   /** Pin a snapshot file name; null means "use the newest one". */
   osmSnapshot: string | null;
-  /** OSM relation whose outer ring is the district boundary. */
-  boundaryRelation: number;
+  /** OSM relation whose outer ring is the district boundary, or several side by side (Vake and Vera), built as one. */
+  boundaryRelation: number | number[];
   /** Places outside the boundary still built at full detail: everything within `margin` metres of these OSM ways. */
   detailZones?: { name: string; ways: number[]; margin: number }[];
   /** Area built at full detail first. */

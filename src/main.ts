@@ -38,6 +38,7 @@ import { Rain, WET_GRIP } from './game/weather.ts';
 import { Rules } from './game/rules.ts';
 import { drawSpeedCameras } from './game/speedCameras.ts';
 import { Talk } from './game/talk.ts';
+import { pointInRing } from './shared/geom.ts';
 import { STORIES } from './game/stories/index.ts';
 import { Vehicle, WORN } from './game/vehicle.ts';
 import { CAR_PAINTS, CAR_SHAPES } from './game/cars.ts';
@@ -696,7 +697,16 @@ async function start(): Promise<void> {
   resize();
 
   // ---------------------------------------------------------------- HUD
-  $('district').textContent = `${manifest.district.name.ka} · ${manifest.district.name.en}`;
+  // The neighbourhood the player is in (Vake, Vera); between and beyond them, the last one entered stays named.
+  const areas = (manifest.areas ?? []).map((a) => ({ name: a.name, ring: Array.from({ length: a.ring.length / 2 }, (_, i) => [a.ring[2 * i], a.ring[2 * i + 1]] as [number, number]) }));
+  let areaName = manifest.district.name;
+  const districtEl = $('district');
+  const nameArea = (x: number, y: number): void => {
+    areaName = areas.find((a) => pointInRing([x, y], a.ring))?.name ?? areaName;
+    const text = `${areaName.ka} · ${areaName.en}`;
+    if (districtEl.textContent !== text) districtEl.textContent = text;
+  };
+  districtEl.textContent = `${areaName.ka} · ${areaName.en}`;
   $('credits').textContent = `${manifest.credits} Textures: Poly Haven (CC0).`;
   // Models made on Meshy's free plan are CC BY 4.0: each animal's and car's maker is named here (see public/animals/<id>/animal.json, public/vehicles/<id>/vehicle.json).
   const carCredits = [...new Set(world.life.cars.credits)];
@@ -880,6 +890,7 @@ async function start(): Promise<void> {
     }
     if (hudTime >= 0.25 && hudVisible) {
       hudTime = 0;
+      nameArea(p.x, -p.z);
       const s = world.streets.nearest(p.x, -p.z);
       streetEl.textContent = s?.name ?? '';
       streetEnEl.textContent = s?.nameEn ?? '';

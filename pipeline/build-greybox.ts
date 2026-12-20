@@ -132,11 +132,15 @@ const RANK: Record<string, number> = { primary: 0, secondary: 0, tertiary: 1, re
 }
 
 // ---------------------------------------------------------------- boundary, core, viewpoints
-const boundaryRel = osm.relations.find((r) => r.id === district.boundaryRelation);
-if (!boundaryRel) throw new Error(`Boundary relation ${district.boundaryRelation} is not in the snapshot`);
-const boundaryPolys = osm.polygons(boundaryRel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)));
-if (!boundaryPolys.length) throw new Error('Boundary relation did not close into a ring (is the fetch box too small?)');
-const boundary = boundaryPolys[0].outer;
+// Several boundaries side by side are built as one (Vake and Vera): the first is drawn as `boundary`, all of them as `boundaries`.
+const boundaries = [district.boundaryRelation].flat().map((id) => {
+  const rel = osm.relations.find((r) => r.id === id);
+  if (!rel) throw new Error(`Boundary relation ${id} is not in the snapshot`);
+  const polys = osm.polygons(rel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)));
+  if (!polys.length) throw new Error(`Boundary relation ${id} did not close into a ring (is the fetch box too small?)`);
+  return polys[0].outer;
+});
+const boundary = boundaries[0];
 const core = district.core.map(([lon, lat]) => proj.toLocal(lon, lat));
 const viewpoints = district.viewpoints.map((v) => {
   const [x, y] = proj.toLocal(v.lon, v.lat);
@@ -148,12 +152,12 @@ const solid = footprints.filter((f) => f.b.kind === 'building');
 const bySrc = (s: HeightSource) => solid.filter((f) => f.b.src === s);
 const areaOf = (fs: typeof footprints) => fs.reduce((a, f) => a + f.area, 0);
 const totalArea = areaOf(solid);
-const inBoundary = solid.filter((f) => pointInRing(centroid(f.outer), boundary));
+const inBoundary = solid.filter((f) => boundaries.some((b) => pointInRing(centroid(f.outer), b)));
 const drivable = roads.filter((r) => DRIVABLE.has(r.cls));
 const kmOf = (rs: GbRoad[]) => rs.reduce((a, r) => a + polylineLength(roadLines.get(r.id)!), 0) / 1000;
 const pct = (a: number, b: number) => Math.round((100 * a) / b);
 const stats: GbData['stats'] = {
-  boundaryAreaKm2: r2(Math.abs(signedArea(boundary)) / 1e6),
+  boundaryAreaKm2: r2(boundaries.reduce((a, b) => a + Math.abs(signedArea(b)), 0) / 1e6),
   buildings: solid.length,
   buildingsInsideBoundary: inBoundary.length,
   buildingParts: footprints.length - solid.length,
@@ -190,6 +194,7 @@ const data: GbData = {
   corners,
   terrain: { cols, rows, cell: TERRAIN_CELL, originX, originY, minH: r2(minH), maxH: r2(maxH), file: 'terrain.bin' },
   boundary: flat(boundary),
+  boundaries: boundaries.map(flat),
   core: flat(core),
   viewpoints,
   buildings, roads, areas, lines, trees, busStops, labels, stats,

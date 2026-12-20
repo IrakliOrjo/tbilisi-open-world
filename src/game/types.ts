@@ -3,6 +3,8 @@ import type { HeightfieldMeta } from '../shared/heightfield.ts';
 
 export interface Manifest {
   district: { id: string; name: { en: string; ka: string } };
+  /** The neighbourhoods built in detail (Vake, Vera), named as on the map: outlines in map metres, x y x y …. */
+  areas?: { name: { en: string; ka: string }; ring: number[] }[];
   generatedAt: string;
   osmDataAsOf: string | null;
   credits: string;

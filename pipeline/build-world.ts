@@ -13,6 +13,7 @@ import { loadOsm } from './lib/osm.ts';
 import { makeProjection } from './lib/projection.ts';
 import { buildBaseTerrain } from './lib/terrain.ts';
 import { extractAreas, extractBuildings, r2 } from './lib/features.ts';
+import type { GbArea } from '../src/shared/greybox.ts';
 import { loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
 import type { Street } from './lib/streets.ts';
 import { COVER, buildCover, buildGround, coverAt, levelGround, rasterNormal, sampleRaster, shapeGround, shapeWeight } from './lib/ground.ts';
@@ -131,10 +132,44 @@ for (const way of osm.ways.values()) {
   lakes.push({ id: way.id, ring, level });
   console.log(`lake ${t.name ?? way.id}: shore ${shore[0].toFixed(1)} to ${shore[shore.length - 1].toFixed(1)} m on the data, lowest road beside it ${road.toFixed(1)} m, water at ${level.toFixed(1)} m`);
 }
+// Rivers: the Mtkvari's water is one outline many kilometres long, so its middle lies off the map and the areas step
+// below passes it by. The part inside the map is kept, at one level a few metres under the lowest embankment road
+// beside it, and the ground under it is brought down to that level as for a lake.
+const RIVER_BELOW_ROAD = 5, RIVER_ROAD_NEAR = 80;
+const riverAreas: GbArea[] = [];
+{
+  const mapRect = rectRegion(X0, Y0, X1, Y1);
+  const isRiver = (t: Record<string, string> | undefined): boolean => t?.natural === 'water' && t.water === 'river';
+  const found: { id: number; name?: string; nameEn?: string; poly: { outer: Ring; holes: Ring[] } }[] = [];
+  for (const way of osm.ways.values()) {
+    const ring = isRiver(way.tags) ? osm.ring(way) : null;
+    if (ring) found.push({ id: way.id, name: way.tags!.name, nameEn: way.tags!['name:en'], poly: { outer: ring, holes: [] } });
+  }
+  for (const rel of osm.relations) {
+    if (rel.tags?.type === 'multipolygon' && isRiver(rel.tags)) for (const poly of osm.polygons(rel)) found.push({ id: rel.id, name: rel.tags.name, nameEn: rel.tags['name:en'], poly });
+  }
+  for (const f of found) {
+    // A river the areas step already keeps (its middle on the map) is left to it.
+    if (inGrid(centroid(f.poly.outer))) continue;
+    let region = ringRegion(f.poly.outer);
+    for (const h of f.poly.holes) region = difference(region, ringRegion(h));
+    for (const piece of toPolygons(intersect(region, mapRect))) {
+      if (Math.abs(signedArea(piece.outer)) < 3000) continue;
+      let road = Infinity;
+      for (const st of driving) for (const [x, y] of st.pts) if (piece.outer.some(([rx, ry]) => Math.hypot(x - rx, y - ry) < RIVER_ROAD_NEAR)) road = Math.min(road, sampleRaster(ground, x, y));
+      const shore = piece.outer.map(([x, y]) => sampleRaster(ground, x, y)).sort((a, b) => a - b);
+      const level = Math.min(shore[Math.floor(shore.length * 0.25)], road - RIVER_BELOW_ROAD);
+      shapeGround(ground, piece.outer, () => level + LAKE_FREEBOARD, LAKE_SHORE);
+      lakes.push({ id: f.id, ring: piece.outer, level });
+      riverAreas.push({ id: f.id, kind: 'water', name: f.name, nameEn: f.nameEn, outer: piece.outer.flat(), holes: piece.holes.length ? piece.holes.map((h) => h.flat()) : undefined });
+      console.log(`river ${f.name ?? f.id}: ${Math.round(Math.abs(signedArea(piece.outer)) / 1000)}k m² on the map, lowest road beside it ${road.toFixed(1)} m, water at ${level.toFixed(1)} m`);
+    }
+  }
+}
 const H = (x: number, y: number): number => sampleRaster(ground, x, y);
 const N =(x: number, y: number): [number, number, number] => rasterNormal(ground, x, y);
 
-const areas = extractAreas(osm, inGrid);
+const areas = [...riverAreas, ...extractAreas(osm, inGrid)];
 // Paving laid by hand (districts/<id>/overrides/paving.json): a forecourt or a yard the map leaves as bare ground.
 // Each is an outline in map metres; it is paved like the sidewalks and raised with them, and no tree is planted on it.
 const handPaved: Pt[][] = [];
@@ -196,9 +231,17 @@ const tileOf = (v: number): number => Math.floor(v / TILE);
 const key = (ix: number, iy: number): string => `${ix}_${iy}`;
 const IX0 = tileOf(X0), IX1 = tileOf(X1 - 0.01), IY0 = tileOf(Y0), IY1 = tileOf(Y1 - 0.01);
 
-const boundaryRel = osm.relations.find((r) => r.id === district.boundaryRelation);
-if (!boundaryRel) throw new Error(`Boundary relation ${district.boundaryRelation} is not in the snapshot`);
-const boundary = osm.polygons(boundaryRel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)))[0].outer;
+// The neighbourhoods built in detail, each under its own name from the map (the game names the one the player is in).
+const areasBuilt = [district.boundaryRelation].flat().map((id) => {
+  const rel = osm.relations.find((r) => r.id === id);
+  if (!rel) throw new Error(`Boundary relation ${id} is not in the snapshot`);
+  const rings = osm.polygons(rel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)));
+  if (!rings.length) throw new Error(`Boundary relation ${id} does not close into a ring (are all its ways in the snapshot?)`);
+  const tags = rel.tags ?? {};
+  return { name: { en: tags['name:en'] ?? tags.name ?? district.name.en, ka: tags.name ?? district.name.ka }, ring: rings[0].outer };
+});
+const boundaries = areasBuilt.map((a) => a.ring);
+const inBoundary = (p: [number, number]): boolean => boundaries.some((b) => pointInRing(p, b));
 // Beyond the boundary, the places the district names (a lake up the hill and the road to it) are built in detail too.
 const zoneRegions = (district.detailZones ?? []).flatMap((z) => z.ways.map((id) => {
   const way = osm.ways.get(id);
@@ -206,7 +249,7 @@ const zoneRegions = (district.detailZones ?? []).flatMap((z) => z.ways.map((id) 
   const ring = osm.ring(way);
   return ring ? grow(ringRegion(ring), z.margin) : bufferLine(osm.line(way), z.margin);
 }));
-const nearZone = union(grow(ringRegion(boundary), NEAR_MARGIN), ...zoneRegions);
+const nearZone = union(...boundaries.map((b) => grow(ringRegion(b), NEAR_MARGIN)), ...zoneRegions);
 const nearTiles: [number, number][] = [];
 for (let iy = IY0; iy <= IY1; iy++) {
   for (let ix = IX0; ix <= IX1; ix++) {
@@ -1025,6 +1068,7 @@ const places = district.places.map((v) => {
 const spawn = places.find((v) => v.spawn) ?? places[0];
 const manifest = {
   district: { id: district.id, name: district.name },
+  areas: areasBuilt.map((a) => ({ name: a.name, ring: a.ring.flatMap(([x, y]) => [Math.round(x), Math.round(y)]) })),
   generatedAt: new Date().toISOString(),
   osmDataAsOf: osm.dataAsOf,
   credits: 'Map data © OpenStreetMap contributors (ODbL). Elevation: NASA SRTM.',
@@ -1058,7 +1102,7 @@ console.log('triangles by surface:', Object.fromEntries(Object.entries(totals).m
 // Width table for the named main streets (step 1.1).
 const table = new Map<string, { len: number; lanes: number[]; road: number[]; swL: number[]; swR: number[]; src: Set<string>; dual: boolean }>();
 for (const s of streets) {
-  if (s.kind !== 'drive' || !['primary', 'secondary', 'tertiary'].includes(s.cls) || !s.pts.some((p) => pointInRing(p, boundary))) continue;
+  if (s.kind !== 'drive' || !['primary', 'secondary', 'tertiary'].includes(s.cls) || !s.pts.some(inBoundary)) continue;
   const name = s.nameEn ?? s.name;
   if (!name) continue;
   let row = table.get(name);

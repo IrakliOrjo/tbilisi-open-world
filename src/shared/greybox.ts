@@ -85,6 +85,8 @@ export interface GbData {
   corners: { sw: [number, number]; se: [number, number]; nw: [number, number]; ne: [number, number] };
   terrain: HeightfieldMeta & { minH: number; maxH: number; file: string };
   boundary: number[];
+  /** Every boundary built in detail (the first is `boundary`). */
+  boundaries?: number[][];
   core: number[];
   viewpoints: GbViewpoint[];
   buildings: GbBuilding[];

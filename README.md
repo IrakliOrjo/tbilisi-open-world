@@ -1,6 +1,7 @@
 # Tbilisi open world
 
-A browser open-world game set in real districts of Tbilisi, starting with Vake.
+A browser open-world game set in real districts of Tbilisi: Vake, and Vera beside it to the east, built as one
+world (`districts/vake/district.json` names both boundaries), so the streets and the traffic run on from one into the other.
 Streets, buildings and terrain are generated from OpenStreetMap and SRTM elevation data.
 
 ## Run
@@ -28,7 +29,9 @@ a preview at its own address. Uncommitted work never goes online. The world, tex
 character are taken from this checkout's `public/`, so run the pipeline first if it changed.
 The first time on a computer, sign in with `npx wrangler login`.
 
-`npm run fetch:osm` downloads a fresh map snapshot into `data/raw/<district>/`.
+`npm run fetch:osm` downloads a fresh map snapshot into `data/raw/<district>/`. After the box in `district.json`
+has grown (a district added beside it), `npm run fetch:osm -- vake --keep` merges the download into the newest snapshot
+and keeps every element that snapshot already had as it was, so nothing corrected by hand moves.
 `npm run pipeline` runs every step in order.
 
 In the game: `W` `A` `S` `D` walk, `Shift` run, `Space` jump, click and move the mouse to look.
@@ -41,6 +44,7 @@ copies that as one line of text. The top-left panel always shows your position.
 `?x=…&y=…&h=…` in the address starts at a map position (metres from the origin) and heading,
 `?t=18.5` sets the time of day, `?character=<folder>` plays as another character from `public/characters`.
 `?traffic=0&people=0` turns the moving cars and the pedestrians off; other numbers scale them (`0.5` half, `2` double).
+`?near=250` loads the detailed streets within 250 m instead of 300 m, for measuring what that distance costs.
 
 ## Layout
 

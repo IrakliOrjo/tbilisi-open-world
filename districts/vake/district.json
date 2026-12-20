@@ -2,10 +2,10 @@
   "id": "vake",
   "name": { "en": "Vake", "ka": "ვაკე" },
   "comment": "fetchBBox is what gets downloaded: south, west, north, east. It must cover the boundary plus at least 200 m of backdrop on every side.",
-  "fetchBBox": [41.6975, 44.7300, 41.7220, 44.7850],
+  "fetchBBox": [41.6965, 44.7300, 41.7220, 44.8000],
   "osmSnapshot": null,
-  "boundaryRelation": 16355086,
-  "boundaryComment": "OSM relation 16355086 is the mapped Vake neighbourhood boundary (3.5 km2).",
+  "boundaryRelation": [16355086, 20126627],
+  "boundaryComment": "Built in detail: OSM relation 16355086, the mapped Vake neighbourhood boundary (3.5 km2), and 20126627, Vera beside it to the east (it takes in Zemo Vera, 16355087). One world, so the streets, traffic and rides run on from one into the other.",
   "core": [[44.7405, 41.7050], [44.7812, 41.7050], [44.7812, 41.7135], [44.7405, 41.7135]],
   "coreComment": "Phase 1 hero strip: Chavchavadze from the TSU end to the far side of Vake Park, with Paliashvili and Abashidze.",
   "detailZonesComment": "Places outside the boundary that are still built at full detail: everything within margin metres of the listed OSM ways (a lake outline, the road that leads to it).",
@@ -20,7 +20,8 @@
     { "name": "Abashidze St", "lon": 44.76437, "lat": 41.70782, "heading": 95 },
     { "name": "Paliashvili St", "lon": 44.76970, "lat": 41.70833, "heading": 95 },
     { "name": "Stairs, Burkiashvili St", "lon": 44.77095, "lat": 41.70506, "heading": 185 },
-    { "name": "Turtle Lake", "lon": 44.75290, "lat": 41.70160, "heading": 180 }
+    { "name": "Turtle Lake", "lon": 44.75290, "lat": 41.70160, "heading": 180 },
+    { "name": "Vera, Melikishvili Ave", "lon": 44.78438, "lat": 41.70747, "heading": 115 }
   ],
   "gatesComment": "Placeholder park entrances: a stone portal over a path. heading is the way you walk in, degrees clockwise from north; width is the gap in metres. A building standing in the way gets a passage cut through it, 'through' metres long.",
   "gates": [
@@ -31,6 +32,7 @@
     { "name": "Overview", "lon": 44.7600, "lat": 41.7000, "height": 700, "heading": 0, "pitch": -40 },
     { "name": "Vake Park entrance", "lon": 44.74836, "lat": 41.71147, "height": 12, "heading": 90, "pitch": -5 },
     { "name": "Chavchavadze, east end", "lon": 44.7790, "lat": 41.7091, "height": 25, "heading": 270, "pitch": -8 },
-    { "name": "Above Turtle Lake", "lon": 44.7545, "lat": 41.7005, "height": 60, "heading": 0, "pitch": -15 }
+    { "name": "Above Turtle Lake", "lon": 44.7545, "lat": 41.7005, "height": 60, "heading": 0, "pitch": -15 },
+    { "name": "Above Vera", "lon": 44.7800, "lat": 41.7020, "height": 300, "heading": 40, "pitch": -30 }
   ]
 }
