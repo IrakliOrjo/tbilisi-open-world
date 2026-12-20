@@ -19,6 +19,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { ROOT } from './lib/config.ts';
 import { VOICES, type Script, type ScriptLine } from './voices/cast.ts';
 
@@ -36,7 +37,7 @@ if (!MODELS[model]) fail(`Only ${Object.keys(MODELS).join(' and ')} speak Georgi
 
 const scriptFile = join(ROOT, 'pipeline', 'voices', `${mission}.ts`);
 if (!existsSync(scriptFile)) fail(`No script: ${scriptFile}`);
-const script = ((await import(scriptFile)) as { script: Script }).script;
+const script = ((await import(pathToFileURL(scriptFile).href)) as { script: Script }).script;
 if (only && !script[only]) fail(`No scene "${only}" in ${scriptFile} (there are: ${Object.keys(script).join(', ')}).`);
 
 /** The words alone, without the notes on how they are said. */

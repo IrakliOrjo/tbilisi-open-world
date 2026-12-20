@@ -1,5 +1,185 @@
 {
   "voices": {
+    "jaba/bet-1": {
+      "seconds": 3.65,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "bet-1.mp3"
+    },
+    "jaba/bet-2": {
+      "seconds": 0.92,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "bet-1.mp3"
+    },
+    "jaba/bet-3": {
+      "seconds": 5.87,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "bet-1.mp3"
+    },
+    "jaba/bet-4": {
+      "seconds": 2.07,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "bet-1.mp3"
+    },
+    "jaba/bet-no-1": {
+      "seconds": 4.97,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "bet-no-1.mp3"
+    },
+    "jaba/bet-no-2": {
+      "seconds": 0.96,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "bet-no-1.mp3"
+    },
+    "jaba/bet-no-3": {
+      "seconds": 6.37,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "bet-no-1.mp3"
+    },
+    "jaba/bet-silent-1": {
+      "seconds": 4.48,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "bet-silent-1.mp3"
+    },
+    "jaba/black-1": {
+      "seconds": 5.3,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "black-1.mp3"
+    },
+    "jaba/black-2": {
+      "seconds": 5.72,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "black-1.mp3"
+    },
+    "jaba/cut-1": {
+      "seconds": 5.2,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "cut-1.mp3"
+    },
+    "jaba/hello-1": {
+      "seconds": 4.58,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "hello-1.mp3"
+    },
+    "jaba/hello-2": {
+      "seconds": 3.16,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "hello-1.mp3"
+    },
+    "jaba/hello-3": {
+      "seconds": 1.04,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "hello-1.mp3"
+    },
+    "jaba/hello-4": {
+      "seconds": 3.56,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "hello-1.mp3"
+    },
+    "jaba/lost-1": {
+      "seconds": 3.61,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "lost-1.mp3"
+    },
+    "jaba/lost-2": {
+      "seconds": 3.92,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "lost-1.mp3"
+    },
+    "jaba/lost-3": {
+      "seconds": 1.87,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "lost-1.mp3"
+    },
+    "jaba/lost-4": {
+      "seconds": 1.06,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "lost-1.mp3"
+    },
+    "jaba/lost-5": {
+      "seconds": 4.5,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "lost-1.mp3"
+    },
+    "jaba/lost-6": {
+      "seconds": 2.96,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "lost-1.mp3"
+    },
+    "jaba/stolen-1": {
+      "seconds": 1.77,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stolen-1.mp3"
+    },
+    "jaba/stolen-2": {
+      "seconds": 1.77,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stolen-1.mp3"
+    },
+    "jaba/stolen-3": {
+      "seconds": 5.4,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "stolen-1.mp3"
+    },
+    "jaba/system-1": {
+      "seconds": 6.6,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "system-1.mp3"
+    },
+    "jaba/system-2": {
+      "seconds": 7.16,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "system-1.mp3"
+    },
+    "jaba/truth-1": {
+      "seconds": 1.79,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "truth-1.mp3"
+    },
+    "jaba/truth-2": {
+      "seconds": 1.1,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "truth-1.mp3"
+    },
+    "jaba/truth-3": {
+      "seconds": 5.03,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "truth-1.mp3"
+    },
+    "jaba/truth-silent-1": {
+      "seconds": 7.76,
+      "source": "ElevenLabs (Eleven v4)",
+      "licence": "ElevenLabs terms",
+      "from": "truth-silent-1.mp3"
+    },
     "marriage/cut-1": {
       "seconds": 5.46,
       "source": "ElevenLabs (Eleven v4)",

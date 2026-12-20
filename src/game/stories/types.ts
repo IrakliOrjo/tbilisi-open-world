@@ -36,6 +36,11 @@ export interface Story {
   /** The people of the street who can tell it (folders of public/characters). */
   who: string[];
   /**
+   * Told only by a passenger the app calls by this first name: as the app writes it, and in Georgian. (Asked for
+   * by ?story=, the passenger is given it.)
+   */
+  name?: [string, string];
+  /**
    * A later ride with the same passenger: the story (its id) they must have told this driver first. They are then
    * a regular, who asks for this driver by the app once `gap` other rides have been paid since (2 when left out).
    */

@@ -269,7 +269,7 @@ export class Talk {
     // A story that goes on from an earlier one is for the passenger who told that one, and comes before any other.
     // (Step S5.1: a story somebody rides along for is told whenever they came, and never without them.)
     const forced = along ?? STORIES.find((s) => s.id === this.force && s.who.includes(id) && !s.with);
-    const mine = STORIES.filter((s) => s.who.includes(id) && !s.with && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && (s.as ?? this.people[s.after])?.name === name)));
+    const mine = STORIES.filter((s) => s.who.includes(id) && !s.with && (!s.name || s.name[1] === first) && !this.told.has(s.id) && (!s.after || (this.told.has(s.after) && (s.as ?? this.people[s.after])?.name === name)));
     const next = mine.filter((s) => s.after), pool = next.length ? next : mine;
     // Step S4.2: what kind of passenger this is. Somebody come back to go on with their story is as they were.
     this.kind = forced || script || next.length ? 'plain' : this.forceKind ?? kindAt(this.hour?.() ?? 12, this.manner, Math.random());
@@ -277,7 +277,7 @@ export class Talk {
     if (opener.length) void this.line(first, opener[Math.floor(Math.random() * opener.length)]);
     this.story = forced ?? (ways.story && pool.length && Math.random() < CHANCE ? pool[Math.floor(Math.random() * pool.length)] : null);
     // (Asked for once in the address, a story is told once: after it the requests come as they would.)
-    if (forced) { this.force = null; this.rides.forceId = null; }
+    if (forced) { this.force = null; this.rides.forceId = null; this.rides.forceName = null; }
     // (Somebody who knows the driver already is glad to see them.)
     if (this.story?.after) this.mood = 1;
     const my = ++this.run;

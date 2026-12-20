@@ -11,6 +11,8 @@ export const VOICES = {
   // (Added 12 Dec 2026: Sandro's grandmother, and the self-help podcast in Bondo's ears.)
   bebo: { name: 'Bebo', id: 'RWYPDfIPh44IR4vu0Tru' },
   podcast: { name: 'Podcast', id: 'JiGXKMFB6715X6BArp3g' },
+  // (20 Dec 2026: Jaba, the casino passenger of src/game/stories/jaba.ts; made with Voice Design through the API.)
+  jaba: { name: 'Jaba', id: '03prQ0LuChTFsG9wrbM7' },
 } as const;
 
 // (Taxi game, 14 Dec 2026: the driver speaks with Sandro's voice; the grandmother passenger with Tsitso's.)

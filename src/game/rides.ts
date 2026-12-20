@@ -118,7 +118,7 @@ export const TOWN_SPEED = 6;
 /** First names for each of the people of the street (passersby.ts), as the app writes them and as the talk does (talk.ts); and the letters a surname is cut to. */
 export const NAMES: Record<string, [string, string][]> = {
   'woman-trench': [['Nino', 'ნინო'], ['Tamar', 'თამარი'], ['Mariam', 'მარიამი'], ['Ana', 'ანა']],
-  'man-leather': [['Giorgi', 'გიორგი'], ['Levan', 'ლევანი'], ['Dato', 'დათო'], ['Irakli', 'ირაკლი']],
+  'man-leather': [['Giorgi', 'გიორგი'], ['Levan', 'ლევანი'], ['Dato', 'დათო'], ['Irakli', 'ირაკლი'], ['Jaba', 'ჯაბა']],
   grandma: [['Eteri', 'ეთერი'], ['Manana', 'მანანა'], ['Nana', 'ნანა'], ['Tsiala', 'ციალა']],
   student: [['Luka', 'ლუკა'], ['Saba', 'საბა'], ['Sandro', 'სანდრო'], ['Nika', 'ნიკა']],
   'woman-blazer': [['Salome', 'სალომე'], ['Ketevan', 'ქეთევანი'], ['Natia', 'ნათია'], ['Sopo', 'სოფო']],
@@ -729,7 +729,7 @@ export class Rides {
     const ids = PASSERSBY.filter((p) => !p.officer).map((p) => p.id).filter((id) => !this.walkingOff(id));
     const id = this.forceId && NAMES[this.forceId] ? this.forceId : ids[Math.floor(Math.random() * ids.length)] ?? PASSERSBY[0].id;
     const names = NAMES[id] ?? [['Nika', 'ნიკა'] as [string, string]], pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
-    const called = pick(names);
+    const called = this.forceName ?? pick(names);
     // A regular asking for this driver again comes as who they were the first time.
     const known = this.forceId ? null : this.regular?.() ?? null;
     // Most passengers are rated well; a few are not.
@@ -798,6 +798,8 @@ export class Rides {
 
   /** For the checks: who the next request comes from (a folder of public/characters). */
   forceId: string | null = null;
+  /** The first name a story asked for by ?story= wants its teller to have ([as the app writes it, Georgian]). */
+  forceName: [string, string] | null = null;
   /** Set by the talk: the regular passenger who would ask for this driver now, if there is one (and the dice say so). */
   regular: (() => { id: string; name: string; ka: string; rating: number; rides: number; note?: string } | null) | null = null;
 
