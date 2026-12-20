@@ -4,6 +4,7 @@
 // traffic and the bumping. Rare: `share` says what part of the cars in the street it is.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
 import { CAR_SHAPES, CAR_SIZE } from './cars.ts';
 import { BODY_MINIBUS, BODY_MODEL, addModelBody } from './trafficSim.ts';
 import { HANDLING, handlingFor } from './vehicle.ts';
@@ -70,10 +71,39 @@ export interface VehicleModel {
   shell: THREE.BufferGeometry;
   left: THREE.BufferGeometry;
   right: THREE.BufferGeometry;
+  /**
+   * The same three with far fewer triangles, for a car some way off (see `carDetail`): a model car has about 25,000
+   * triangles, and some two hundred of them stand parked in the streets that are loaded.
+   */
+  far: { shell: THREE.BufferGeometry; left: THREE.BufferGeometry; right: THREE.BufferGeometry };
   /** Its colour picture; how rough (green) and how much metal (blue) each part is, as glTF has them; its fine bumps. */
   map: THREE.Texture | null;
   shine: THREE.Texture | null;
   bumps: THREE.Texture | null;
+}
+
+/**
+ * How far from the camera (m) a model car is still drawn with all its triangles; main.ts sets it from the quality
+ * level (quality.ts). Beyond it the light model is drawn, and its triangle counts are these.
+ */
+export const carDetail = { near: 70, shell: 2200, wheel: 120 };
+
+/** The same model with at most about `triangles` triangles: the same corners, pictures and all, fewer of them used. */
+function lighter(g: THREE.BufferGeometry, triangles: number): THREE.BufferGeometry {
+  const index = g.index, position = g.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!index || !position || index.count / 3 <= triangles) return g;
+  // (Read corner by corner: in the file the corners' places lie in one list with their other numbers.)
+  const places = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) { places[i * 3] = position.getX(i); places[i * 3 + 1] = position.getY(i); places[i * 3 + 2] = position.getZ(i); }
+  const all = Uint32Array.from(index.array);
+  let [kept] = MeshoptSimplifier.simplify(all, places, 3, triangles * 3, 0.05);
+  // A model in many small pieces, or with many seams in its picture (a wheel is both), gives up few triangles that
+  // way: then the pieces too small to see are dropped and the seams may be crossed. At the distance nobody can tell.
+  if (kept.length > triangles * 3 * 1.4) [kept] = MeshoptSimplifier.simplify(all, places, 3, triangles * 3, 0.12, ['Permissive', 'Prune']);
+  const out = new THREE.BufferGeometry();
+  for (const name of Object.keys(g.attributes)) out.setAttribute(name, g.getAttribute(name));
+  out.setIndex(new THREE.BufferAttribute(kept, 1));
+  return out;
 }
 
 export async function listVehicles(): Promise<string[]> {
@@ -94,7 +124,10 @@ async function loadVehicle(id: string, body: number): Promise<VehicleModel> {
   const material = shell.material as THREE.MeshStandardMaterial, map = material.map ?? null, shine = material.roughnessMap ?? null, bumps = material.normalMap ?? null;
   if (map) map.anisotropy = 4;
   await fitPictures([map, shine, bumps]);
-  return { id, body, config, shell: shell.geometry, left: part('wheel-left').geometry, right: part('wheel-right').geometry, map, shine, bumps };
+  await MeshoptSimplifier.ready;
+  const left = part('wheel-left').geometry, right = part('wheel-right').geometry;
+  const far = { shell: lighter(shell.geometry, carDetail.shell), left: lighter(left, carDetail.wheel), right: lighter(right, carDetail.wheel) };
+  return { id, body, config, shell: shell.geometry, left, right, far, map, shine, bumps };
 }
 
 /** Loads every car in public/vehicles and makes each known by its body number. One that cannot be loaded is left out. */

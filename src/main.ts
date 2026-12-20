@@ -23,6 +23,7 @@ import { Shop } from './game/shop.ts';
 import { Smoke } from './game/smoke.ts';
 import { QUALITIES, QUALITY, guessQuality, keepQuality, readQuality } from './game/quality.ts';
 import { pictures } from './game/pictures.ts';
+import { carDetail } from './game/vehicles.ts';
 import type { Quality } from './game/quality.ts';
 import { Events } from './game/events.ts';
 import { Hails } from './game/hails.ts';
@@ -85,6 +86,7 @@ async function start(): Promise<void> {
   // A first visit: the level is guessed from the computer (a lighter one where the graphics chip is the processor's own).
   let quality = chosen.by === 'nobody' ? await guessQuality() : chosen.level, look = QUALITY[quality];
   Object.assign(pictures, look.pictures);
+  carDetail.near = look.cars;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
   renderer.setPixelRatio(look.pixels(window.devicePixelRatio));
@@ -196,6 +198,7 @@ async function start(): Promise<void> {
     resize();
     amounts.traffic = asked.traffic * look.crowd; amounts.people = asked.people * look.crowd; amounts.dogs = asked.dogs * look.crowd;
     if (!look.shadows) atmosphere.sun.castShadow = false;
+    carDetail.near = look.cars;
     qualitySelect.value = next;
     qualityNote.textContent = `The picture was slow: graphics set to ${next}. Change it with H.`;
     qualityNote.hidden = false;
@@ -693,7 +696,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, events, hails, day, career, battery, rules, rain, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, events, hails, day, career, battery, rules, rain, damages, quality: { auto: autoQuality, lower, cars: carDetail, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();

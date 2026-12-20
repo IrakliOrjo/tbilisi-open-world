@@ -116,11 +116,12 @@ class Fleet {
   readonly right: THREE.InstancedMesh;
   private readonly model: VehicleModel;
 
-  constructor(model: VehicleModel, m: THREE.Material, capacity: number) {
+  /** `parts`: the model's own body and wheels, or its light ones for a car some way off. */
+  constructor(model: VehicleModel, parts: { shell: THREE.BufferGeometry; left: THREE.BufferGeometry; right: THREE.BufferGeometry }, m: THREE.Material, capacity: number) {
     this.model = model;
-    this.body = instanced(model.shell, m, capacity);
-    this.left = instanced(model.left, m, capacity * 2);
-    this.right = instanced(model.right, m, capacity * 2);
+    this.body = instanced(parts.shell, m, capacity);
+    this.left = instanced(parts.left, m, capacity * 2);
+    this.right = instanced(parts.right, m, capacity * 2);
   }
 
   get meshes(): THREE.InstancedMesh[] {
@@ -155,6 +156,8 @@ class Fleet {
 
   commit(): void {
     for (const mesh of this.meshes) {
+      // With no copies it is not drawn at all (nor into the shadows).
+      mesh.visible = mesh.count > 0;
       mesh.instanceMatrix.clearUpdateRanges();
       mesh.instanceMatrix.addUpdateRange(0, Math.max(1, mesh.count) * 16);
       mesh.instanceMatrix.needsUpdate = true;
@@ -164,11 +167,16 @@ class Fleet {
   }
 }
 
-/** One kind of model car: its parked copies, its copies in traffic, and the parts of one to drive. */
+/**
+ * One kind of model car: its parked copies, its copies in traffic, and the parts of one to drive. The copies near
+ * the camera are drawn with all the model's triangles, those further off with the light model (`carDetail`).
+ */
 export class ModelCar {
   readonly model: VehicleModel;
   readonly parked: Fleet;
+  readonly parkedFar: Fleet;
   readonly moving: Fleet;
+  readonly movingFar: Fleet;
   private readonly material: THREE.MeshStandardNodeMaterial;
   /** Step 12.5: the one driven, or any other real one, has see-through glass where vehicle.json says its windows are. */
   private readonly liveMaterial: THREE.MeshStandardNodeMaterial;
@@ -181,9 +189,14 @@ export class ModelCar {
     this.liveMaterial = glass ? material(model, environment) : this.material;
     if (glass) openUp(this.liveMaterial, glass);
     this.liveGlass = glass ? glassLayer(glass, environment) : null;
-    this.parked = new Fleet(model, this.material, 96);
-    this.moving = new Fleet(model, this.material, 16);
-    for (const mesh of [...this.parked.meshes, ...this.moving.meshes]) scene.add(mesh);
+    this.parked = new Fleet(model, model, this.material, 96);
+    this.parkedFar = new Fleet(model, model.far, this.material, 96);
+    this.moving = new Fleet(model, model, this.material, 16);
+    this.movingFar = new Fleet(model, model.far, this.material, 16);
+    for (const fleet of [this.parked, this.parkedFar, this.moving, this.movingFar]) {
+      fleet.commit();
+      for (const mesh of fleet.meshes) scene.add(mesh);
+    }
   }
 
   setEnvironment(environment: THREE.Texture): void {
