@@ -13,6 +13,8 @@ export const VOICES = {
   podcast: { name: 'Podcast', id: 'JiGXKMFB6715X6BArp3g' },
   // (20 Dec 2026: Jaba, the casino passenger of src/game/stories/jaba.ts; made with Voice Design through the API.)
   jaba: { name: 'Jaba', id: '03prQ0LuChTFsG9wrbM7' },
+  // (20 Dec 2026: Lamara, the grandmother afraid of machines, src/game/stories/lamara.ts; Voice Design, the lowest of three previews.)
+  lamara: { name: 'Lamara', id: 't8KCNa2LmO5ulZ6oM24Z' },
 } as const;
 
 // (Taxi game, 14 Dec 2026: the driver speaks with Sandro's voice; the grandmother passenger with Tsitso's.)

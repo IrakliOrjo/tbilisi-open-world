@@ -1,4 +1,5 @@
 import { jaba } from './jaba.ts';
+import { lamara } from './lamara.ts';
 import { lemon } from './lemon.ts';
 import { marriage } from './marriage.ts';
 import { marriage2 } from './marriage2.ts';
@@ -8,7 +9,7 @@ import { office } from './office.ts';
 import type { Story } from './types.ts';
 
 /** Every story there is. To add one: write its file beside these and put it in this list. */
-export const STORIES: Story[] = [marriage, marriage2, marriage3, marriage4, office, lemon, jaba];
+export const STORIES: Story[] = [marriage, marriage2, marriage3, marriage4, office, lemon, jaba, lamara];
 
 /**
  * Step T8.1 (begun): what a passenger says to what the driver does, with no story needed. Three ways of speaking:

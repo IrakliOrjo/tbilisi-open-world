@@ -119,7 +119,7 @@ export const TOWN_SPEED = 6;
 export const NAMES: Record<string, [string, string][]> = {
   'woman-trench': [['Nino', 'ნინო'], ['Tamar', 'თამარი'], ['Mariam', 'მარიამი'], ['Ana', 'ანა']],
   'man-leather': [['Giorgi', 'გიორგი'], ['Levan', 'ლევანი'], ['Dato', 'დათო'], ['Irakli', 'ირაკლი'], ['Jaba', 'ჯაბა']],
-  grandma: [['Eteri', 'ეთერი'], ['Manana', 'მანანა'], ['Nana', 'ნანა'], ['Tsiala', 'ციალა']],
+  grandma: [['Eteri', 'ეთერი'], ['Manana', 'მანანა'], ['Nana', 'ნანა'], ['Tsiala', 'ციალა'], ['Lamara', 'ლამარა']],
   student: [['Luka', 'ლუკა'], ['Saba', 'საბა'], ['Sandro', 'სანდრო'], ['Nika', 'ნიკა']],
   'woman-blazer': [['Salome', 'სალომე'], ['Ketevan', 'ქეთევანი'], ['Natia', 'ნათია'], ['Sopo', 'სოფო']],
   grandpa: [['Givi', 'გივი'], ['Tengiz', 'თენგიზი'], ['Otar', 'ოთარი'], ['Vakhtang', 'ვახტანგი']],
