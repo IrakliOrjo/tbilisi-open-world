@@ -11,8 +11,10 @@ import type { Collider, Physics } from './physics.ts';
 import { StreetLife } from './streetlife.ts';
 import type { Manifest, Overview, OverviewStreet, TileProps } from './types.ts';
 
-const LOAD_RADIUS = 300; // tiles whose centre is this close get loaded
-const KEEP_RADIUS = 390; // and are dropped beyond this
+// `?near=250` in the address tries another distance, for measuring what it saves (the drop distance moves with it).
+const NEAR = Number(new URLSearchParams(location.search).get('near')) || 300;
+const LOAD_RADIUS = NEAR; // tiles whose centre is this close get loaded
+const KEEP_RADIUS = NEAR + 90; // and are dropped beyond this
 const MAX_LOADING = 4;
 
 type Ranges = Record<string, [number, number]>;
@@ -220,6 +222,18 @@ export class World {
   }
 
   /** Ground height from the coarse grid (10 m): good for placing things before tiles arrive. */
+  private detailed: Set<string> | null = null;
+
+  /**
+   * Whether a spot (x east, y north: map metres) lies where the streets are built in detail, kerbs, pavements and
+   * all, and not only in the distant view round the edge. Rides and hails pick their kerbs only there.
+   */
+  detailedAt(x: number, y: number): boolean {
+    this.detailed ??= new Set(this.manifest.tiles.map((t) => `${t.ix}_${t.iy}`));
+    const size = this.manifest.tileSize;
+    return this.detailed.has(`${Math.floor(x / size)}_${Math.floor(y / size)}`);
+  }
+
   heightAt(x: number, z: number): number {
     return this.heights.sample(x, -z);
   }

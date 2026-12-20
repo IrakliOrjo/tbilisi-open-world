@@ -1038,6 +1038,8 @@ export class Rides {
     const hit = N.randomSpot(true, x, y, near, far, Math.random, s);
     if (!hit || N.laneJunction[hit.line] >= 0) return null;
     const laneX = s.x, laneY = s.y, laneZ = s.z, n = Math.hypot(s.dx, s.dy) || 1, heading = Math.atan2(s.dx, s.dy);
+    // The lanes run on past the streets built in detail, into the distant view round the edge: nobody waits out there.
+    if (!this.world.detailedAt(laneX, laneY)) return null;
     // The pavement on the right of the way the lane runs (the traffic keeps right), close by: the lane along the kerb, not one in the middle of an avenue.
     const rx = s.dy / n, ry = -s.dx / n;
     const path = N.nearestPath(laneX + rx * 4, laneY + ry * 4, 3.5, k);
