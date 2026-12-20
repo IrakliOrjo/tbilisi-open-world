@@ -33,7 +33,6 @@ export class Rain {
     this.spots = new Float32Array(n * 3);
     for (let i = 0; i < n * 3; i++) this.spots[i] = Math.random();
     this.at = new THREE.BufferAttribute(new Float32Array(n * 6), 3);
-    this.at.setUsage(THREE.DynamicDrawUsage);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', this.at);
     this.material = new THREE.LineBasicMaterial({ color: 0xb9c8d6, transparent: true, opacity: 0, depthWrite: false, fog: false });

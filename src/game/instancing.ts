@@ -149,8 +149,8 @@ export class Pool {
     g.setIndex(model.index);
     this.a = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
     this.b = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-    this.a.setUsage(THREE.DynamicDrawUsage);
-    this.b.setUsage(THREE.DynamicDrawUsage);
+    // Not marked as ever-changing (DynamicDrawUsage): the renderer sends such a list to the graphics card whole on
+    // every frame, changed or not (4 MB a frame for the trees alone). `commit` says when there is something to send.
     g.setAttribute('ia', this.a);
     g.setAttribute('ib', this.b);
     g.instanceCount = 0;

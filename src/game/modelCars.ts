@@ -101,7 +101,7 @@ function instanced(geometry: THREE.BufferGeometry, m: THREE.Material, capacity: 
   g.setIndex(geometry.index);
   g.setAttribute('ib', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
   const mesh = new THREE.InstancedMesh(g, m, capacity);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  // (Not DynamicDrawUsage: see Pool in instancing.ts. `commit` says when the places have changed.)
   // The copies are spread round the player: the mesh as a whole is always in view.
   mesh.frustumCulled = false;
   mesh.castShadow = mesh.receiveShadow = true;
