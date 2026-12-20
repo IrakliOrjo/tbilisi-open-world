@@ -14,6 +14,7 @@ import { lit } from './light.ts';
 import { ModelCar } from './modelCars.ts';
 import { BODY_BUS, BODY_GERMAN, BODY_MINIBUS, BODY_OLD, BODY_TIPPER, BODY_TOW, BODY_VAN, CODE_KINDS, POLICE_PAINT, POLICE_SHARE, isBus, kindPaint } from './trafficSim.ts';
 export { POLICE_PAINT } from './trafficSim.ts';
+import { carDetail } from './vehicles.ts';
 import type { VehicleModel } from './vehicles.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
@@ -658,6 +659,8 @@ export class Cars {
   /** The cars made from model files, by body number: drawn as their makers made them (modelCars.ts). */
   private readonly models = new Map<number, ModelCar>();
   private readonly tiles = new Map<string, number[]>();
+  /** Where the camera is (game x and z), and where it was when the parked model cars were last told near from far. */
+  private readonly eye = { x: 0, z: 0, splitX: 1e9, splitZ: 1e9 };
   /** Parked cars that have been driven away: they are no longer drawn where they stood. */
   private readonly gone = new Set<string>();
   private readonly liveMaterial: THREE.Material;
@@ -759,20 +762,42 @@ export class Cars {
     this.redraw();
   }
 
+  /**
+   * Call every frame with the camera's place. The model cars near it are drawn with all their triangles, the rest
+   * with their light models (`carDetail`): the parked ones are told apart again when the camera has moved a few metres.
+   */
+  update(x: number, z: number): void {
+    const e = this.eye;
+    e.x = x; e.z = z;
+    if (Math.hypot(x - e.splitX, z - e.splitZ) > 6) this.redrawModels();
+  }
+
+  private redrawModels(): void {
+    const e = this.eye, near = carDetail.near;
+    e.splitX = e.x; e.splitZ = e.z;
+    for (const m of this.models.values()) { m.parked.clear(); m.parkedFar.clear(); }
+    for (const list of this.tiles.values()) {
+      for (let i = 0; i + 6 < list.length; i += 7) {
+        const made = this.models.get(list[i + 5]);
+        if (!made || this.gone.has(`${list[i]},${list[i + 1]}`)) continue;
+        const x = list[i], z = -list[i + 1];
+        (Math.hypot(x - e.x, z - e.z) < near ? made.parked : made.parkedFar).add(x, list[i + 2], z, list[i + 3], list[i + 4], 0, 0, 0);
+      }
+    }
+    for (const m of this.models.values()) { m.parked.commit(); m.parkedFar.commit(); }
+  }
+
   private redraw(): void {
     this.pools.forEach((p) => p.clear());
-    for (const m of this.models.values()) m.parked.clear();
     for (const list of this.tiles.values()) {
       for (let i = 0; i + 6 < list.length; i += 7) {
         const c = Cars.car(list, i);
         if (this.gone.has(c.id)) continue;
-        const made = this.models.get(c.body);
-        if (made) made.parked.add(c.x, c.ground, -c.y, c.heading, c.pitch, 0, 0, 0);
-        else this.pools[c.body]?.add(c.x, c.ground, -c.y, -c.heading, c.pitch, c.paint, c.plate, 0);
+        if (!this.models.has(c.body)) this.pools[c.body]?.add(c.x, c.ground, -c.y, -c.heading, c.pitch, c.paint, c.plate, 0);
       }
     }
     this.pools.forEach((p) => p.commit());
-    for (const m of this.models.values()) m.parked.commit();
+    this.redrawModels();
   }
 
   /** The parked car nearest to a spot on the ground (game x and z), no farther than `reach` from its middle. */
@@ -926,11 +951,12 @@ export class Cars {
   drawMoving(cars: readonly MovingCar[], lift: (car: MovingCar) => number, lights: boolean): void {
     this.moving.forEach((p) => p.clear());
     this.movingWheels.forEach((w) => { w[0].clear(); w[1].clear(); });
-    for (const m of this.models.values()) m.moving.clear();
+    for (const m of this.models.values()) { m.moving.clear(); m.movingFar.clear(); }
+    const e = this.eye, near = carDetail.near;
     for (const c of cars) {
       const y = c.z + lift(c), made = this.models.get(c.body), lamps = (lights ? 1 : 0) + (c.braking ? 2 : 0);
       if (made) {
-        made.moving.add(c.x, y, -c.y, c.heading, c.pitch, lamps, -c.rolled / made.model.config.wheel, c.steer);
+        (Math.hypot(c.x - e.x, -c.y - e.z) < near ? made.moving : made.movingFar).add(c.x, y, -c.y, c.heading, c.pitch, lamps, -c.rolled / made.model.config.wheel, c.steer);
         continue;
       }
       this.moving[c.body]?.add(c.x, y, -c.y, -c.heading, c.pitch, c.paint, c.plate, (lights ? 1 : 0) + (c.braking ? 2 : 0));
@@ -940,7 +966,7 @@ export class Cars {
     this.moving.forEach((p) => p.commit());
     // A car drawn here has the one pool for both sides: committed twice, which does no harm.
     this.movingWheels.forEach((w) => { w[0].commit(); w[1].commit(); });
-    for (const m of this.models.values()) m.moving.commit();
+    for (const m of this.models.values()) { m.moving.commit(); m.movingFar.commit(); }
   }
 
   /** Adds the four wheels of a car standing at (x, y, z) game metres, `heading` (map, clockwise) and `pitch`: rolled by `spin`, the front ones steered by `steer`. */

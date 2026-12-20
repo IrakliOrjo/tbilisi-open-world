@@ -14,6 +14,8 @@ export interface QualitySettings {
   shadows: { size: number; cascades: number; distance: number } | null;
   /** Cars, people and animals, against the usual amount. */
   crowd: number;
+  /** How far from the camera (m) a car made from a model file is drawn with all its triangles (vehicles.ts); beyond it, its light model. */
+  cars: number;
   /**
    * How much memory the pictures take on the graphics card (see pictures.ts; they cannot be changed once loaded: it
    * takes a reload): the models' pictures and the ground's textures against the size in their files (0.5: half as
@@ -23,9 +25,9 @@ export interface QualitySettings {
 }
 
 export const QUALITY: Record<Quality, QualitySettings> = {
-  high: { antialias: true, pixels: (s) => Math.min(s, 2), shadows: { size: 2048, cascades: 3, distance: 320 }, crowd: 1, pictures: { models: 1, ground: 1, farGround: 4096 } },
-  medium: { antialias: false, pixels: (s) => Math.min(s, 1.25), shadows: { size: 2048, cascades: 1, distance: 110 }, crowd: 0.75, pictures: { models: 0.5, ground: 1, farGround: 4096 } },
-  low: { antialias: false, pixels: (s) => Math.min(s, 1) * 0.75, shadows: null, crowd: 0.5, pictures: { models: 0.5, ground: 0.5, farGround: 2048 } },
+  high: { antialias: true, pixels: (s) => Math.min(s, 2), shadows: { size: 2048, cascades: 3, distance: 320 }, crowd: 1, cars: 70, pictures: { models: 1, ground: 1, farGround: 4096 } },
+  medium: { antialias: false, pixels: (s) => Math.min(s, 1.25), shadows: { size: 2048, cascades: 1, distance: 110 }, crowd: 0.75, cars: 45, pictures: { models: 0.5, ground: 1, farGround: 4096 } },
+  low: { antialias: false, pixels: (s) => Math.min(s, 1) * 0.75, shadows: null, crowd: 0.5, cars: 28, pictures: { models: 0.5, ground: 0.5, farGround: 2048 } },
 };
 
 const KEY = 'taxi.quality';

@@ -56,6 +56,7 @@ export class StreetLife {
   update(camera: THREE.Vector3): void {
     (viewer.value as THREE.Vector3).copy(camera);
     this.trees.update(camera.x, camera.z);
+    this.cars.update(camera.x, camera.z);
     this.lamps.update(camera.x, camera.z);
     this.field.update(camera.x, camera.z);
   }

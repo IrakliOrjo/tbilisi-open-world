@@ -23,6 +23,8 @@ import { Shop } from './game/shop.ts';
 import { Smoke } from './game/smoke.ts';
 import { QUALITIES, QUALITY, guessQuality, keepQuality, readQuality } from './game/quality.ts';
 import { pictures } from './game/pictures.ts';
+import { carDetail } from './game/vehicles.ts';
+import { FrameTimes, makeReport } from './game/report.ts';
 import type { Quality } from './game/quality.ts';
 import { Events } from './game/events.ts';
 import { Hails } from './game/hails.ts';
@@ -85,6 +87,7 @@ async function start(): Promise<void> {
   // A first visit: the level is guessed from the computer (a lighter one where the graphics chip is the processor's own).
   let quality = chosen.by === 'nobody' ? await guessQuality() : chosen.level, look = QUALITY[quality];
   Object.assign(pictures, look.pictures);
+  carDetail.near = look.cars;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
   renderer.setPixelRatio(look.pixels(window.devicePixelRatio));
@@ -175,7 +178,37 @@ async function start(): Promise<void> {
   qualitySelect.addEventListener('keydown', (e) => e.preventDefault());
   qualityRow.append(qualitySelect);
   soundPanel.append(qualityRow);
-  document.body.append(soundPanel);
+  // And under that: the report on why the game is slow here (report.ts), to copy and send.
+  const times = new FrameTimes();
+  let reporting = false;
+  const reportButton = Object.assign(document.createElement('button'), { className: 'report-button', textContent: 'Performance report' });
+  const reportPanel = Object.assign(document.createElement('div'), { id: 'report', className: 'panel', hidden: true });
+  const reportText = Object.assign(document.createElement('textarea'), { readOnly: true });
+  const reportCopy = Object.assign(document.createElement('button'), { textContent: 'Copy' });
+  const reportClose = Object.assign(document.createElement('button'), { textContent: 'Close' });
+  reportPanel.append(reportText, reportCopy, reportClose);
+  reportCopy.addEventListener('click', () => {
+    reportText.select();
+    void navigator.clipboard?.writeText(reportText.value).then(() => { reportCopy.textContent = 'Copied'; }, () => { reportCopy.textContent = 'Select all and copy'; });
+  });
+  reportClose.addEventListener('click', () => { reportPanel.hidden = true; });
+  reportText.addEventListener('keydown', (e) => e.stopPropagation());
+  reportButton.addEventListener('click', () => {
+    if (reporting) return;
+    reporting = true;
+    reportCopy.textContent = 'Copy';
+    reportPanel.hidden = false;
+    void makeReport({
+      times,
+      counts: perfLine,
+      way: () => ((renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL'),
+      size: () => ({ width: canvas.width, height: canvas.height }),
+      scale: (k) => { renderer.setPixelRatio(look.pixels(window.devicePixelRatio) * k); resize(); },
+      level: () => `${quality}${autoQuality.lowered ? ' (lowered by the game on this visit)' : chosen.by === 'nobody' ? ' (guessed from the computer)' : ` (chosen by ${chosen.by === 'game' ? 'the game on an earlier visit' : `the ${chosen.by}`})`}`,
+    }, (progress) => { reportText.value = progress; }).then((text) => { reportText.value = text; }, (e: unknown) => { reportText.value = `The report could not be made: ${e instanceof Error ? e.message : String(e)}`; }).finally(() => { reporting = false; });
+  });
+  soundPanel.append(reportButton);
+  document.body.append(soundPanel, reportPanel);
   const qualityNote = Object.assign(document.createElement('div'), { id: 'quality-note', className: 'panel', hidden: true });
   document.body.append(qualityNote);
   /**
@@ -196,6 +229,7 @@ async function start(): Promise<void> {
     resize();
     amounts.traffic = asked.traffic * look.crowd; amounts.people = asked.people * look.crowd; amounts.dogs = asked.dogs * look.crowd;
     if (!look.shadows) atmosphere.sun.castShadow = false;
+    carDetail.near = look.cars;
     qualitySelect.value = next;
     qualityNote.textContent = `The picture was slow: graphics set to ${next}. Change it with H.`;
     qualityNote.hidden = false;
@@ -693,13 +727,20 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, events, hails, day, career, battery, rules, rain, damages, quality: { auto: autoQuality, lower, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, events, hails, day, career, battery, rules, rain, damages, quality: { auto: autoQuality, lower, cars: carDetail, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
   let frames = 0, fpsTime = 0, fps = 0, hudTime = 0;
   msg.textContent = 'Loading the streets around you…';
+  /** The line of counts shown with ?debug, and put in the performance report. */
+  const perfLine = (): string => {
+    const info = renderer.info.render, p = character.position;
+    const hh = Math.floor(atmosphere.hours), mm = String(Math.round((atmosphere.hours - hh) * 60)).padStart(2, '0');
+    return `${fps.toFixed(0)} fps · ${quality} · ${(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL'} · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.buses} buses, ${population.counts.walkers} people, ${population.counts.dogs} dogs` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
+  };
   renderer.setAnimationLoop(() => {
+    times.begin();
     timer.update();
     const dt = Math.min(timer.getDelta(), 1 / 20);
     const key = (c: string): number => (held.has(c) ? 1 : 0);
@@ -759,7 +800,9 @@ async function start(): Promise<void> {
     carSound.update(dt, driving.stage, driving.car, driving.stage === 'driving' && held.has('KeyC'));
     streetSound.update(dt, driving.focus, atmosphere.hours, driving.stage === 'driving' || driving.stage === 'in');
     sound.update(camera, driving.focus);
+    times.drawBegin();
     renderer.render(scene, camera);
+    times.drawEnd();
 
     const waiting = world.groundState(p.x, p.z) === 'pending';
     if (msg.hidden === waiting) msg.hidden = !waiting;
@@ -814,7 +857,7 @@ async function start(): Promise<void> {
     }
 
     // The frame rate over a longer count, for lowering the quality (see `autoQuality`). Real time, not the game's: a slow frame is cut short there.
-    if (autoQuality.on && playing && !waiting && !document.hidden) {
+    if (autoQuality.on && playing && !waiting && !document.hidden && !reporting) {
       const real = timer.getDelta();
       if (autoQuality.rest > 0) autoQuality.rest -= real;
       else {
@@ -841,10 +884,9 @@ async function start(): Promise<void> {
       streetEl.textContent = s?.name ?? '';
       streetEnEl.textContent = s?.nameEn ?? '';
       if (debug) spotEl.textContent = `x ${Math.round(p.x)}, y ${Math.round(-p.z)} · facing ${Math.round((((follow.heading * 180) / Math.PI) % 360 + 360) % 360)}°`;
-      const info = renderer.info.render;
-      const hh = Math.floor(atmosphere.hours), mm = String(Math.round((atmosphere.hours - hh) * 60)).padStart(2, '0');
-      if (debug) perfEl.textContent = `${fps.toFixed(0)} fps · ${quality} · ${(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL'} · ${(info.triangles / 1000).toFixed(0)}k triangles · ${info.drawCalls} draws · ${world.loadedTiles} tiles${population ? ` · ${population.counts.cars} cars, ${population.counts.buses} buses, ${population.counts.walkers} people, ${population.counts.dogs} dogs` : ''} · ${Math.round(p.y)} m · ${hh}:${mm}${character.speedScale === 1 ? '' : ` · speed ×${character.speedScale}`}`;
+      if (debug) perfEl.textContent = perfLine();
     }
+    times.end();
   });
 }
 

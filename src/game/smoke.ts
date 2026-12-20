@@ -39,7 +39,6 @@ export class Smoke {
   constructor(scene: THREE.Scene) {
     const geometry = new THREE.PlaneGeometry(1, 1);
     this.fade = new THREE.InstancedBufferAttribute(new Float32Array(PUFFS), 1);
-    this.fade.setUsage(THREE.DynamicDrawUsage);
     const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false });
     material.opacityNode = texture(puffPicture(), uv()).a.mul(instancedBufferAttribute(this.fade));
     this.mesh = new THREE.InstancedMesh(geometry, material, PUFFS);
