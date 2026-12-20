@@ -72,7 +72,7 @@ const dome = (r: number, h: number, y0: number, rings = 3): [number, number][] =
 const LEAVES = ['#3f6f2a', '#4a7d2e', '#447428', '#52852f', '#3a6627'].map(hex);
 
 /** A square bar between two points in space (map x, map y, height), `t` thick. */
-function bar(mesh: Mesh, a: P3, b: P3, t: number, color: Rgb): void {
+export function bar(mesh: Mesh, a: P3, b: P3, t: number, color: Rgb): void {
   const dx = b[0] - a[0], dy = b[1] - a[1], dh = b[2] - a[2], L = Math.hypot(dx, dy, dh) || 1;
   const dir = [dx / L, dy / L, dh / L], flat = Math.hypot(dir[0], dir[1]);
   const u = flat > 1e-3 ? [-dir[1] / flat, dir[0] / flat, 0] : [1, 0, 0];

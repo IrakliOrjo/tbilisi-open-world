@@ -305,6 +305,39 @@
      1763.5
     ]
    ]
+  },
+  {
+   "name": "Axis Towers podium: the forecourt between the sidewalk and the shopfronts, from the church railing to the west end",
+   "ring": [
+    [
+     -3638.94,
+     1982.23
+    ],
+    [
+     -3638.6,
+     1985.0
+    ],
+    [
+     -3637.8,
+     1989.7
+    ],
+    [
+     -3645.4,
+     1991.3
+    ],
+    [
+     -3646.5,
+     1988.9
+    ],
+    [
+     -3689.9,
+     1998.5
+    ],
+    [
+     -3691.7,
+     1993.78
+    ]
+   ]
   }
  ]
 }
