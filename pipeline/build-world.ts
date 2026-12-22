@@ -175,11 +175,13 @@ const areas = [...riverAreas, ...extractAreas(osm, inGrid)];
 const handPaved: Pt[][] = [];
 /** With `"as": "setts"`: stone setts laid flush with the ground, slopes and all, with no kerb (a park plaza, a faced bank). */
 const handSetts: Pt[][] = [];
+/** With `"as": "island"`: a raised island in the carriageway, cut out of the asphalt (the strip of trees between an avenue and its lay-by). */
+const handIslands: Pt[][] = [];
 {
   const file = resolve(ROOT, 'districts', district.id, 'overrides/paving.json');
   if (existsSync(file)) {
     for (const a of (JSON.parse(readFileSync(file, 'utf8')) as { areas?: { ring: Pt[]; as?: string }[] }).areas ?? []) {
-      if (a.ring?.length >= 3) (a.as === 'setts' ? handSetts : handPaved).push(a.ring);
+      if (a.ring?.length >= 3) (a.as === 'setts' ? handSetts : a.as === 'island' ? handIslands : handPaved).push(a.ring);
     }
   }
   [...handPaved, ...handSetts].forEach((ring, i) => areas.push({ id: -1000 - i, kind: 'plaza', outer: ring.flatMap(([x, y]) => [x, y]) }));
@@ -789,7 +791,7 @@ writeFileSync(resolve(ROOT, 'public/world', district.id, 'nav.json'), JSON.strin
 writeFileSync(resolve(ROOT, 'public/world', district.id, 'nav.bin'), Buffer.from(nav.points.buffer));
 // The islands, trimmed so a bus in the lane beside one clears its kerb.
 const BUS_CLEAR = 1.55;
-for (const island of islands) {
+for (const island of [...islands, ...handIslands.map((ring) => ({ ring: oriented(ring, true) }))]) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of island.ring) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   let region = ringRegion(island.ring);

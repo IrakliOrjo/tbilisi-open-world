@@ -92,6 +92,11 @@
           850
         ]
       ]
+    },
+    {
+      "name": "Kostava Street, north of the filling station: the wooded bank behind the stone-piered fence (from the street photographs, its depth an estimate)",
+      "cover": "wood",
+      "ring": [[-1452,1981],[-1468,2010],[-1484,2037],[-1462,2046],[-1436,2020],[-1418,1990],[-1432,1978]]
     }
   ]
 }

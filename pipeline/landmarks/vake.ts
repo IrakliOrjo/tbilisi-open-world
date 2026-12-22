@@ -23,6 +23,7 @@ import { trinity } from './vake-trinity.ts';
 import { tsu1, tsu2, tsu2Dome } from './vake-tsu2.ts';
 import { melikishviliWall } from './vera-melikishvili-wall.ts';
 import { kostavaWall, kostavaWallPit } from './vera-kostava-wall.ts';
+import { gulf, gulfKiosk, hilton, library } from './vera-kostava-east.ts';
 import { shadrevani } from './vera-shadrevani.ts';
 import { veraSeated } from './vera-seated.ts';
 import { philharmonicDeck, philharmonicDrum, philharmonicEdge, philharmonicStairs } from './vera-philharmonic.ts';
@@ -158,6 +159,10 @@ export const landmarks: Record<string, Landmark> = {
   r18129594: philharmonicEdge, // the deck's edge over Kostava Street
   w1241446975: melikishviliWall, // the stone wall with shops in its arches, Melikishvili Avenue at Petriashvili Street
   w1237077709: kostavaWall, // the retaining wall by Kostava Street, where the map has a shed
+  w189826190: library, // the Technical Library, 47 Kostava Street: concrete fins over a row of shops
+  r7658964: hilton, // the Hilton on Kostava Street, still in its scaffolding
+  w1167371837: gulf, // the Gulf filling station on Kostava Street: canopy, pumps, price board
+  w1445866456: gulfKiosk, // its kiosk
   ...veraSeated, // houses on the uphill side of Melikishvili Avenue, let down to its pavement
   w1079435996: shadrevani, // Shadrevani, 1 Petriashvili Street: the brick garden wall along the street
 };

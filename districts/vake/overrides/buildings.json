@@ -130,5 +130,21 @@
   "w198114875": {"levels": 4, "archetype": "old", "material": "weathered", "color": "#b5a998", "ground": "homes"},
   "w218974323": {"levels": 7, "archetype": "avenue", "material": "plaster", "color": "#cda88b", "base": {"levels": 1, "color": "#b98f75", "as": "bands"}, "ground": "arcade"},
   "w281437260": {"levels": 5, "archetype": "avenue", "material": "plaster", "color": "#d8c4a0", "ground": "homes"},
-  "w198114601": {"levels": 9, "archetype": "avenue", "material": "plaster", "color": "#d2b795", "ground": "homes"}
+  "w198114601": {"levels": 9, "archetype": "avenue", "material": "plaster", "color": "#d2b795", "ground": "homes"},
+  "w77639317": {"levels":3,"archetype":"avenue","material":"plaster","color":"#a9b4b0","ground":"shops"},
+  "w1321508891": {"levels":3},
+  "w1321508892": {"levels":3},
+  "w189796124": {"levels":2,"archetype":"old","material":"stone","color":"#b98f7e","ground":"homes"},
+  "w163793452": {"levels":7,"archetype":"modern","material":"brick","color":"#7d4a3c","base":{"levels":2,"color":"#cbc1b0","as":"bands"},"ground":"shops"},
+  "w280569708": {"levels":3,"archetype":"avenue","material":"stone","color":"#c8ad7a","ground":"homes"},
+  "w278885372": {"levels":3,"archetype":"avenue","material":"plaster","color":"#d3cab8","base":{"levels":1,"color":"#93826d","as":"bands"},"ground":"homes"},
+  "w189796121": {"levels":6,"archetype":"modern","material":"plaster","color":"#e2e2df","ground":"shops"},
+  "w278812621": {"levels":5,"archetype":"avenue","material":"plaster","color":"#dcdbd5","ground":"homes"},
+  "w1235861077": {"levels":5},
+  "w278812629": {"levels":1,"height":4.4,"archetype":"public","material":"brick","color":"#dfdfdb","ground":"shops"},
+  "w1278771525": {"archetype":"public","material":"panel","color":"#a8977f","ground":"shops"},
+  "w189826190": {"levels":5,"height":17.8},
+  "w58071039": {"levels":2},
+  "w1215625107": {"levels":1,"archetype":"public","material":"plaster","color":"#5a5350","ground":"shops"},
+  "r7658964": {"levels":8,"archetype":"avenue","material":"stone","color":"#bba27b","ground":"homes"}
 }
