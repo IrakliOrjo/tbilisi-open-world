@@ -1,0 +1,21 @@
+{
+  "comment": "The views of Vera compared before and after its street review (V0.4 and V10.2): node tools/review/match.mjs --views districts/vake/review/vera-before.json --set street --out .review/before (and --set above --near 900).",
+  "above": [
+    { "name": "above-0-all", "view": "-1550,1400,1250,0,-90,55" },
+    { "name": "above-1-from-south", "view": "-1550,300,550,0,-35,55" },
+    { "name": "above-2-from-north", "view": "-1450,2500,450,180,-35,55" },
+    { "name": "above-3-from-vake", "view": "-2700,1300,450,85,-30,55" },
+    { "name": "above-4-from-river", "view": "-500,1700,400,260,-32,55" }
+  ],
+  "street": [
+    { "view": "V1.1-03:along" }, { "view": "V1.1-14:N" }, { "view": "V1.2-25" },
+    { "view": "V2.1-08:along" }, { "view": "V2.2-12:E" }, { "view": "V2.3-26" },
+    { "view": "V3.1-02:along" }, { "view": "V3.2-05:along" }, { "view": "V3.4-06" },
+    { "view": "V4.1-08:along" }, { "view": "V4.3-15" }, { "view": "V4.4-01" },
+    { "view": "V5.1-04:along" }, { "view": "V5.1-15:along" }, { "view": "V5.3-02:along" },
+    { "view": "V6.1-05:along" }, { "view": "V6.2-08:along" }, { "view": "V6.3-08:along" },
+    { "view": "V7.1-08:along" }, { "view": "V7.2-04:along" }, { "view": "V7.4-04:along" },
+    { "view": "V8.1-05:along" }, { "view": "V8.2-03:along" }, { "view": "V8.4-04:along" },
+    { "view": "V9.1-10:along" }, { "view": "V9.2-08:along" }, { "view": "V9.3-02:along" }
+  ]
+}
