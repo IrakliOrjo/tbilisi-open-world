@@ -21,6 +21,9 @@ import { school55 } from './vake-school55.ts';
 import { taktakishvili16 } from './vake-taktakishvili16.ts';
 import { trinity } from './vake-trinity.ts';
 import { tsu1, tsu2, tsu2Dome } from './vake-tsu2.ts';
+import { melikishviliWall } from './vera-melikishvili-wall.ts';
+import { veraSeated } from './vera-seated.ts';
+import { philharmonicDeck, philharmonicDrum, philharmonicEdge, philharmonicStairs } from './vera-philharmonic.ts';
 
 /** The window grid stores bay widths in one byte; this is the width that byte really stands for. */
 const bayOf = (metres: number): number => 1.5 + (bayCode(metres) * 6) / 255;
@@ -147,6 +150,12 @@ export const landmarks: Record<string, Landmark> = {
   w572041280: czechEmbassy, // the Czech Embassy, 37 Chavchavadze Avenue: louvres and antenna; its gate, guard booth, flags and bicycle stand on the avenue
   w1144545919: hausart, // Hausart Plaza, 60b Chavchavadze Avenue: the tower over the east part of its glass base, in its three bands
   r17840557: tsu1, // Tbilisi State University, Building 1, 1 Chavchavadze Avenue: grey stone ground storey, cream blocks above
+  r18129600: philharmonicDrum, // Tbilisi Concert Hall, 1 Melikishvili Avenue: the glass drum under its disc of a roof
+  r18129601: philharmonicStairs, // its stair tower
+  r18129593: philharmonicDeck, // the deck it stands on, level with the avenue
+  r18129594: philharmonicEdge, // the deck's edge over Kostava Street
+  w1241446975: melikishviliWall, // the stone wall with shops in its arches, Melikishvili Avenue at Petriashvili Street
+  ...veraSeated, // houses on the uphill side of Melikishvili Avenue, let down to its pavement
 };
 
 /** Ground a landmark needs levelled before anything is built on it. */
