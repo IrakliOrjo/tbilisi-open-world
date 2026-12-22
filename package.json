@@ -23,6 +23,8 @@
     "voice": "node pipeline/voice.ts",
     "add:sound": "node pipeline/add-sound.ts",
     "pipeline": "node pipeline/fetch-osm.ts && node pipeline/fetch-dem.ts && node pipeline/fetch-textures.ts && node pipeline/fetch-character.ts && node pipeline/build-world.ts && node pipeline/build-greybox.ts",
+    "review:stops": "node pipeline/review-stops.ts",
+    "review:match": "node tools/review/match.mjs",
     "deploy": "node pipeline/deploy.ts",
     "sfx": "node pipeline/sfx.ts"
   },

@@ -144,6 +144,18 @@ To see the guess, open the 2D debug map and choose "Colour buildings by: buildin
 
 Rebuild with `npm run build:world` (and `npm run build:greybox` for the 2D map) after editing either file.
 
+## Reviewing streets against Google Maps
+
+`districts/<id>/review/<area>-steps.json` lists the steps of a street review (which streets, which side, which landmarks).
+`npm run review:stops` turns it into `<area>-stops.json`: a place to stand every 35 m (70 m in small lanes), with its
+map position, its Street View links and its spot in the game. With `GOOGLE_MAPS_KEY=…` in `.env` it also asks Google's
+Street View metadata service which stops were photographed, when, and whether by Google's own car.
+
+`npm run review:match -- V1.1-03` takes the game's picture at a stop, framed as Street View frames it (the game must be
+running: `npm run dev -- --port 5183 --strictPort`). Given the address of an open Street View instead, in quotes, it uses
+exactly that spot, heading, tilt and field of view. More at the top of `tools/review/match.mjs`. The pictures go to
+`.review/`, which is not committed; Google's pictures are only looked at in the browser, never saved.
+
 ## Street life
 
 Trees come from the map where it has them (single trees and tree rows). Everywhere else they are planted by
