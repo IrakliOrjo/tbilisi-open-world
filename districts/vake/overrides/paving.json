@@ -343,6 +343,11 @@
    "name": "Kostava Street before the Technical Library: the island of plane trees between the street and its lay-by, on to the junction (the map outlines none)",
    "as": "island",
    "ring": [[-1413.4,1846.5],[-1381.1,1790.9],[-1385.6,1788.2],[-1416.6,1844.6]]
+  },
+  {
+   "name": "Heroes' Square: kerbs painted black and white, round the lawn, the islands and the roads that meet there",
+   "as": "striped",
+   "ring": [[-1668,2128],[-1645,2112],[-1600,2112],[-1562,2094],[-1528,2055],[-1500,2085],[-1524,2135],[-1440,2118],[-1250,2060],[-1246,2110],[-1400,2175],[-1500,2222],[-1512,2264],[-1662,2264]]
   }
  ]
 }

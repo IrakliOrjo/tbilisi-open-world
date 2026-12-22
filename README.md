@@ -111,7 +111,8 @@ copies that as one line of text. The top-left panel always shows your position.
   the cars the rules parked within it, and with `trees: false` it leaves the trees standing)
 - `districts/<id>/overrides/paving.json` – outlines of ground to pave and raise like a sidewalk where the map leaves
   it bare (a forecourt between the sidewalk and the shopfronts); with `"as": "setts"`, paved flush with the ground
-  instead, slopes included (a park plaza and its banks); with `"as": "island"`, a raised island cut out of the carriageway
+  instead, slopes included (a park plaza and its banks); with `"as": "island"`, a raised island cut out of the carriageway; with `"as": "striped"`,
+  nothing is paved but the kerbs inside the outline are painted black and white
 - `districts/<id>/overrides/ground.json` – outlines where the land is cut or filled by hand: to a `level` (metres,
   or relative to the ground at a `rel` point), or sloping `from` one point `to` another between two `levels`,
   blending back over a `margin` (2 m unless given). Paths and stairs are solved on the reshaped ground; a stair cut

@@ -246,23 +246,23 @@ export class Population {
     const mine: Vehicle[] = driving.car ? [driving.car, ...driving.left] : driving.left;
     const obstacles: Obstacle[] = [], hazards: Hazard[] = [];
     const onFoot = driving.stage === 'foot';
-    if (onFoot) obstacles.push({ x: px, y: py, r: 0.45, vx: 0, vy: 0, soft: true });
+    if (onFoot) obstacles.push({ x: px, y: py, z: p.y, r: 0.45, vx: 0, vy: 0, soft: true });
     // Nobody drives over someone lying in the road.
     // Nor over a driver who has left a car in the road and is still running for the sidewalk.
     // They wait for such a driver; they do not set out to go round one, as they do round a body.
     const bystanders: Obstacle[] = [];
     if (people) for (const w of people.walkers) {
-      if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
-      else if (people.inRoad(w)) obstacles.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0, brief: true });
+      if (w.state === DOWN || w.state === FLOORED) obstacles.push({ x: w.x, y: w.y, z: w.z, r: 0.7, vx: 0, vy: 0 });
+      else if (people.inRoad(w)) obstacles.push({ x: w.x, y: w.y, z: w.z, r: 0.7, vx: 0, vy: 0, brief: true });
       // Nor does a car going round something swing over the people a bus has let off on an island.
       else if (w.state === ALIGHT || w.state === BOARD) bystanders.push({ x: w.x, y: w.y, r: 0.6, vx: 0, vy: 0 });
     }
     for (const car of mine) {
       const o = car.object.position, v = car.body.linvel(), h = car.heading, reach = car.shape.halfLength - 0.9;
-      for (let k = -1; k <= 1; k++) obstacles.push({ x: o.x + Math.sin(h) * reach * k, y: -o.z + Math.cos(h) * reach * k, r: 1, vx: v.x, vy: -v.z });
+      for (let k = -1; k <= 1; k++) obstacles.push({ x: o.x + Math.sin(h) * reach * k, y: -o.z + Math.cos(h) * reach * k, z: o.y, r: 1, vx: v.x, vy: -v.z });
       const speed = car.speed;
       // (Not only the car at the wheel: one that has been rammed and is still sliding knocks people over too.)
-      if (Math.abs(speed) > 1.5) hazards.push({ x: o.x, y: -o.z, heading: speed >= 0 ? h : h + Math.PI, speed: Math.abs(speed), halfLength: car.shape.halfLength, halfWidth: car.shape.halfWidth, others: car.pilot !== null });
+      if (Math.abs(speed) > 1.5) hazards.push({ x: o.x, y: -o.z, z: o.y, heading: speed >= 0 ? h : h + Math.PI, speed: Math.abs(speed), halfLength: car.shape.halfLength, halfWidth: car.shape.halfWidth, others: car.pilot !== null });
     }
 
     if (traffic) {

@@ -146,5 +146,8 @@
   "w189826190": {"levels":5,"height":17.8},
   "w58071039": {"levels":2},
   "w1215625107": {"levels":1,"archetype":"public","material":"plaster","color":"#5a5350","ground":"shops"},
-  "r7658964": {"levels":8,"archetype":"avenue","material":"stone","color":"#bba27b","ground":"homes"}
+  "r7658964": {"levels":8,"archetype":"avenue","material":"stone","color":"#bba27b","ground":"homes"},
+  "w802127545": {"levels":8,"archetype":"avenue","material":"plaster","color":"#d8ccb0","ground":"homes"},
+  "w198114598": {"levels":5,"archetype":"block","material":"plaster","color":"#a08c78","ground":"homes"},
+  "w265589018": {"levels":3,"archetype":"public","material":"weathered","color":"#b0a794","ground":"homes"}
 }

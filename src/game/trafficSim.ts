@@ -16,7 +16,7 @@ import type { Nav, Route, Spot } from './nav.ts';
 import { TURN_LEFT, TURN_STRAIGHT } from './nav.ts';
 
 /** Something on the road that is not traffic: the player, or a car the player drives or has left. Map metres. */
-export interface Obstacle { x: number; y: number; r: number; vx: number; vy: number; /** Someone who will be gone in a moment (a driver running from a car): cars wait for them and do not set out to go round. */ brief?: boolean; /** The player on foot. A car brakes for them as hard as a car can, and no harder: step out right in front of one and it hits you (step 8.9). */ soft?: boolean }
+export interface Obstacle { x: number; y: number; /** Its height, when known: a car on a bridge does not stop for what is on the road below. */ z?: number; r: number; vx: number; vy: number; /** Someone who will be gone in a moment (a driver running from a car): cars wait for them and do not set out to go round. */ brief?: boolean; /** The player on foot. A car brakes for them as hard as a car can, and no harder: step out right in front of one and it hits you (step 8.9). */ soft?: boolean }
 
 /**
  * Half-length and half-width of the three car bodies, the bus and the minibus (see cars.ts), the kinds drawn in code
@@ -959,7 +959,7 @@ export class TrafficSim {
       // The player, and the cars the player has driven.
       for (const o of this.obstacles) {
         const far = Math.hypot(o.x - car.x, o.y - car.y);
-        if (far > look + nose + o.r + 2) continue;
+        if (far > look + nose + o.r + 2 || (o.z !== undefined && Math.abs(o.z - car.z) > 4)) continue;
         const reach = car.halfWidth + o.r + 0.3;
         for (let t = 0; t <= look; t += 1.2) {
           const p = this.along(car, nose + t, this.probe);
@@ -971,7 +971,7 @@ export class TrafficSim {
       }
       // Anyone on foot in the road ahead, close enough to matter.
       for (const o of this.crossers) {
-        if (Math.abs(o.x - car.x) > 26 || Math.abs(o.y - car.y) > 26) continue;
+        if (Math.abs(o.x - car.x) > 26 || Math.abs(o.y - car.y) > 26 || (o.z !== undefined && Math.abs(o.z - car.z) > 4)) continue;
         const reach = car.halfWidth + o.r + 0.3, most = Math.min(look, 22);
         for (let t = 0; t <= most; t += 1) {
           const p = this.along(car, nose + t, this.probe);
@@ -990,7 +990,7 @@ export class TrafficSim {
         } else if (why === 6 && car.stuck > 2.5) {
           let rear = Infinity, front = -Infinity, left = -Infinity, right = Infinity;
           for (const o of this.obstacles) {
-            if (o.brief || Math.hypot(o.vx, o.vy) > 0.5 || Math.hypot(o.x - car.x, o.y - car.y) > 34) continue;
+            if (o.brief || (o.z !== undefined && Math.abs(o.z - car.z) > 4) || Math.hypot(o.vx, o.vy) > 0.5 || Math.hypot(o.x - car.x, o.y - car.y) > 34) continue;
             // Where it stands along the lane, and to which side of the lane's middle.
             let best = Infinity, at = 0, lat = 0;
             for (let t = car.s; t <= Math.min(len, car.s + 32); t += 1) {

@@ -42,7 +42,8 @@ const POINTED = 16, POINTED_WIDE = 0.45;
 const KNOCK = 3, KILL = 8.5;
 
 /** A car that people must get out of the way of (the one the player drives). Map metres; `heading` clockwise from north. */
-export interface Hazard { x: number; y: number; heading: number; speed: number; halfLength: number; halfWidth: number; /** Driven by somebody else (step 13.3: the police): what it does is not the player's doing. */ others?: boolean }
+/** A car on the move that people must get clear of. */
+export interface Hazard { x: number; y: number; /** Its height, when known: a car on a bridge is no danger to people below. */ z?: number; heading: number; speed: number; halfLength: number; halfWidth: number; /** Driven by somebody else (step 13.3: the police): what it does is not the player's doing. */ others?: boolean }
 
 export class Walker {
   id = 0;
@@ -337,7 +338,7 @@ export class PeopleSim {
     if (!path) return null;
     // (Only a car that would brush the open door keeps them in. Once out they stand by their car until the cars
     // beside it have stopped for them or gone by: see `update`.)
-    if (careful && this.passing(x, y, 0.5)) return null;
+    if (careful && this.passing(x, y, z, 0.5)) return null;
     const w = this.spawn(path.line, path.s);
     w.pushX = x - w.x;
     w.pushY = y - w.y;
@@ -351,10 +352,10 @@ export class PeopleSim {
   }
 
   /** Is a car on the move about to drive past this spot, or driving past it now, with less than `margin` metres between its side and the spot? */
-  private passing(x: number, y: number, margin: number, seconds = 1.5, notOn: readonly number[] | null = null): boolean {
+  private passing(x: number, y: number, z: number, margin: number, seconds = 1.5, notOn: readonly number[] | null = null): boolean {
     if (!this.traffic) return false;
     for (const c of this.traffic.cars) {
-      if (c.v < 0.3 || Math.abs(c.x - x) > 45 || Math.abs(c.y - y) > 45) continue;
+      if (c.v < 0.3 || Math.abs(c.x - x) > 45 || Math.abs(c.y - y) > 45 || Math.abs(c.z - z) > 4) continue;
       const ox = x - c.x, oy = y - c.y, sin = Math.sin(c.heading), cos = Math.cos(c.heading);
       const along = ox * sin + oy * cos, across = ox * cos - oy * sin;
       if (along > -c.halfLength - 1 && along < c.halfLength + 2 + c.v * seconds && Math.abs(across) < c.halfWidth + margin) {
@@ -368,11 +369,11 @@ export class PeopleSim {
   }
 
   /** The people who are out in the road right now, for the cars: walking over a crossing, or knocked down. */
-  inTheRoad(): { x: number; y: number; r: number; vx: number; vy: number }[] {
+  inTheRoad(): { x: number; y: number; z: number; r: number; vx: number; vy: number }[] {
     const out = [];
     for (const w of this.walkers) {
-      if (w.state === FLOORED) out.push({ x: w.x, y: w.y, r: 0.7, vx: 0, vy: 0 });
-      else if (w.state === BOARD || ((w.state === WALK || w.state === HURT) && this.nav.pathCrossing[w.path] >= 0)) out.push({ x: w.x, y: w.y, r: 0.35, vx: 0, vy: 0 });
+      if (w.state === FLOORED) out.push({ x: w.x, y: w.y, z: w.z, r: 0.7, vx: 0, vy: 0 });
+      else if (w.state === BOARD || ((w.state === WALK || w.state === HURT) && this.nav.pathCrossing[w.path] >= 0)) out.push({ x: w.x, y: w.y, z: w.z, r: 0.35, vx: 0, vy: 0 });
     }
     return out;
   }
@@ -598,13 +599,13 @@ export class PeopleSim {
     const from = nav.pathA[next] === this.ahead(w) ? 0 : P.length[next], way = from === 0 ? 1 : -1;
     for (let k = 0.4; k < 3 && k < P.length[next]; k += 1.1) {
       const p = P.at(next, from + way * k, this.spot);
-      if (this.passing(p.x, p.y, 0.45)) return true;
+      if (this.passing(p.x, p.y, p.z, 0.45)) return true;
     }
     // Nor, further over, into the way of a car on a lane that crossing knows nothing of, by the time they would be there.
     const own = nav.pathCrossing[next] >= 0 ? nav.crossingLanes[nav.pathCrossing[next]] : null;
     for (let k = 3.7; k < P.length[next]; k += 1.1) {
       const p = P.at(next, from + way * k, this.spot);
-      if (this.passing(p.x, p.y, 0.45, Math.min(5, 1.5 + k / w.pace), own)) return true;
+      if (this.passing(p.x, p.y, p.z, 0.45, Math.min(5, 1.5 + k / w.pace), own)) return true;
     }
     const far = nav.pathA[next] === this.ahead(w) ? nav.pathB[next] : nav.pathA[next], on = nav.nodePaths[far];
     if (on.length > 1 && on.every((o) => nav.pathKind[o] === PATH_CROSSING)) for (const o of on) if (o !== next && held(nav.pathCrossing[o], need + P.length[o] / w.pace)) return true;
@@ -749,12 +750,13 @@ export class PeopleSim {
       }
       // ---- run into by a car: the traffic's, or one the player drives or has sent sliding
       if (t) for (const c of t.cars) {
-        if (c.v < 0.5 || Math.abs(c.x - w.x) > 8 || Math.abs(c.y - w.y) > 8) continue;
+        // (Not by one on a bridge overhead, or on the road under the bridge they are on.)
+        if (c.v < 0.5 || Math.abs(c.x - w.x) > 8 || Math.abs(c.y - w.y) > 8 || Math.abs(c.z - w.z) > 2.5) continue;
         const ox = w.x - c.x, oy = w.y - c.y, sin = Math.sin(c.heading), cos = Math.cos(c.heading);
         if (Math.abs(ox * sin + oy * cos) < c.halfLength + 0.2 && Math.abs(ox * cos - oy * sin) < c.halfWidth) { this.runInto(w, c.x, c.y, sin, cos, c.halfWidth, c.v); break; }
       }
       if (w.state === WALK || w.state === WAIT || w.state === STAND || w.state === BOARD || w.state === ALIGHT) for (const h of this.hazards) {
-        if (h.speed < KNOCK || Math.abs(h.x - w.x) > 8 || Math.abs(h.y - w.y) > 8) continue;
+        if (h.speed < KNOCK || Math.abs(h.x - w.x) > 8 || Math.abs(h.y - w.y) > 8 || (h.z !== undefined && Math.abs(h.z - w.z) > 2.5)) continue;
         const ox = w.x - h.x, oy = w.y - h.y, sin = Math.sin(h.heading), cos = Math.cos(h.heading);
         if (Math.abs(ox * sin + oy * cos) < h.halfLength + 0.2 && Math.abs(ox * cos - oy * sin) < h.halfWidth) { this.runInto(w, h.x, h.y, sin, cos, h.halfWidth, h.speed); if (!h.others) this.onRunDown?.(w, (w.state as number) === DOWN); break; }
       }
@@ -817,7 +819,7 @@ export class PeopleSim {
       let slow = 1, shoved = false;
       for (const h of this.hazards) {
         const ox = w.x - h.x, oy = w.y - h.y;
-        if (Math.abs(ox) > 14 || Math.abs(oy) > 14) continue;
+        if (Math.abs(ox) > 14 || Math.abs(oy) > 14 || (h.z !== undefined && Math.abs(h.z - w.z) > 2.5)) continue;
         const sin = Math.sin(h.heading), cos = Math.cos(h.heading);
         const along = ox * sin + oy * cos, across = ox * cos - oy * sin, side = across >= 0 ? 1 : -1;
         const inside = Math.abs(along) < h.halfLength + 0.3 && Math.abs(across) < h.halfWidth + 0.3;
@@ -845,7 +847,7 @@ export class PeopleSim {
         if (d < 1.5 && -(ox * Math.sin(w.heading) + oy * Math.cos(w.heading)) > 0.3) slow = 0.35;
       }
       // A driver out in the road lets a car that is driving past go by before running on across its way.
-      if (this.inRoad(w) && this.passing(w.x, w.y, 1.7)) {
+      if (this.inRoad(w) && this.passing(w.x, w.y, w.z, 1.7)) {
         w.speed = 0;
         w.moving += (0 - w.moving) * Math.min(1, 8 * dt);
         continue;

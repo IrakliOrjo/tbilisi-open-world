@@ -177,11 +177,13 @@ const handPaved: Pt[][] = [];
 const handSetts: Pt[][] = [];
 /** With `"as": "island"`: a raised island in the carriageway, cut out of the asphalt (the strip of trees between an avenue and its lay-by). */
 const handIslands: Pt[][] = [];
+/** With `"as": "striped"`: nothing is paved; the kerbs inside the outline are painted black and white, a metre each. */
+const stripedKerbs: Pt[][] = [];
 {
   const file = resolve(ROOT, 'districts', district.id, 'overrides/paving.json');
   if (existsSync(file)) {
     for (const a of (JSON.parse(readFileSync(file, 'utf8')) as { areas?: { ring: Pt[]; as?: string }[] }).areas ?? []) {
-      if (a.ring?.length >= 3) (a.as === 'setts' ? handSetts : a.as === 'island' ? handIslands : handPaved).push(a.ring);
+      if (a.ring?.length >= 3) (a.as === 'setts' ? handSetts : a.as === 'island' ? handIslands : a.as === 'striped' ? stripedKerbs : handPaved).push(a.ring);
     }
   }
   [...handPaved, ...handSetts].forEach((ring, i) => areas.push({ id: -1000 - i, kind: 'plaza', outer: ring.flatMap(([x, y]) => [x, y]) }));
@@ -966,6 +968,30 @@ for (const [ix, iy] of nearTiles) {
   for (const z of zebrasByTile.get(k) ?? []) buildZebra(z.s, z.i, meshes.marking, H);
   for (const [a, b] of stopLinesByTile.get(k) ?? []) buildStopLine(a, b, meshes.marking, H);
   for (const lane of busLanesByTile.get(k) ?? []) buildBusLane(lane, meshes.marking, H);
+
+  // Kerbs painted black and white: blocks laid along the edge of the carriageway, over the ordinary kerb.
+  const stripes = tileDetail.get(k)?.detail;
+  const stripedHere = stripes ? stripedKerbs.filter((ring) => ring.some(([x, y]) => x > x0 - 400 && x < x1 + 400 && y > y0 - 400 && y < y1 + 400)) : [];
+  if (stripes && stripedHere.length) for (const p of toPolygons(C)) for (const ring of [oriented(p.outer, true), ...p.holes.map((h) => oriented(h, false))]) {
+    // Points a metre apart along the edge; the carriageway is on the left of it, the kerb on the right.
+    const pts: Pt[] = [];
+    let left = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, by - ay);
+      for (; left < len; left += 1) pts.push([ax + ((bx - ax) * left) / len, ay + ((by - ay) * left) / len]);
+      left -= len;
+    }
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.05 || mx < x0 || mx >= x1 || my < y0 || my >= y1 || !stripedHere.some((z) => pointInRing([mx, my], z))) continue;
+      const nx = (b[1] - a[1]) / len, ny = -(b[0] - a[0]) / len, W = 0.28, c: Rgb = i % 2 ? [0.86, 0.86, 0.83] : [0.13, 0.13, 0.14];
+      const ha = H(a[0], a[1]), hb = H(b[0], b[1]), up = CURB + 0.03, f = 0.03; // a little proud of the kerb underneath
+      const A: Pt = [a[0] - nx * f, a[1] - ny * f], B: Pt = [b[0] - nx * f, b[1] - ny * f], A2: Pt = [a[0] + nx * W, a[1] + ny * W], B2: Pt = [b[0] + nx * W, b[1] + ny * W];
+      stripes.quad([...A, ha + up], [...B, hb + up], [...B2, hb + up], [...A2, ha + up], [0, 1, 0], c);
+      stripes.quad([...A, ha - 0.05], [...B, hb - 0.05], [...B, hb + up], [...A, ha + up], [-nx, 0, ny], c);
+      stripes.quad([...A2, ha - 0.05], [...B2, hb - 0.05], [...B2, hb + up], [...A2, ha + up], [nx, 0, -ny], c);
+    }
+  }
 
   let minH = Infinity, maxH = -Infinity;
   for (const m of Object.values(meshes)) {

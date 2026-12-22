@@ -270,8 +270,8 @@ for (const [name, px, py] of places) {
       if (w.state === WAIT) { waitSum++; }
       wn++;
       if (w.crossing >= 0) crossed++;
-      if (w.state === DOWN) { for (const c of traffic.cars) if (c.v > 0.5 && Math.hypot(c.x - w.x, c.y - w.y) < 1.1) over++; continue; }
-      for (const c of traffic.cars) if (c.v > 1.5 && Math.hypot(c.x - w.x, c.y - w.y) < 1.1) {
+      if (w.state === DOWN) { for (const c of traffic.cars) if (c.v > 0.5 && Math.abs(c.z - w.z) < 2.5 && Math.hypot(c.x - w.x, c.y - w.y) < 1.1) over++; continue; }
+      for (const c of traffic.cars) if (c.v > 1.5 && Math.abs(c.z - w.z) < 2.5 && Math.hypot(c.x - w.x, c.y - w.y) < 1.1) {
         hits++;
         if (process.env.SHOW) console.log(`    hit at ${(f / 30).toFixed(0)} s: walker #${w.id} (state ${w.state}${driversIds.has(w.id) ? ', a driver who left a car' : ''}${w.fear > 0 ? ', running' : ''}) ${Math.hypot(w.pushX, w.pushY).toFixed(1)} m off walkway ${w.path} (kind ${nav.pathKind[w.path]}, ${w.s.toFixed(1)} of ${nav.paths.length[w.path].toFixed(1)} m along)${w.crossing >= 0 ? `, counted on crossing ${w.crossing}` : ''}; car #${c.id} on lane ${c.lane} at ${c.v.toFixed(1)} m/s, held by '${WHY[c.why]}'${c.flee > 0 ? ', hurrying' : ''}${c.passLane >= 0 ? `, going round something ${c.passSide.toFixed(1)} m aside` : ''}; nearest car left in the road ${Math.min(999, ...abandoned.map((a) => Math.hypot(a.x - c.x, a.y - c.y))).toFixed(0)} m`);
       }
