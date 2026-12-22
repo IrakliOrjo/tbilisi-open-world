@@ -162,6 +162,8 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
     // The scan is darker than a city road in daylight (about 0.14 of the light back, a shade darker than the pavement).
     asphalt: { tint: [2.3, 2.3, 2.3] },
     sidewalk: { tint: [1.25, 1.25, 1.25] },
+    // Dark worn stones.
+    cobbles: { mute: 0.45, tint: [0.98, 0.96, 0.95] },
     curb: { tint: [0.8, 0.8, 0.8] },
     footpath: {},
     dirtpath: { mute: 0.3, tint: [1.25, 1.2, 1.1] },
@@ -201,6 +203,7 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
     terrain,
     asphalt: road(set.clean_asphalt, { roughness: 0.92, ...LOOK.asphalt }),
     sidewalk: ground(set.concrete_pavers, { roughness: 0.85, ...LOOK.sidewalk }),
+    cobbles: ground(set.concrete_pavers, { roughness: 0.75, bump: 1.7, ...LOOK.cobbles }),
     curb: ground(set.rough_concrete, { roughness: 0.8, ...LOOK.curb }),
     footpath: ground(set.rectangular_paving, { roughness: 0.85, ...LOOK.footpath }),
     dirtpath: ground(set.park_dirt, { roughness: 1, ...LOOK.dirtpath }),

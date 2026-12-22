@@ -94,7 +94,9 @@ copies that as one line of text. The top-left panel always shows your position.
 - `districts/<id>/overrides/streets.json` – lanes, carriageway and sidewalk widths per street name or way id,
   `turn` (the arrows on the lanes at the far end of a one-way street, left lane first: `left|through|through`),
   `trees` (`plane` or `broadleaf` for an unbroken row of street trees, `none` for none), `walk: false` to keep
-  people on foot off a yard lane, and `half` (metres each side of its line) for the width of a path or a stair
+  people on foot off a yard lane, and `half` (metres each side of its line) for the width of a path or a stair;
+  `deck: "arch"` carries a bridge on one stone arch instead of a slab on piers, and `surface` (`setts` or `asphalt`)
+  corrects what a carriageway is paved with (the map's sett and cobblestone streets are laid in setts by themselves)
 - `districts/<id>/overrides/cafes.json` – café terraces the map does not know about: for a building id and a point at its
   shopfront, an awning with the café's name on it (plain or striped), tables and chairs, planter boxes round the
   terrace, umbrellas and benches, in the real colours (fields in `pipeline/lib/cafes.ts`)

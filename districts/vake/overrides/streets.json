@@ -1,5 +1,5 @@
 {
-  "comment": "Hand corrections to street widths, in metres. byName keys are English street names (name:en), byWay keys are OSM way ids. Fields: lanes, half (carriageway half-width), halfL, halfR, sidewalk, sidewalkL, sidewalkR (0 = none), trees (\"plane\" or \"broadleaf\" for an unbroken row of street trees of that kind, \"none\" for none). Left and right are relative to the direction the way is drawn in OSM. For a bridge, under: \"sink\" keeps the bridge where it is and digs the road beneath it down to make room (the default is to raise the bridge). turn: the arrows on the lanes at the far end of a one-way street, left lane first, as in the map's turn:lanes (\"left|through|through\"). walk: false keeps people on foot off a yard lane (a garage ramp).",
+  "comment": "Hand corrections to street widths, in metres. byName keys are English street names (name:en), byWay keys are OSM way ids. Fields: lanes, half (carriageway half-width), halfL, halfR, sidewalk, sidewalkL, sidewalkR (0 = none), trees (\"plane\" or \"broadleaf\" for an unbroken row of street trees of that kind, \"none\" for none). Left and right are relative to the direction the way is drawn in OSM. For a bridge, under: \"sink\" keeps the bridge where it is and digs the road beneath it down to make room (the default is to raise the bridge). turn: the arrows on the lanes at the far end of a one-way street, left lane first, as in the map's turn:lanes (\"left|through|through\"). walk: false keeps people on foot off a yard lane (a garage ramp). deck: \"arch\" carries a bridge on one stone arch over the road below instead of a slab on piers. surface: \"setts\" or \"asphalt\", where the map has a carriageway's paving wrong or leaves it out.",
   "byName": {
     "Otar Taktakishvili Street": {
       "trees": "plane"
@@ -87,6 +87,8 @@
     },
     "1302336417": {
       "half": 1.3
-    }
+    },
+    "125295318": { "deck": "arch" },
+    "623938941": { "surface": "setts" }
   }
 }

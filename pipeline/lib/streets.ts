@@ -31,6 +31,10 @@ export interface Street {
   dual?: number;
   /** Unpaved path. */
   dirt: boolean;
+  /** A carriageway of stone setts or cobbles instead of asphalt. */
+  setts?: boolean;
+  /** A bridge standing on one stone arch (see StreetOverride.deck). */
+  arch?: boolean;
   /** Where the width came from, for the report. */
   widthSource: 'override' | 'sidewalk lines' | 'lanes' | 'width tag' | 'class default';
   /** Street trees asked for in the corrections file (see StreetOverride.trees). */
@@ -60,6 +64,10 @@ export interface StreetOverride {
   trees?: string;
   /** For a bridge: "sink" digs the road under it down to make room, where the bridge itself would otherwise be raised. */
   under?: string;
+  /** For a bridge: "arch" carries it on one stone arch over the road below, where it would otherwise be a slab on piers. */
+  deck?: string;
+  /** What a carriageway is paved with, where the map has it wrong or leaves it out: "setts" or "asphalt". */
+  surface?: string;
   /** False keeps people on foot off a yard lane they would otherwise walk down the middle of (a garage ramp, a private drive). */
   walk?: boolean;
   /** The arrows on the lanes at the far end of a one-way street, as the map's turn:lanes writes them, left lane first: "left|through|through". */
@@ -68,6 +76,8 @@ export interface StreetOverride {
 interface OverrideFile { byName?: Record<string, StreetOverride>; byWay?: Record<string, StreetOverride> }
 
 export const LANE_WIDTH = 3.25;
+/** The map's words for a carriageway of stones. */
+const SETT_SURFACES = new Set(['sett', 'cobblestone', 'unhewn_cobblestone']);
 
 /**
  * The lanes each way on a two-way street, [the way it is drawn, coming back],
@@ -276,11 +286,13 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
     s.halfL = halfL;
     s.halfR = halfR;
 
-    const { trees, under, walk, turn, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
+    const { trees, under, walk, turn, deck, surface, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
     if (trees) s.trees = trees;
     if (turn) s.tags = { ...s.tags, 'turn:lanes': turn };
     if (walk === false) s.noWalk = true;
     if (under === 'sink') s.sinkUnder = true;
+    if (deck === 'arch') s.arch = true;
+    s.setts = surface ? surface === 'setts' : SETT_SURFACES.has(s.tags.surface ?? '');
     if (Object.keys(o).length) {
       s.widthSource = 'override';
       if (o.lanes) { s.lanes = o.lanes; s.lanesKnown = true; }

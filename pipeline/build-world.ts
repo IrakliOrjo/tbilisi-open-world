@@ -870,10 +870,10 @@ for (const [ix, iy] of nearTiles) {
   const items = index.get(k) ?? [];
   const polys = polyIndex.get(k) ?? [];
 
-  const buffers = (kind: Item['kind']): Region => {
+  const buffers = (kind: Item['kind'], only?: (it: Item) => boolean): Region => {
     const parts: Region[] = [];
     for (const it of items) {
-      if (it.kind !== kind) continue;
+      if (it.kind !== kind || (only && !only(it))) continue;
       const pad = it.half + SEARCH;
       for (const run of runs(it.line, x0 - pad, y0 - pad, x1 + pad, y1 + pad)) parts.push(bufferLine(run, it.half));
     }
@@ -896,8 +896,12 @@ for (const [ix, iy] of nearTiles) {
   const raised = difference(difference(P, C), T); // kerb and sidewalk together
   // Setts laid by hand, flush with the ground: they take the place of any path or grass there.
   const S = difference(mapped('setts'), union(C, P, T, W));
+  // Carriageways of stone setts. Where one meets a street of asphalt, the asphalt runs through.
+  const stones = buffers('road', (it) => it.street.setts === true);
+  const G = stones.length ? intersect(C, difference(grow(stones, 1.5), union(buffers('road', (it) => !it.street.setts), mapped('parking')))) : [];
   const regions = {
-    asphalt: intersect(C, rect),
+    asphalt: intersect(difference(C, G), rect),
+    cobbles: intersect(G, rect),
     curb: intersect(intersect(raised, Cg), rect),
     sidewalk: intersect(difference(raised, Cg), rect),
     setts: intersect(S, rect),
@@ -913,7 +917,7 @@ for (const [ix, iy] of nearTiles) {
   }
 
   const meshes: Record<string, Mesh> = {
-    terrain: new Mesh(true), asphalt: new Mesh(), sidewalk: new Mesh(), curb: new Mesh(), footpath: new Mesh(),
+    terrain: new Mesh(true), asphalt: new Mesh(), cobbles: new Mesh(), sidewalk: new Mesh(), curb: new Mesh(), footpath: new Mesh(),
     dirtpath: new Mesh(), water: new Mesh(), steps: new Mesh(), ramp: new Mesh(), marking: new Mesh(), concrete: new Mesh(),
   };
   const raisedH = (x: number, y: number): number => H(x, y) + CURB;
@@ -923,6 +927,7 @@ for (const [ix, iy] of nearTiles) {
     (Math.abs(a[1] - y0) < EPS && Math.abs(b[1] - y0) < EPS) || (Math.abs(a[1] - y1) < EPS && Math.abs(b[1] - y1) < EPS);
 
   for (const p of toPolygons(regions.asphalt)) surface(meshes.asphalt, p, { height: H, normal: N, maxEdge: MAX_EDGE });
+  for (const p of toPolygons(regions.cobbles)) surface(meshes.cobbles, p, { height: H, normal: N, maxEdge: MAX_EDGE });
   for (const p of toPolygons(regions.sidewalk)) surface(meshes.sidewalk, p, { height: raisedH, normal: N, maxEdge: MAX_EDGE });
   // Setts lie on banks and terraces shaped by hand, so they are cut finely enough to follow them. Where two kinds of
   // ground meet on such a slope each is cut into its own triangles and a crack can open between them: a skirt hanging
@@ -962,9 +967,10 @@ for (const [ix, iy] of nearTiles) {
   }
   for (const s of byMidTile.get(k) ?? []) {
     if (s.kind === 'steps') buildSteps(s, meshes.steps, meshes.ramp, H);
-    else buildBridge(s, meshes.asphalt, meshes.concrete, H, onRoad);
+    else buildBridge(s, s.setts ? meshes.cobbles : meshes.asphalt, meshes.concrete, H, onRoad);
   }
-  for (const s of linesByTile.get(k) ?? []) buildLaneLines(s, lineGaps(s), meshes.marking, H);
+  // (Nobody paints lanes on setts.)
+  for (const s of linesByTile.get(k) ?? []) if (!s.setts) buildLaneLines(s, lineGaps(s), meshes.marking, H);
   for (const z of zebrasByTile.get(k) ?? []) buildZebra(z.s, z.i, meshes.marking, H);
   for (const [a, b] of stopLinesByTile.get(k) ?? []) buildStopLine(a, b, meshes.marking, H);
   for (const lane of busLanesByTile.get(k) ?? []) buildBusLane(lane, meshes.marking, H);
@@ -1000,6 +1006,7 @@ for (const [ix, iy] of nearTiles) {
   const list: GlbMesh[] = [
     { name: 'terrain', mesh: meshes.terrain, collide: true },
     { name: 'asphalt', mesh: meshes.asphalt, collide: true },
+    { name: 'cobbles', mesh: meshes.cobbles, collide: true },
     { name: 'sidewalk', mesh: meshes.sidewalk, collide: true },
     { name: 'curb', mesh: meshes.curb, collide: true },
     { name: 'footpath', mesh: meshes.footpath, collide: true },

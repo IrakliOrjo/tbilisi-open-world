@@ -23,6 +23,7 @@ import { trinity } from './vake-trinity.ts';
 import { tsu1, tsu2, tsu2Dome } from './vake-tsu2.ts';
 import { melikishviliWall } from './vera-melikishvili-wall.ts';
 import { domedHouse, heroes } from './vera-heroes.ts';
+import { artizan, folded, pavilions } from './vera-nikoladze.ts';
 import { kostavaWall, kostavaWallPit } from './vera-kostava-wall.ts';
 import { gulf, gulfKiosk, hilton, library } from './vera-kostava-east.ts';
 import { shadrevani } from './vera-shadrevani.ts';
@@ -166,6 +167,9 @@ export const landmarks: Record<string, Landmark> = {
   w1445866456: gulfKiosk, // its kiosk
   ...heroes, // the Heroes Memorial in the middle of Heroes' Square
   w802127545: domedHouse, // 6 Makharadze Street, the cream house with the domed tower above the square
+  w281484246: artizan, // the Artizan hotel, 14 Nikoladze Street: brick fins over a glass ground floor (its front runs on over w281484245)
+  w198115924: folded, // the white building beside it, its panels folded down to the pavement
+  w1236714770: pavilions, // 1 Varaziskhevi Street: the restaurants' pavilions of dark brick
   ...veraSeated, // houses on the uphill side of Melikishvili Avenue, let down to its pavement
   w1079435996: shadrevani, // Shadrevani, 1 Petriashvili Street: the brick garden wall along the street
 };

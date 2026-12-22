@@ -244,6 +244,59 @@ export function buildZebra(s: Street, index: number, mesh: Mesh, H: Height): voi
 }
 
 /**
+ * One stone arch from bank to bank under a bridge, wide enough for the road below and its sidewalks: the vault, and
+ * the walls over and beside it on both faces of the bridge.
+ */
+function stoneArch(
+  s: Street, arc: number[], total: number, slab: number, edge: number, mesh: Mesh,
+  H: (x: number, y: number) => number, blocked: (x: number, y: number, r: number) => boolean,
+): void {
+  /** A point `d` metres along the bridge and `v` to the left of its line, with the height of the deck's underside there. */
+  const P = (d: number, v: number): [number, number, number, number, number] => {
+    let i = 1;
+    while (i < arc.length - 1 && arc[i] < d) i++;
+    const t = (d - arc[i - 1]) / (arc[i] - arc[i - 1] || 1), a = s.line[i - 1], b = s.line[i];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len;
+    return [a[0] + (b[0] - a[0]) * t - dy * v, a[1] + (b[1] - a[1]) * t + dx * v, s.z[i - 1] + (s.z[i] - s.z[i - 1]) * t - slab, dx, dy];
+  };
+  // The middle of the road below: where the bridge's line lies over a carriageway, its own ends aside.
+  let first = Infinity, last = -Infinity;
+  for (let d = 5; d < total - 5; d += 0.5) { const [x, y] = P(d, 0); if (blocked(x, y, 0)) { first = Math.min(first, d); last = Math.max(last, d); } }
+  const mid = first < last ? (first + last) / 2 : total / 2;
+  const half = Math.min(mid - 0.5, total - mid - 0.5, Math.max(8, (last - first) / 2 + 4.5));
+  const crown = P(mid, 0)[2] - 0.35, foot = Math.min(crown - 2.5, H(P(mid, 0)[0], P(mid, 0)[1]) + 0.9);
+  const curve = (d: number): number => foot + (crown - foot) * Math.sqrt(Math.max(0, 1 - ((d - mid) / half) ** 2));
+  const L = s.halfL + edge - 0.05, R = -s.halfR - edge + 0.05;
+  const cuts = [0];
+  for (let k = 0; k <= 24; k++) cuts.push(mid - half * Math.cos((k / 24) * Math.PI));
+  cuts.push(total);
+  for (let k = 1; k < cuts.length; k++) {
+    const d0 = cuts[k - 1], d1 = cuts[k], open = k > 1 && k < cuts.length - 1;
+    if (d1 - d0 < 1e-3) continue;
+    for (const v of [L, R]) {
+      const a = P(d0, v), b = P(d1, v), side = Math.sign(v), n: [number, number, number] = [-a[4] * side, 0, -a[3] * side];
+      const low = (q: number[], d: number): number => (open ? curve(d) : Math.min(q[2], H(q[0], q[1])) - 1);
+      mesh.quad([a[0], a[1], low(a, d0)], [b[0], b[1], low(b, d1)], [b[0], b[1], b[2] + 0.05], [a[0], a[1], a[2] + 0.05], n);
+      // A ledge along the top of the wall, and a ring of longer stones round the arch, both a little proud of it.
+      const out = (q: number[], z: number, by: number): P3 => [q[0] - q[4] * side * by, q[1] + q[3] * side * by, z];
+      mesh.quad(out(a, a[2] - 0.3, 0.16), out(b, b[2] - 0.3, 0.16), out(b, b[2], 0.16), out(a, a[2], 0.16), n);
+      mesh.quad(out(a, a[2] - 0.3, 0), out(b, b[2] - 0.3, 0), out(b, b[2] - 0.3, 0.16), out(a, a[2] - 0.3, 0.16), [0, -1, 0]);
+      if (open) mesh.quad(out(a, curve(d0), 0.1), out(b, curve(d1), 0.1), out(b, Math.min(b[2] - 0.3, curve(d1) + 0.55), 0.1), out(a, Math.min(a[2] - 0.3, curve(d0) + 0.55), 0.1), n);
+    }
+    const lA = P(d0, L), lB = P(d1, L), rA = P(d0, R), rB = P(d1, R);
+    if (!open) continue;
+    // The vault: it looks down and in toward the middle of the road.
+    const rise = curve(d1) - curve(d0), run = d1 - d0, q = Math.hypot(rise, run);
+    mesh.quad([rA[0], rA[1], curve(d0)], [lA[0], lA[1], curve(d0)], [lB[0], lB[1], curve(d1)], [rB[0], rB[1], curve(d1)], [(rise / q) * lA[3], -run / q, -(rise / q) * lA[4]]);
+  }
+  // The straight feet the vault springs from.
+  for (const [d, k] of [[mid - half, 1], [mid + half, -1]] as const) {
+    const l = P(d, L), r = P(d, R);
+    mesh.quad([l[0], l[1], foot - 3], [r[0], r[1], foot - 3], [r[0], r[1], foot], [l[0], l[1], foot], [l[3] * k, 0, -l[4] * k]);
+  }
+}
+
+/**
  * A simple bridge: road surface, slab sides and underside, low parapets, and piers where it stands well clear
  * of the ground. `blocked` says where a pier may not stand (a road passes there).
  */
@@ -274,7 +327,8 @@ export function buildBridge(s: Street, road: Mesh, concrete: Mesh, H: (x: number
     concrete.quad(c(-U, -V, lo), c(-U, V, lo), c(-U, V, top), c(-U, -V, top), [-dx, 0, dy]);
     return true;
   };
-  for (let k = 1; k < spans; k++) {
+  if (s.arch) stoneArch(s, arc, total, SLAB, EDGE, concrete, H, blocked);
+  else for (let k = 1; k < spans; k++) {
     const d = (total * k) / spans;
     // A road in the way: the pier moves along the bridge to the nearest clear spot.
     for (const shift of [0, 3, -3, 6, -6, 9, -9]) if (d + shift > 2 && d + shift < total - 2 && tryPier(d + shift)) break;
