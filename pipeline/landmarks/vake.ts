@@ -25,6 +25,7 @@ import { melikishviliWall } from './vera-melikishvili-wall.ts';
 import { domedHouse, heroes } from './vera-heroes.ts';
 import { artizan, folded, pavilions } from './vera-nikoladze.ts';
 import { kostavaWall, kostavaWallPit } from './vera-kostava-wall.ts';
+import { blueHall, slatted } from './vera-jugheli.ts';
 import { gulf, gulfKiosk, hilton, library } from './vera-kostava-east.ts';
 import { shadrevani } from './vera-shadrevani.ts';
 import { veraSeated } from './vera-seated.ts';
@@ -170,6 +171,8 @@ export const landmarks: Record<string, Landmark> = {
   w281484246: artizan, // the Artizan hotel, 14 Nikoladze Street: brick fins over a glass ground floor (its front runs on over w281484245)
   w198115924: folded, // the white building beside it, its panels folded down to the pavement
   w1236714770: pavilions, // 1 Varaziskhevi Street: the restaurants' pavilions of dark brick
+  w265042863: blueHall, // Jugheli Street: the blue hall with slanted concrete fins
+  w189826206: slatted, // Jugheli Street: the white building with brown slats across its windows
   ...veraSeated, // houses on the uphill side of Melikishvili Avenue, let down to its pavement
   w1079435996: shadrevani, // Shadrevani, 1 Petriashvili Street: the brick garden wall along the street
 };
