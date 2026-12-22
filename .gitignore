@@ -21,3 +21,5 @@ data/raw/voices/
 # Local secrets (the ElevenLabs API key for npm run voice): never committed.
 .env
 .env*.local
+# Game pictures taken for a street review (tools/review/match.mjs): take them again instead of committing.
+.review/
