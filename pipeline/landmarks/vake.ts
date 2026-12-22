@@ -22,6 +22,7 @@ import { taktakishvili16 } from './vake-taktakishvili16.ts';
 import { trinity } from './vake-trinity.ts';
 import { tsu1, tsu2, tsu2Dome } from './vake-tsu2.ts';
 import { melikishviliWall } from './vera-melikishvili-wall.ts';
+import { shadrevani } from './vera-shadrevani.ts';
 import { veraSeated } from './vera-seated.ts';
 import { philharmonicDeck, philharmonicDrum, philharmonicEdge, philharmonicStairs } from './vera-philharmonic.ts';
 
@@ -156,6 +157,7 @@ export const landmarks: Record<string, Landmark> = {
   r18129594: philharmonicEdge, // the deck's edge over Kostava Street
   w1241446975: melikishviliWall, // the stone wall with shops in its arches, Melikishvili Avenue at Petriashvili Street
   ...veraSeated, // houses on the uphill side of Melikishvili Avenue, let down to its pavement
+  w1079435996: shadrevani, // Shadrevani, 1 Petriashvili Street: the brick garden wall along the street
 };
 
 /** Ground a landmark needs levelled before anything is built on it. */

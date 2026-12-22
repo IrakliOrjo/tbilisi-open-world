@@ -20,6 +20,7 @@ export const veraSeated: Record<string, Landmark> = {
   w285476777: seated([-1318, 1496]), // 6
   w285490639: seated([-1217, 1446]), // 24
   w285490641: seated([-1206, 1441]), // 22
+  w38326853: seated([-1342, 1676]), // Chachava Clinic, 38 Kostava Street: its lot climbs away from Kostava Street
 };
 const passageHouse = seated([-1606, 1638]); // 16, with the archway through to the yard: every part of it alike
 for (const id of ['r18793133', 'r18793136']) veraSeated[id] = passageHouse;

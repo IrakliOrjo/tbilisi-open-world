@@ -104,5 +104,21 @@
   "r3786468": {"levels": 4, "archetype": "public", "material": "cladding", "color": "#b4b9b4", "ground": "homes"},
   "w1243490879": {"levels": 1, "archetype": "modern", "material": "plaster", "color": "#3468a6", "ground": "shops"},
   "w285490639": {"levels": 6, "archetype": "avenue", "material": "plaster", "color": "#d9cfbd", "base": {"levels": 1, "color": "#85847f", "as": "bands"}, "ground": "shops"},
-  "w285490641": {"levels": 6, "archetype": "avenue", "material": "plaster", "color": "#d9cfbd", "base": {"levels": 1, "color": "#85847f", "as": "bands"}, "ground": "shops"}
+  "w285490641": {"levels": 6, "archetype": "avenue", "material": "plaster", "color": "#d9cfbd", "base": {"levels": 1, "color": "#85847f", "as": "bands"}, "ground": "shops"},
+  "w281562092": {"levels": 9, "archetype": "block", "material": "plaster", "color": "#d0d1cd", "ground": "shops"},
+  "w281562101": {"levels": 4, "archetype": "old", "material": "plaster", "color": "#c4bdae", "base": {"levels": 1, "color": "#a39c90", "as": "bands"}, "ground": "homes"},
+  "w281562098": {"levels": 2, "archetype": "old", "material": "weathered", "color": "#aa9668", "ground": "shops"},
+  "w198115213": {"levels": 5, "archetype": "modern", "facade": "glass", "color": "#6f8794"},
+  "w281562082": {"levels": 5, "archetype": "modern", "material": "plaster", "color": "#93a19f", "base": {"levels": 1, "color": "#a8a69f", "as": "bands"}, "ground": "shops"},
+  "w189318469": {"levels": 9, "archetype": "modern", "material": "plaster", "color": "#ac9c80", "ground": "homes"},
+  "w281562095": {"levels": 1, "archetype": "old", "material": "brick", "color": "#9b8263", "ground": "homes"},
+  "w279588591": {"levels": 3, "archetype": "old", "material": "weathered", "color": "#a48d72", "ground": "shops"},
+  "w279588592": {"levels": 1, "archetype": "modern", "material": "plaster", "color": "#d9d8d3", "ground": "shops"},
+  "w281562096": {"levels": 1, "archetype": "old", "material": "plaster", "color": "#cfc4ae", "ground": "homes"},
+  "w281100745": {"levels": 5, "archetype": "modern", "material": "brick", "color": "#a9684a", "ground": "shops"},
+  "w38326853": {"levels": 4, "archetype": "public", "material": "plaster", "color": "#cdc6b1", "ground": "homes"},
+  "w188311695": {"levels": 3, "archetype": "old", "material": "weathered", "color": "#a98b75", "ground": "homes"},
+  "r18793135": {"levels": 3, "archetype": "old", "material": "weathered", "color": "#a3907a", "ground": "homes"},
+  "w1079435996": {"levels": 2, "archetype": "old", "material": "brick", "color": "#987d64", "ground": "homes"},
+  "w284719987": {"levels": 7, "archetype": "modern", "facade": "glass", "color": "#7c91a1"}
 }

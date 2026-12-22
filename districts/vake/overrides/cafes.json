@@ -36,6 +36,10 @@
       "name": "ხურმა", "sub": "Hurma", "building": "w279588593", "lat": 41.707930, "lon": 44.783500,
       "width": 7, "depth": 2.0, "awning": "#d8c8bd", "awningHeight": 3.2, "sign": ["#3a2c26", "#d9c9a8"],
       "tables": 2, "seats": 2, "chair": "#8a5a44", "top": "#a8754f", "planters": "#4a3a32", "planterHeight": 0.6, "gap": "middle", "osm": [5221165922]
+    },
+    {
+      "name": "პრალინე", "sub": "PraLine", "building": "w284719987", "lat": 41.707218, "lon": 44.783862,
+      "width": 9, "depth": 1.4, "awning": "#5f4032", "awningHeight": 3.2, "sign": ["#5f4032", "#e9dcc6"], "tables": 0
     }
   ]
 }
