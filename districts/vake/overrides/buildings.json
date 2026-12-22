@@ -267,5 +267,20 @@
   "w189826191": {"levels":1,"archetype":"public","material":"plaster","color":"#cda976","height":5.5,"ground":"homes"},
   "w265042863": {"levels":3,"archetype":"public","material":"ribbed","color":"#4b77a2","height":10.5,"ground":"homes"},
   "w265764724": {"levels":1,"archetype":"private","material":"plaster","color":"#b9a78e","ground":"homes"},
-  "w265764728": {"levels":2,"archetype":"private","material":"weathered","color":"#a3937e","ground":"homes"}
+  "w265764728": {"levels":2,"archetype":"private","material":"weathered","color":"#a3937e","ground":"homes"},
+  "w264901967": {"levels":16,"archetype":"modern","material":"plaster","color":"#d5c8a9","ground":"shops"},
+  "w1232022536": {"levels":12,"archetype":"modern","material":"plaster","color":"#d8b57a","ground":"homes"},
+  "w264901970": {"levels":7,"archetype":"modern","material":"plaster","color":"#d9c298","ground":"homes"},
+  "w264901969": {"levels":11,"archetype":"modern","material":"plaster","color":"#d5c39f","ground":"homes"},
+  "w264901968": {"levels":10,"archetype":"modern","material":"plaster","color":"#d6c8a8","ground":"homes"},
+  "w189826189": {"levels":14,"archetype":"modern","material":"plaster","color":"#dbc89f","ground":"homes"},
+  "w79962045": {"levels":4,"archetype":"block","material":"plaster","color":"#d9cfab","ground":"shops"},
+  "w1480877750": {"levels":3,"archetype":"block","material":"plaster","color":"#d9cfab","ground":"shops"},
+  "w265764730": {"levels":4,"archetype":"public","material":"cladding","color":"#cbbfa8","ground":"shops"},
+  "w278812620": {"levels":2,"archetype":"old","material":"plaster","color":"#e3dfd5","ground":"shops"},
+  "w265042865": {"archetype":"public","material":"ribbed","color":"#a9afad","height":10,"ground":"homes"},
+  "w278812619": {"levels":2,"archetype":"modern","material":"weathered","color":"#b5a88f","ground":"homes"},
+  "w1032465225": {"levels":1,"archetype":"modern","material":"cladding","color":"#2e3032","ground":"shops"},
+  "w1032465227": {"levels":2,"archetype":"modern","material":"cladding","color":"#303335","ground":"shops"},
+  "w1232022544": {"levels":1,"archetype":"public","material":"ribbed","color":"#c3c7c9","ground":"shops"}
 }

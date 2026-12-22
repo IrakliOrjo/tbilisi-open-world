@@ -26,6 +26,7 @@ import { domedHouse, heroes } from './vera-heroes.ts';
 import { artizan, folded, pavilions } from './vera-nikoladze.ts';
 import { kostavaWall, kostavaWallPit } from './vera-kostava-wall.ts';
 import { blueHall, slatted } from './vera-jugheli.ts';
+import { meama, palace, portal, veranda } from './vera-sative.ts';
 import { gulf, gulfKiosk, hilton, library } from './vera-kostava-east.ts';
 import { shadrevani } from './vera-shadrevani.ts';
 import { veraSeated } from './vera-seated.ts';
@@ -173,6 +174,10 @@ export const landmarks: Record<string, Landmark> = {
   w1236714770: pavilions, // 1 Varaziskhevi Street: the restaurants' pavilions of dark brick
   w265042863: blueHall, // Jugheli Street: the blue hall with slanted concrete fins
   w189826206: slatted, // Jugheli Street: the white building with brown slats across its windows
+  w264901967: veranda, // VeraNda, Sative Street: the sixteen-storey tower with the pale pier
+  w58071221: palace, // Vere Basketball Palace, Sative Street: rough grey walls under a low metal cone
+  w1032465226: portal, // Portal, the filling station on the embankment under the cliff
+  w1530165998: meama, // Meama's container kiosk beside it
   ...veraSeated, // houses on the uphill side of Melikishvili Avenue, let down to its pavement
   w1079435996: shadrevani, // Shadrevani, 1 Petriashvili Street: the brick garden wall along the street
 };
