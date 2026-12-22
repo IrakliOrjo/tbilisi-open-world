@@ -26,6 +26,16 @@
       "width": 7, "depth": 2.2, "awning": "#c43c33", "stripes": "#f3efe6", "awningHeight": 3.0,
       "tables": 2, "seats": 2, "chair": "#5a4030", "top": "#d9d4c8",
       "extras": [{ "kind": "umbrella", "x": -4.6, "d": 1.8, "color": "#c8352c" }]
+    },
+    {
+      "name": "21პმ", "sub": "21PM", "building": "w198115930", "lat": 41.708350, "lon": 44.782300,
+      "width": 7, "depth": 1.8, "sign": ["#c9b75f", "#2b2b2b"],
+      "tables": 2, "seats": 2, "chair": "#6b5140", "top": "#4a4440", "osm": [12132336170]
+    },
+    {
+      "name": "ხურმა", "sub": "Hurma", "building": "w279588593", "lat": 41.707930, "lon": 44.783500,
+      "width": 7, "depth": 2.0, "awning": "#d8c8bd", "awningHeight": 3.2, "sign": ["#3a2c26", "#d9c9a8"],
+      "tables": 2, "seats": 2, "chair": "#8a5a44", "top": "#a8754f", "planters": "#4a3a32", "planterHeight": 0.6, "gap": "middle", "osm": [5221165922]
     }
   ]
 }
