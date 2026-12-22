@@ -442,6 +442,10 @@
   { "kind": "shrub", "x": -1447.2, "y": 1586.4, "heading": 0, "width": 1.32, "height": 1.19, "lift": 0.15 },
   { "kind": "shrub", "x": -1444.0, "y": 1584.8, "heading": 0, "width": 1.44, "height": 1.13, "lift": 0.15 },
   { "kind": "shrub", "x": -1440.7, "y": 1583.2, "heading": 0, "width": 1.26, "height": 1.06, "lift": 0.15 },
-  { "kind": "tree", "name": "Dodo Abashidze Park: the big cedar on the avenue", "species": "pine", "x": -1579.5, "y": 1626, "height": 17, "clear": 5 }
+  { "kind": "tree", "name": "Dodo Abashidze Park: the big cedar on the avenue", "species": "pine", "x": -1579.5, "y": 1626, "height": 17, "clear": 5 },
+  { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1225.1, "y": 1468.4, "clear": 3 },
+  { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1254.6, "y": 1484.6, "clear": 3 },
+  { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1216.2, "y": 1463.5, "clear": 3 },
+  { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1208.1, "y": 1458.6, "clear": 3 }
 ]
 }

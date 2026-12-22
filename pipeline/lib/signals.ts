@@ -254,8 +254,9 @@ export function buildSignals(o: SignalInput, report: string[]): { file: SignalFi
     centres.forEach((c, k) => { const d = dist(s, c); if (d < bd && out.crossing[k] < 0 && !taken.has(k)) { bd = d; best = k; } });
     if (best < 0) continue;
     taken.add(best);
-    // The two halves of one crossing over a divided avenue run together.
-    const spot = spots.find((q) => dist(q.at, centres[best]) < 28);
+    // The two halves of one crossing over a divided avenue run together, and so do two crossings side by side
+    // (one for people, one for bicycles): cars must not meet a second light a few metres past the first.
+    const spot = spots.find((q) => dist(q.at, centres[best]) < 28 || q.crossings.some((k) => dist(centres[k], centres[best]) < 9));
     if (spot) spot.crossings.push(best); else spots.push({ at: centres[best], crossings: [best] });
   }
   for (const spot of spots) {

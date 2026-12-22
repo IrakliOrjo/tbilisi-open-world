@@ -62,6 +62,8 @@ export interface StreetOverride {
   under?: string;
   /** False keeps people on foot off a yard lane they would otherwise walk down the middle of (a garage ramp, a private drive). */
   walk?: boolean;
+  /** The arrows on the lanes at the far end of a one-way street, as the map's turn:lanes writes them, left lane first: "left|through|through". */
+  turn?: string;
 }
 interface OverrideFile { byName?: Record<string, StreetOverride>; byWay?: Record<string, StreetOverride> }
 
@@ -274,8 +276,9 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
     s.halfL = halfL;
     s.halfR = halfR;
 
-    const { trees, under, walk, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
+    const { trees, under, walk, turn, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
     if (trees) s.trees = trees;
+    if (turn) s.tags = { ...s.tags, 'turn:lanes': turn };
     if (walk === false) s.noWalk = true;
     if (under === 'sink') s.sinkUnder = true;
     if (Object.keys(o).length) {

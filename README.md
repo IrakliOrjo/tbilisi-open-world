@@ -92,6 +92,7 @@ copies that as one line of text. The top-left panel always shows your position.
   on the walls where the entrances are), `tidy` (no air conditioners, dishes or laundry on the walls) and `sink`
   (metres to seat the house lower than its lot's average ground, on a slope)
 - `districts/<id>/overrides/streets.json` – lanes, carriageway and sidewalk widths per street name or way id,
+  `turn` (the arrows on the lanes at the far end of a one-way street, left lane first: `left|through|through`),
   `trees` (`plane` or `broadleaf` for an unbroken row of street trees, `none` for none), `walk: false` to keep
   people on foot off a yard lane, and `half` (metres each side of its line) for the width of a path or a stair
 - `districts/<id>/overrides/cafes.json` – café terraces the map does not know about: for a building id and a point at its

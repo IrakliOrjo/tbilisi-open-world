@@ -947,6 +947,9 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
     near.push({ i, x0: x0 - 1.7, y0: y0 - 1.7, x1, y1 });
   });
   near.sort((a, b) => a.x0 - b.x0);
+  /** One leads into the other, straight on or over a lane too short to stand on. */
+  const leads = (p: number, q: number): boolean => lanes[p].next.includes(q) ||
+    lanes[p].next.some((m) => lanes[m].junction < 0 && lanes[m].next.includes(q) && arcOf(lanes[m].pts).at(-1)! < SHORT_LANE);
   for (let x = 0; x < near.length; x++) {
     const A = near[x], a = lanes[A.i];
     for (let y = x + 1; y < near.length && near[y].x0 <= A.x1; y++) {
@@ -954,7 +957,7 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
       if (B.y0 > A.y1 || A.y0 > B.y1) continue;
       // Curves of one junction were looked at above; lanes that follow one another are one way, not two.
       if (a.junction >= 0 && a.junction === b.junction) continue;
-      if (a.next.includes(B.i) || b.next.includes(A.i)) continue;
+      if (leads(A.i, B.i) || leads(B.i, A.i)) continue;
       if (meet(A.i, B.i)) crossed++;
     }
   }
