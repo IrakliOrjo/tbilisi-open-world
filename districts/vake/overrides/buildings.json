@@ -120,5 +120,15 @@
   "w188311695": {"levels": 3, "archetype": "old", "material": "weathered", "color": "#a98b75", "ground": "homes"},
   "r18793135": {"levels": 3, "archetype": "old", "material": "weathered", "color": "#a3907a", "ground": "homes"},
   "w1079435996": {"levels": 2, "archetype": "old", "material": "brick", "color": "#987d64", "ground": "homes"},
-  "w284719987": {"levels": 7, "archetype": "modern", "facade": "glass", "color": "#7c91a1"}
+  "w284719987": {"levels": 7, "archetype": "modern", "facade": "glass", "color": "#7c91a1"},
+  "r18793137": {"levels": 4, "archetype": "avenue", "material": "cladding", "color": "#9c9180", "ground": "shops"},
+  "w281562094": {"levels": 8, "archetype": "block", "material": "panel", "color": "#a3927f", "base": {"levels": 1, "color": "#3a3836", "as": "bands"}, "ground": "shops"},
+  "w281562097": {"levels": 4, "height": 16.5, "archetype": "avenue", "material": "plaster", "color": "#d9c9b0", "ground": "homes"},
+  "w281562099": {"levels": 6, "archetype": "avenue", "material": "cladding", "color": "#a39888", "base": {"levels": 2, "color": "#8b8174", "as": "bands"}, "ground": "arcade"},
+  "w198114870": {"levels": 9, "archetype": "block", "material": "panel", "color": "#b3a487", "ground": "homes"},
+  "w198114877": {"levels": 4, "archetype": "block", "material": "plaster", "color": "#cfccc0", "ground": "homes"},
+  "w198114875": {"levels": 4, "archetype": "old", "material": "weathered", "color": "#b5a998", "ground": "homes"},
+  "w218974323": {"levels": 7, "archetype": "avenue", "material": "plaster", "color": "#cda88b", "base": {"levels": 1, "color": "#b98f75", "as": "bands"}, "ground": "arcade"},
+  "w281437260": {"levels": 5, "archetype": "avenue", "material": "plaster", "color": "#d8c4a0", "ground": "homes"},
+  "w198114601": {"levels": 9, "archetype": "avenue", "material": "plaster", "color": "#d2b795", "ground": "homes"}
 }

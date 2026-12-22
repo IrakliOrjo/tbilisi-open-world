@@ -22,6 +22,7 @@ import { taktakishvili16 } from './vake-taktakishvili16.ts';
 import { trinity } from './vake-trinity.ts';
 import { tsu1, tsu2, tsu2Dome } from './vake-tsu2.ts';
 import { melikishviliWall } from './vera-melikishvili-wall.ts';
+import { kostavaWall, kostavaWallPit } from './vera-kostava-wall.ts';
 import { shadrevani } from './vera-shadrevani.ts';
 import { veraSeated } from './vera-seated.ts';
 import { philharmonicDeck, philharmonicDrum, philharmonicEdge, philharmonicStairs } from './vera-philharmonic.ts';
@@ -156,6 +157,7 @@ export const landmarks: Record<string, Landmark> = {
   r18129593: philharmonicDeck, // the deck it stands on, level with the avenue
   r18129594: philharmonicEdge, // the deck's edge over Kostava Street
   w1241446975: melikishviliWall, // the stone wall with shops in its arches, Melikishvili Avenue at Petriashvili Street
+  w1237077709: kostavaWall, // the retaining wall by Kostava Street, where the map has a shed
   ...veraSeated, // houses on the uphill side of Melikishvili Avenue, let down to its pavement
   w1079435996: shadrevani, // Shadrevani, 1 Petriashvili Street: the brick garden wall along the street
 };
@@ -168,4 +170,5 @@ export const pads: Record<string, Pads> = {
 /** Holes in the ground a landmark digs: the ground is left out there and the landmark draws what is in the hole. */
 export const pits: Record<string, Pits> = {
   w78390757: chavchavadze23Pits,
+  w1237077709: kostavaWallPit,
 };

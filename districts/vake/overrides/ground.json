@@ -90,6 +90,7 @@
      1911.0
     ]
    ]
-  }
- ]
+  },
+    {"name":"Kostava Street below the Nikoladze ramp: the pavement runs level with the street up to the foot of the retaining wall","from":[-1454.2,1925.9],"to":[-1474.7,1987.8],"levels":[438.3,432.6],"margin":0.1,"ring":[[-1455.2,1925.5],[-1461.6,1945.9],[-1467.9,1967.5],[-1475.7,1987.4],[-1481.2,1998.5],[-1486.2,1995.9],[-1481,1985.1],[-1473.1,1965.9],[-1465.2,1944.8],[-1458.8,1924.4]]}
+  ]
 }

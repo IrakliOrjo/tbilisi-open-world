@@ -446,6 +446,13 @@
   { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1225.1, "y": 1468.4, "clear": 3 },
   { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1254.6, "y": 1484.6, "clear": 3 },
   { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1216.2, "y": 1463.5, "clear": 3 },
-  { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1208.1, "y": 1458.6, "clear": 3 }
+  { "kind": "clear", "name": "Melikishvili and Kostava junction: no tree on the roadway", "x": -1208.1, "y": 1458.6, "clear": 3 },
+  { "kind": "fence", "name": "Kostava Street: black iron railing along the west kerb", "x": 0, "y": 0, "height": 0.95, "depth": 0, "lift": -0.33, "color": "#1b1c1d", "color2": "#8b8880", "line": [[-1265.4,1562.9],[-1271.1,1571.9],[-1276.8,1580.9],[-1282.4,1589.9],[-1288,1599],[-1293.3,1608],[-1298.6,1617],[-1304,1626],[-1309.3,1635],[-1312.3,1640]] },
+  { "kind": "fence", "name": "Kostava Street: black iron railing along the west kerb", "x": 0, "y": 0, "height": 0.95, "depth": 0, "lift": -0.33, "color": "#1b1c1d", "color2": "#8b8880", "line": [[-1321.1,1655],[-1326.4,1664],[-1331.7,1673],[-1337,1682],[-1342.2,1691],[-1347.3,1700],[-1352.5,1709],[-1357.8,1718],[-1359,1720]] },
+  { "kind": "fence", "name": "Kostava Street: black iron railing along the west kerb", "x": 0, "y": 0, "height": 0.95, "depth": 0, "lift": -0.33, "color": "#1b1c1d", "color2": "#8b8880", "line": [[-1374.5,1751],[-1379.5,1760],[-1384.5,1769],[-1389.5,1778],[-1394.5,1787],[-1399.5,1796],[-1404.5,1805],[-1409.5,1814],[-1414.5,1823],[-1419.4,1832.1],[-1420.9,1835.1]] },
+  { "kind": "fence", "name": "Kostava Street: black iron railing along the west kerb", "x": 0, "y": 0, "height": 0.95, "depth": 0, "lift": -0.33, "color": "#1b1c1d", "color2": "#8b8880", "line": [[-1454.8,1921.3],[-1457.9,1930.3],[-1460.9,1939.5],[-1463.4,1948.5],[-1466,1957.4],[-1468.6,1966.4],[-1470.7,1973.4]] },
+  { "kind": "clear", "name": "Nikoladze ramp: no cars left on the bank above Kostava Street", "x": -1466, "y": 1936, "clear": 9, "cars": true, "trees": false },
+  { "kind": "clear", "name": "Nikoladze ramp: no cars left on the bank above Kostava Street", "x": -1470, "y": 1950, "clear": 9, "cars": true, "trees": false },
+  { "kind": "clear", "name": "Nikoladze ramp: no cars left on the bank above Kostava Street", "x": -1478, "y": 1961, "clear": 9, "cars": true, "trees": false }
 ]
 }
