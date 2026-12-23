@@ -119,17 +119,3 @@ export async function fitPictures(model: THREE.Object3D | readonly (THREE.Textur
     releaseOnceDrawn(texture);
   }));
 }
-
-/** A ground or wall texture, loaded as an <img>, made smaller if this visit's level says so. */
-export function fitGroundPicture(texture: THREE.Texture): void {
-  const image = texture.image as HTMLImageElement, k = pictures.ground;
-  if (k >= 1 || !image?.width) return;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(image.width * k));
-  canvas.height = Math.max(1, Math.round(image.height * k));
-  const ctx = canvas.getContext('2d')!;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-  texture.image = canvas;
-  texture.needsUpdate = true;
-}

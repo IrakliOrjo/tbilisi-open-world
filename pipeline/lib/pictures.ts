@@ -9,16 +9,18 @@ import { encodeToKTX2 } from 'ktx2-encoder';
 import { readFileSync, writeFileSync } from 'node:fs';
 import sharp from 'sharp';
 
-/** The side of a square no smaller than a picture's longer side needs, in powers of two (packing works in squares of 4 × 4). */
+/** The power of two nearest to a side of `n` points, `most` at the most (packing works in squares of 4 × 4). */
 const power = (n: number, most: number): number => Math.min(most, 2 ** Math.round(Math.log2(n)));
 
 /**
  * One picture packed, no larger than `most` points a side. `colour`: seen as a colour; otherwise its numbers mean
- * something else (which way a surface faces, how rough it is) and are kept as they are.
+ * something else (which way a surface faces, how rough it is) and are kept as they are. `upright`: written from its
+ * bottom row up, as the ground's pictures are laid (three.js turns a JPEG over so when it loads one, and cannot turn a
+ * packed one); a model file's pictures are not.
  */
-export async function packPicture(picture: Uint8Array, most: number, colour: boolean): Promise<Uint8Array<ArrayBuffer>> {
+export async function packPicture(picture: Uint8Array, most: number, colour: boolean, upright = false): Promise<Uint8Array<ArrayBuffer>> {
   const { width, height } = await sharp(picture).metadata();
-  const { data, info } = await sharp(picture).resize(power(width, most), power(height, most), { fit: 'fill' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(picture).resize(power(width, most), power(height, most), { fit: 'fill' }).flip(upright).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   // The encoder tells its progress on the console, a line for each size.
   const say = console.log;
   console.log = () => {};

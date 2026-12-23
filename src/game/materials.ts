@@ -6,7 +6,7 @@
 import * as THREE from 'three/webgpu';
 import { makeBuildingMaterials } from './facade.ts';
 import { lit } from './light.ts';
-import { fitGroundPicture } from './pictures.ts';
+import { fitPacked, packedLoader, pictures, releaseOnceDrawn } from './pictures.ts';
 import { attribute, dot, mix, mx_fractal_noise_float, mx_noise_float, normalWorldGeometry, normalize, positionWorld, smoothstep, step, texture, transformNormalToView, vec2, vec3 } from 'three/tsl';
 
 /** Texture sets in public/textures (downloaded by pipeline/fetch-textures.ts) and the ground size one repeat covers. */
@@ -25,19 +25,6 @@ export interface Materials {
   makeFarTerrain(picture: THREE.Texture, extent: [number, number, number, number]): THREE.Material;
 }
 
-/** Mean colour of an image, as 0–255 sRGB. */
-function averageColor(image: CanvasImageSource): [number, number, number] {
-  const c = document.createElement('canvas');
-  c.width = c.height = 8;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(image, 0, 0, 8, 8);
-  const d = ctx.getImageData(0, 0, 8, 8).data;
-  let r = 0, g = 0, b = 0;
-  for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
-  const n = d.length / 4;
-  return [r / n, g / n, b / n];
-}
-
 /** How a texture is adjusted where it is used: greyed by `mute`, then multiplied by `tint` (in linear light). */
 interface Look { mute?: number; tint?: [number, number, number] }
 const toLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -53,16 +40,22 @@ function lookColor(set: TextureSet, look: Look = {}): string {
   return `rgb(${rgb.map((v) => Math.round(toSrgb(Math.min(1, v)) * 255)).join(', ')})`;
 }
 
-async function loadSet(name: SetName, anisotropy: number): Promise<TextureSet> {
-  const loader = new THREE.TextureLoader();
-  const [color, normal] = await Promise.all([loader.loadAsync(`/textures/${name}/color.jpg`), loader.loadAsync(`/textures/${name}/normal.jpg`)]);
-  for (const t of [color, normal]) {
-    fitGroundPicture(t);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = anisotropy;
-  }
-  color.colorSpace = THREE.SRGBColorSpace;
-  return { color, normal, size: SETS[name], average: averageColor(color.image as CanvasImageSource) };
+/** Mean colour of each texture, as 0–255 sRGB (textures.json, from the pipeline: a packed picture cannot be read here). */
+type Averages = Record<string, [number, number, number]>;
+
+/** One packed picture of a texture, made smaller if this visit's level says so, and repeated without end. */
+async function loadPicture(name: string, kind: 'color' | 'normal', anisotropy: number): Promise<THREE.Texture> {
+  const t = await packedLoader().loadAsync(`/textures/${name}/${kind}.ktx2`);
+  fitPacked(t, pictures.ground);
+  releaseOnceDrawn(t);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = anisotropy;
+  return t;
+}
+
+async function loadSet(name: SetName, anisotropy: number, averages: Averages): Promise<TextureSet> {
+  const [color, normal] = await Promise.all([loadPicture(name, 'color', anisotropy), loadPicture(name, 'normal', anisotropy)]);
+  return { color, normal, size: SETS[name], average: averages[name] };
 }
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
@@ -133,28 +126,25 @@ function road(set: TextureSet, o: GroundOptions): THREE.MeshStandardNodeMaterial
 export async function loadMaterials(anisotropy: number): Promise<Materials> {
   const names = Object.keys(SETS) as SetName[];
   const wallNames = Object.keys(WALL_SETS) as (keyof typeof WALL_SETS)[];
-  const loader = new THREE.TextureLoader();
+  const answer = await fetch('/textures/textures.json');
+  // (The development server answers a missing file with the game's own page.)
+  if (!answer.ok || !(answer.headers.get('content-type') ?? '').includes('json')) throw new Error('The ground textures are missing or from before they were packed: run "npm run fetch:textures".');
+  const averages = (await answer.json()) as Averages;
   const [loaded, wallColors] = await Promise.all([
-    Promise.all(names.map((n) => loadSet(n, anisotropy))),
-    Promise.all(wallNames.map((n) => loader.loadAsync(`/textures/${WALL_SETS[n]}/color.jpg`))),
+    Promise.all(names.map((n) => loadSet(n, anisotropy, averages))),
+    Promise.all(wallNames.map((n) => loadPicture(WALL_SETS[n], 'color', anisotropy))),
   ]);
   const set = Object.fromEntries(names.map((n, i) => [n, loaded[i]])) as Record<SetName, TextureSet>;
-  const linearAverage = (t: THREE.Texture): [number, number, number] => {
-    const [r, g, b] = averageColor(t.image as CanvasImageSource);
+  const linearAverage = (name: string): [number, number, number] => {
+    const [r, g, b] = averages[name];
     return [toLinear(r / 255), toLinear(g / 255), toLinear(b / 255)];
   };
-  for (const t of wallColors) {
-    fitGroundPicture(t);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = anisotropy;
-    t.colorSpace = THREE.SRGBColorSpace;
-  }
   const wall = Object.fromEntries(wallNames.map((n, i) => [n, wallColors[i]])) as Record<keyof typeof WALL_SETS, THREE.Texture>;
   const buildings = makeBuildingMaterials({
     ...wall, concrete: set.rough_concrete.color,
     average: {
-      plaster: linearAverage(wall.plaster), weathered: linearAverage(wall.weathered), brick: linearAverage(wall.brick),
-      stone: linearAverage(wall.stone), concrete: linearAverage(set.rough_concrete.color),
+      plaster: linearAverage(WALL_SETS.plaster), weathered: linearAverage(WALL_SETS.weathered), brick: linearAverage(WALL_SETS.brick),
+      stone: linearAverage(WALL_SETS.stone), concrete: linearAverage('rough_concrete'),
     },
   });
 
