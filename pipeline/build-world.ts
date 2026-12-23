@@ -1063,6 +1063,28 @@ for (let iy = IY0; iy <= IY1; iy++) {
         farTerrain.idx.push(a, b, c, a, c, d);
       }
     }
+    // Round the tile a skirt hangs from its edge. Where the tile beside it is shown in detail the ground there is finer,
+    // and the water of a river lies lower, so the sky would show through the step: a white line across the river.
+    // Tiles with nothing built in detail beside them never meet it and need none.
+    const edge: number[] = [], meetsDetail = manifestTiles.some((t) => Math.abs(t.ix - ix) + Math.abs(t.iy - iy) === 1);
+    if (meetsDetail) {
+      for (let i = 0; i < n; i++) edge.push(i);
+      for (let j = 0; j < n; j++) edge.push(j * (n + 1) + n);
+      for (let i = n; i > 0; i--) edge.push(n * (n + 1) + i);
+      for (let j = n; j > 0; j--) edge.push(j * (n + 1));
+    }
+    const at = edge.map((v): Pt => [farTerrain.pos[3 * (first + v)], -farTerrain.pos[3 * (first + v) + 2]]);
+    const hem = at.map((p, k) => {
+      let low = H(p[0], p[1]);
+      for (const q of [at[(k + at.length - 1) % at.length], at[(k + 1) % at.length]]) {
+        for (let t = 2 / FAR_CELL; t <= 1; t += 2 / FAR_CELL) low = Math.min(low, H(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t));
+      }
+      return farTerrain.vertex(p[0], p[1], low - LAKE_FREEBOARD - 0.5, N(p[0], p[1]));
+    });
+    edge.forEach((v, k) => {
+      const l = (k + 1) % edge.length, a = first + v, b = first + edge[l];
+      farTerrain.idx.push(b, a, hem[k], b, hem[k], hem[l]);
+    });
     terrainRanges[key(ix, iy)] = [start, farTerrain.idx.length - start];
   }
 }
