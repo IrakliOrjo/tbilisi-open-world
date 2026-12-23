@@ -2,6 +2,7 @@
 // the lanes the traffic drives, one-way streets included, preferring the
 // quicker ones; on foot it follows the walkways (sidewalks, crossings, yard
 // and park paths). Knows nothing of drawing: it hands back a line of points.
+import { Filed } from './filed.ts';
 import type { Lines, Nav } from './nav.ts';
 
 /** What turning the car round costs, seconds, when weighing a way that starts against the way it points. */
@@ -10,7 +11,8 @@ const TURN_ROUND = 15;
 const GRID = 32;
 
 class PointIndex {
-  private readonly cells = new Map<string, number[]>();
+  /** The numbers of the points in each square. */
+  private readonly cells: Filed;
   /** Which line each point belongs to. */
   readonly lineOf: Int32Array;
 
@@ -21,13 +23,9 @@ class PointIndex {
     const n = lines.pts.length / 3;
     this.lineOf = new Int32Array(n);
     for (let l = 0; l < lines.count; l++) for (let i = lines.first[l]; i < lines.first[l + 1]; i++) this.lineOf[i] = l;
-    for (let i = 0; i < n; i++) {
-      if (!use(this.lineOf[i])) continue;
-      const key = `${Math.floor(lines.pts[i * 3] / GRID)},${Math.floor(lines.pts[i * 3 + 1] / GRID)}`;
-      let list = this.cells.get(key);
-      if (!list) this.cells.set(key, (list = []));
-      list.push(i);
-    }
+    this.cells = new Filed(1, (put) => {
+      for (let i = 0; i < n; i++) if (use(this.lineOf[i])) put(Math.floor(lines.pts[i * 3] / GRID), Math.floor(lines.pts[i * 3 + 1] / GRID), i);
+    });
   }
 
   /** For every line with a point within `reach` metres of (x, y): its nearest such point (distance along, and how far off). */
@@ -36,7 +34,9 @@ class PointIndex {
     const out = new Map<number, { s: number; d: number }>();
     for (let i = cx - span; i <= cx + span; i++) {
       for (let j = cy - span; j <= cy + span; j++) {
-        for (const p of this.cells.get(`${i},${j}`) ?? []) {
+        this.cells.find(i, j);
+        for (let n = this.cells.from; n < this.cells.to; n++) {
+          const p = this.cells.rows[n];
           const d = Math.hypot(P[p * 3] - x, P[p * 3 + 1] - y);
           if (d > reach) continue;
           const l = this.lineOf[p], had = out.get(l);
@@ -56,7 +56,9 @@ class PointIndex {
     let best = -1, bestScore = Infinity, bestD = 0;
     for (let i = cx - span; i <= cx + span; i++) {
       for (let j = cy - span; j <= cy + span; j++) {
-        for (const p of this.cells.get(`${i},${j}`) ?? []) {
+        this.cells.find(i, j);
+        for (let n = this.cells.from; n < this.cells.to; n++) {
+          const p = this.cells.rows[n];
           const d = Math.hypot(P[p * 3] - x, P[p * 3 + 1] - y);
           if (d > reach) continue;
           const sc = d + (score?.(p) ?? 0);

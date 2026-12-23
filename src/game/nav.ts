@@ -4,6 +4,8 @@
 // knows nothing of the rest of the game, so the simulations built on it can be
 // run on their own for testing.
 
+import { Filed } from './filed.ts';
+
 /** The shape of nav.json. */
 export interface NavFile {
   lanePoints: number;
@@ -154,13 +156,14 @@ export class Nav {
   readonly laneSignal: Int16Array;
   readonly lanePhase: Int8Array;
   readonly crossingSignal: Int16Array;
-  /** Places to put a new car or walker: which line and how far along, by 64 m square of the map. */
-  private readonly laneCells = new Map<string, { line: number; s: number; weight: number }[]>();
-  private readonly pathCells = new Map<string, { line: number; s: number; weight: number }[]>();
-  private readonly crossingCells = new Map<string, { line: number; s: number; weight: number }[]>();
-  /** A point every metre along every lane, by 4 m square: made the first time `fromLanes` is asked. */
-  private laneMarks: Map<string, number[]> | null = null;
-  private limitMarks: Map<string, number[]> | null = null;
+  /** Places to put a new car or walker, by 64 m square of the map: which line, how far along, and its weight. */
+  private readonly laneCells: Filed;
+  private readonly pathCells: Filed;
+  private readonly crossingCells: Filed;
+  /** A point (x, y, height) every metre along every lane, by 4 m square: made the first time `fromLanes` is asked. */
+  private laneMarks: Filed | null = null;
+  /** One every two metres along the street lanes, with the speed limit, by 8 m square: made the first time `limitAt` is asked. */
+  private limitMarks: Filed | null = null;
 
   constructor(file: NavFile, points: Float32Array) {
     const L = file.lanes, P = file.paths;
@@ -219,9 +222,9 @@ export class Nav {
     this.laneLeftId = new Int32Array(L.tight.length).fill(-1);
     this.beside();
     this.bendSpeed = this.bends();
-    this.index(this.lanes, this.laneCells, 14, (i) => (this.laneJunction[i] < 0 && this.lanes.length[i] > 12 ? this.laneWeight[i] : 0));
-    this.index(this.paths, this.pathCells, 10, (i) => (this.pathKind[i] === PATH_CROSSING || this.pathKind[i] === PATH_LINK ? 0 : this.pathWeight[i]));
-    this.index(this.paths, this.crossingCells, 8, (i) => (this.pathKind[i] === PATH_CROSSING ? 1 : 0));
+    this.laneCells = this.index(this.lanes, 14, (i) => (this.laneJunction[i] < 0 && this.lanes.length[i] > 12 ? this.laneWeight[i] : 0));
+    this.pathCells = this.index(this.paths, 10, (i) => (this.pathKind[i] === PATH_CROSSING || this.pathKind[i] === PATH_LINK ? 0 : this.pathWeight[i]));
+    this.crossingCells = this.index(this.paths, 8, (i) => (this.pathKind[i] === PATH_CROSSING ? 1 : 0));
   }
 
   /** Finds, for every street lane, the lane beside it on either hand. */
@@ -350,21 +353,20 @@ export class Nav {
     return this.bendSpeed[this.lanes.first[lane]];
   }
 
-  private index(lines: Lines, cells: Map<string, { line: number; s: number; weight: number }[]>, step: number, weight: (line: number) => number): void {
+  private index(lines: Lines, step: number, weight: (line: number) => number): Filed {
     const spot: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
-    for (let i = 0; i < lines.count; i++) {
-      const w = weight(i), len = lines.length[i];
-      if (w <= 0) continue;
-      const n = Math.max(1, Math.round(len / step));
-      for (let k = 0; k < n; k++) {
-        const s = ((k + 0.5) * len) / n;
-        lines.at(i, s, spot);
-        const key = `${Math.floor(spot.x / CELL)},${Math.floor(spot.y / CELL)}`;
-        let list = cells.get(key);
-        if (!list) cells.set(key, (list = []));
-        list.push({ line: i, s, weight: (w * len) / n });
+    return new Filed(3, (put) => {
+      for (let i = 0; i < lines.count; i++) {
+        const w = weight(i), len = lines.length[i];
+        if (w <= 0) continue;
+        const n = Math.max(1, Math.round(len / step));
+        for (let k = 0; k < n; k++) {
+          const s = ((k + 0.5) * len) / n;
+          lines.at(i, s, spot);
+          put(Math.floor(spot.x / CELL), Math.floor(spot.y / CELL), i, s, (w * len) / n);
+        }
       }
-    }
+    });
   }
 
   /** The walkway nearest a point, within `reach` metres (no more than a few tens): which one and how far along; null when none is that near. `out` gets the spot. */
@@ -377,17 +379,19 @@ export class Nav {
     return this.nearestIn(this.crossingCells, x, y, reach, out, accept);
   }
 
-  private nearestIn(cells: Map<string, { line: number; s: number; weight: number }[]>, x: number, y: number, reach: number, out: Spot, accept?: (x: number, y: number) => boolean): { line: number; s: number; d: number } | null {
+  private nearestIn(cells: Filed, x: number, y: number, reach: number, out: Spot, accept?: (x: number, y: number) => boolean): { line: number; s: number; d: number } | null {
     let best: { line: number; s: number; d: number } | null = null;
     const span = Math.ceil((reach + 8) / CELL), cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
     for (let i = cx - span; i <= cx + span; i++) {
       for (let j = cy - span; j <= cy + span; j++) {
-        for (const c of cells.get(`${i},${j}`) ?? []) {
+        cells.find(i, j);
+        for (let n = cells.from; n < cells.to; n += 3) {
+          const line = cells.rows[n], mark = cells.rows[n + 1];
           // The marks on the grid are some metres apart: look a little either side of each.
           for (let k = -5; k <= 5; k++) {
-            const s = Math.max(0, Math.min(this.paths.length[c.line], c.s + k));
-            const p = this.paths.at(c.line, s, out), d = Math.hypot(p.x - x, p.y - y);
-            if (d <= reach && (!best || d < best.d) && (!accept || accept(p.x, p.y))) best = { line: c.line, s, d };
+            const s = Math.max(0, Math.min(this.paths.length[line], mark + k));
+            const p = this.paths.at(line, s, out), d = Math.hypot(p.x - x, p.y - y);
+            if (d <= reach && (!best || d < best.d) && (!accept || accept(p.x, p.y))) best = { line, s, d };
           }
         }
       }
@@ -406,23 +410,23 @@ export class Nav {
   limitAt(x: number, y: number, z: number, within = 8): number {
     let marks = this.limitMarks;
     if (!marks) {
-      marks = this.limitMarks = new Map();
       const L = this.lanes, at: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
-      for (let l = 0; l < L.count; l++) {
-        if (this.laneJunction[l] >= 0) continue;
-        for (let s = 0; s <= L.length[l]; s += 2) {
-          const p = L.at(l, s, at), key = `${Math.floor(p.x / 8)},${Math.floor(p.y / 8)}`;
-          let list = marks.get(key);
-          if (!list) marks.set(key, (list = []));
-          list.push(p.x, p.y, p.z, this.laneSpeed[l]);
+      marks = this.limitMarks = new Filed(4, (put) => {
+        for (let l = 0; l < L.count; l++) {
+          if (this.laneJunction[l] >= 0) continue;
+          for (let s = 0; s <= L.length[l]; s += 2) {
+            const p = L.at(l, s, at);
+            put(Math.floor(p.x / 8), Math.floor(p.y / 8), p.x, p.y, p.z, this.laneSpeed[l]);
+          }
         }
-      }
+      });
     }
     let best = within, limit = 0;
     const reach = Math.ceil(within / 8);
     for (let a = Math.floor(x / 8) - reach; a <= Math.floor(x / 8) + reach; a++) for (let b = Math.floor(y / 8) - reach; b <= Math.floor(y / 8) + reach; b++) {
-      const list = marks.get(`${a},${b}`);
-      if (list) for (let i = 0; i < list.length; i += 4) if (Math.abs(list[i + 2] - z) < 3) {
+      const list = marks.rows;
+      marks.find(a, b);
+      for (let i = marks.from; i < marks.to; i += 4) if (Math.abs(list[i + 2] - z) < 3) {
         const d = Math.hypot(list[i] - x, list[i + 1] - y);
         if (d < best) { best = d; limit = list[i + 3]; }
       }
@@ -434,20 +438,20 @@ export class Nav {
   fromLanes(x: number, y: number, z: number, within: number): number {
     let marks = this.laneMarks;
     if (!marks) {
-      marks = this.laneMarks = new Map();
       const L = this.lanes, at: Spot = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
-      for (let l = 0; l < L.count; l++) for (let s = 0; s <= L.length[l]; s += 1) {
-        const p = L.at(l, s, at), key = `${Math.floor(p.x / 4)},${Math.floor(p.y / 4)}`;
-        let list = marks.get(key);
-        if (!list) marks.set(key, (list = []));
-        list.push(p.x, p.y, p.z);
-      }
+      marks = this.laneMarks = new Filed(3, (put) => {
+        for (let l = 0; l < L.count; l++) for (let s = 0; s <= L.length[l]; s += 1) {
+          const p = L.at(l, s, at);
+          put(Math.floor(p.x / 4), Math.floor(p.y / 4), p.x, p.y, p.z);
+        }
+      });
     }
     let best = within;
     const reach = Math.ceil(within / 4);
     for (let a = Math.floor(x / 4) - reach; a <= Math.floor(x / 4) + reach; a++) for (let b = Math.floor(y / 4) - reach; b <= Math.floor(y / 4) + reach; b++) {
-      const list = marks.get(`${a},${b}`);
-      if (list) for (let i = 0; i < list.length; i += 3) if (Math.abs(list[i + 2] - z) < 3) best = Math.min(best, Math.hypot(list[i] - x, list[i + 1] - y));
+      const list = marks.rows;
+      marks.find(a, b);
+      for (let i = marks.from; i < marks.to; i += 3) if (Math.abs(list[i + 2] - z) < 3) best = Math.min(best, Math.hypot(list[i] - x, list[i + 1] - y));
     }
     return best;
   }
@@ -455,19 +459,20 @@ export class Nav {
   randomSpot(lanes: boolean, x: number, y: number, near: number, far: number, random: () => number, out: Spot): { line: number; s: number } | null {
     const cells = lanes ? this.laneCells : this.pathCells, lines = lanes ? this.lanes : this.paths;
     const angle = random() * Math.PI * 2, r = near + random() * (far - near);
-    const list = cells.get(`${Math.floor((x + Math.sin(angle) * r) / CELL)},${Math.floor((y + Math.cos(angle) * r) / CELL)}`);
-    if (!list) return null;
+    if (!cells.find(Math.floor((x + Math.sin(angle) * r) / CELL), Math.floor((y + Math.cos(angle) * r) / CELL))) return null;
+    const list = cells.rows;
     let total = 0;
-    for (const c of list) total += c.weight;
+    for (let i = cells.from; i < cells.to; i += 3) total += list[i + 2];
     // A square of quiet back streets gets fewer than a square with an avenue through it.
     if (random() * (lanes ? 200 : 150) > total) return null;
     let pick = random() * total;
-    for (const c of list) {
-      pick -= c.weight;
+    for (let i = cells.from; i < cells.to; i += 3) {
+      pick -= list[i + 2];
       if (pick > 0) continue;
-      lines.at(c.line, c.s, out);
+      const line = list[i], s = list[i + 1];
+      lines.at(line, s, out);
       const d = Math.hypot(out.x - x, out.y - y);
-      return d >= near && d <= far ? { line: c.line, s: c.s } : null;
+      return d >= near && d <= far ? { line, s } : null;
     }
     return null;
   }
