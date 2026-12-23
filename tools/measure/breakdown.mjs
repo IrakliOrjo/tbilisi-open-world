@@ -18,6 +18,8 @@ const PICTURES = `(() => {
   const seen = new Set();
   const walk = (v, by, depth) => { if (!v || typeof v !== 'object' || depth > 7 || seen.has(v)) return; seen.add(v); if (v.isTexture) { say(v, by); return; } if (v.isObject3D || v.isBufferGeometry || ArrayBuffer.isView(v) || v instanceof Node) return; for (const k in v) { let x; try { x = v[k]; } catch { continue; } walk(x, by, depth + 1); } };
   g.scene.traverse((o) => { for (const m of [o.material].flat()) if (m) walk(m, o.name || o.parent?.name || m.name || o.type, 0); if (o.isSkinnedMesh && o.skeleton?.boneTexture) say(o.skeleton.boneTexture, 'bones'); });
+  // What the scene does not name: the renderer's own list of textures says at least the kind and the file.
+  for (const ref of g.renderer._textures?._tracked ?? []) { const t = ref.deref(); if (!t?.isTexture) continue; const i = t.image ?? {}, n = backend.get(t)?.texture?.__n; if (n && !names.has(n)) say(t, [i.src ? new URL(i.src).pathname : '', t.isCanvasTexture || i instanceof HTMLCanvasElement ? 'drawn in the page' : '', t.isRenderTargetTexture ? 'render target' : ''].join(' ').trim()); }
   return [...M.textures.values()].map((t) => ({ ...t, by: [...(names.get(t.n) ?? [])].slice(0, 3).join(', ') })).sort((a, b) => b.bytes - a.bytes);
 })()`;
 /** In the page: the buffers on the chip, by what they are for. */

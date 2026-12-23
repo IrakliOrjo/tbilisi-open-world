@@ -8,6 +8,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { CharacterState } from '../src/game/character.ts';
 import { STATES } from '../src/game/figure/animator.ts';
 import type { StateName } from '../src/game/figure/animator.ts';
+import { preparePictures } from '../src/game/pictures.ts';
 import { defaultCharacter, loadFigure } from '../src/game/figure/load.ts';
 import type { Figure } from '../src/game/figure/load.ts';
 
@@ -121,6 +122,7 @@ async function start(): Promise<void> {
   const canvas = $<HTMLCanvasElement>('view');
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
   await renderer.init();
+  preparePictures(renderer);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.8;

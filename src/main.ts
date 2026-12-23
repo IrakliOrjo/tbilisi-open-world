@@ -23,7 +23,7 @@ import { Shop } from './game/shop.ts';
 import { Smoke } from './game/smoke.ts';
 import { QUALITIES, QUALITY, guessQuality, keepQuality, readQuality } from './game/quality.ts';
 import { off } from './game/off.ts';
-import { pictures } from './game/pictures.ts';
+import { pictures, preparePictures } from './game/pictures.ts';
 import { carDetail } from './game/vehicles.ts';
 import { FrameTimes, makeReport } from './game/report.ts';
 import type { Quality } from './game/quality.ts';
@@ -93,6 +93,7 @@ async function start(): Promise<void> {
   carDetail.near = look.cars;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
+  preparePictures(renderer);
   renderer.setPixelRatio(look.pixels(window.devicePixelRatio));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.62;

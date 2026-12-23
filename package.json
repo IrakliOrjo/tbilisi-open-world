@@ -18,6 +18,7 @@
     "shrink:character": "node pipeline/shrink-character.ts",
     "add:character": "node pipeline/add-character.ts",
     "add:animal": "node pipeline/add-animal.ts",
+    "pack:pictures": "node pipeline/pack-pictures.ts",
     "add:vehicle": "node pipeline/add-vehicle.ts",
     "add:voice": "node pipeline/add-voice.ts",
     "voice": "node pipeline/voice.ts",
@@ -43,7 +44,9 @@
     "@types/three": "^0.187.0",
     "clipper-lib": "^6.4.2",
     "earcut": "^3.2.4",
+    "ktx2-encoder": "^0.6.0",
     "proj4": "^2.23.0",
+    "sharp": "^0.35.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "wrangler": "^4.171.0"

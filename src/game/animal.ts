@@ -2,8 +2,7 @@
 // `npm run add:animal`). The model comes as made: whatever size and facing
 // its maker gave it. pack.ts measures it and fits it to the street.
 import * as THREE from 'three/webgpu';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { fitPictures } from './pictures.ts';
+import { fitPictures, modelLoader } from './pictures.ts';
 
 export const ANIMALS = '/animals';
 export type AnimalKind = 'dog' | 'cat';
@@ -45,7 +44,7 @@ export async function loadAnimal(id: string): Promise<Animal> {
   const r = await fetch(`${ANIMALS}/${id}/animal.json`);
   if (!r.ok) throw new Error(`There is no animal "${id}" in public${ANIMALS}.`);
   const config = (await r.json()) as AnimalConfig;
-  const gltf = await new GLTFLoader().loadAsync(`${ANIMALS}/${id}/${config.model}`);
+  const gltf = await modelLoader().loadAsync(`${ANIMALS}/${id}/${config.model}`);
   const root = gltf.scene;
   await fitPictures(root);
   let mesh: THREE.SkinnedMesh | null = null;

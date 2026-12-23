@@ -5,7 +5,6 @@
 // states it has no clip for from the stand-in's animation set, and hands back
 // something the game can move around.
 import * as THREE from 'three/webgpu';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { CharacterState, CharacterVisual } from '../character.ts';
 import { Animator, STATES } from './animator.ts';
@@ -18,7 +17,7 @@ import { buildRig } from './rig.ts';
 import type { Rig } from './rig.ts';
 import { retargeter } from './retarget.ts';
 import { dress } from './skin.ts';
-import { fitPictures } from '../pictures.ts';
+import { fitPictures, modelLoader } from '../pictures.ts';
 
 export const CHARACTERS = '/characters';
 /** The character whose animations are lent to others. */
@@ -84,7 +83,7 @@ async function loadFile(url: string): Promise<Loaded> {
   const kind = url.split('.').pop()!.toLowerCase();
   try {
     if (kind === 'glb' || kind === 'gltf') {
-      const g = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data, dir);
+      const g = await modelLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data, dir);
       await fitPictures(g.scene);
       return { scene: g.scene, clips: g.animations };
     }

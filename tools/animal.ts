@@ -5,6 +5,7 @@
 // Open /tools/animal.html?animal=<folder name>.
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { preparePictures } from '../src/game/pictures.ts';
 import { listAnimals, loadAnimal } from '../src/game/animal.ts';
 import { Pack } from '../src/game/pack.ts';
 import type { Posed } from '../src/game/pack.ts';
@@ -26,6 +27,7 @@ async function start(): Promise<void> {
   const canvas = $<HTMLCanvasElement>('view');
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
   await renderer.init();
+  preparePictures(renderer);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.8;

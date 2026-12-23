@@ -3,9 +3,8 @@
 // down once the ground under it has loaded. Its front is at +z in the file. It is solid if the list gives it a box.
 import * as THREE from 'three/webgpu';
 import { texture, uv } from 'three/tsl';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { lit } from './light.ts';
-import { fitPictures } from './pictures.ts';
+import { fitPictures, modelLoader } from './pictures.ts';
 import type { Physics } from './physics.ts';
 import type { World } from './world.ts';
 
@@ -46,7 +45,7 @@ export class Sculptures {
   }
 
   private load(name: string): void {
-    new GLTFLoader().loadAsync(`/props/${name}/${name}.glb`).then(async (gltf) => {
+    modelLoader().loadAsync(`/props/${name}/${name}.glb`).then(async (gltf) => {
       const body = gltf.scene;
       body.traverse((o) => {
         const mesh = o as THREE.Mesh;

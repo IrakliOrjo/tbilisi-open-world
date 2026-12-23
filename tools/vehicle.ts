@@ -9,19 +9,21 @@ import { STAND_IN, loadFigure } from '../src/game/figure/load.ts';
 import type { Figure } from '../src/game/figure/load.ts';
 import { tuckLegs } from '../src/game/figure/humanoid.ts';
 import { StreetEnvironment } from '../src/game/streetEnvironment.ts';
+import { preparePictures } from '../src/game/pictures.ts';
 import { loadVehicles } from '../src/game/vehicles.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 async function start(): Promise<void> {
   const params = new URLSearchParams(location.search);
+  const canvas = $<HTMLCanvasElement>('view');
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
+  await renderer.init();
+  preparePictures(renderer);
   const all = await loadVehicles();
   const v = all.find((m) => m.id === params.get('vehicle')) ?? all[0];
   if (!v) { $('status').textContent = 'No cars yet: npm run add:vehicle -- model.glb --length 4.8'; return; }
   $('id').textContent = v.id;
-  const canvas = $<HTMLCanvasElement>('view');
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
-  await renderer.init();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.8;

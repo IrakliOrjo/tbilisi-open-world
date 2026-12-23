@@ -21,14 +21,13 @@
 //     lights only at night. Better, once the car has been looked at: "lamps" in its vehicle.json, where its own lamps are
 //     (see LampArea in src/game/vehicles.ts); the discs are then hidden, and the lamps' own glass glows;
 //   - its pictures kept, smaller: the colour (2048 pixels), the shine (how rough and how much metal each part is) and the fine
-//     bumps (1024 each), as JPEG. The resizing is done by macOS's own `sips`.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, extname, join, resolve } from 'node:path';
+//     bumps (1024 each), packed (lib/pictures.ts).
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, extname, resolve } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { ROOT } from './lib/config.ts';
+import { setPacked } from './lib/pictures.ts';
 
 const PICTURE = 2048;
 const args = process.argv.slice(2);
@@ -369,23 +368,13 @@ const doc = new Document();
 const buffer = doc.createBuffer();
 const sourceMaterial = prim.getMaterial();
 const material = doc.createMaterial('paint').setMetallicFactor(0).setRoughnessFactor(0.5);
-const picture = (from: { getImage(): Uint8Array | null; getMimeType(): string }, size: number, name: string) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'vehicle-'));
-  try {
-    const input = join(scratch, `in${from.getMimeType() === 'image/jpeg' ? '.jpg' : '.png'}`), output = join(scratch, 'out.jpg');
-    writeFileSync(input, from.getImage()!);
-    execFileSync('sips', ['-Z', String(size), '-s', 'format', 'jpeg', '-s', 'formatOptions', '85', input, '--out', output], { stdio: 'ignore' });
-    return doc.createTexture(name).setImage(new Uint8Array(readFileSync(output))).setMimeType('image/jpeg');
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-};
+const picture = (from: { getImage(): Uint8Array | null }, size: number, name: string, colour: boolean) => setPacked(doc, doc.createTexture(name), from.getImage()!, size, colour);
 const color = sourceMaterial?.getBaseColorTexture(), shine = sourceMaterial?.getMetallicRoughnessTexture(), bumps = sourceMaterial?.getNormalTexture();
-if (color) material.setBaseColorTexture(picture(color, PICTURE, 'paint'));
+if (color) material.setBaseColorTexture(await picture(color, PICTURE, 'paint', true));
 // How rough (green) and how much metal (blue) each part is; without it the paint is half-matt and the chrome grey.
-if (shine) material.setMetallicRoughnessTexture(picture(shine, 1024, 'shine')).setRoughnessFactor(1).setMetallicFactor(1);
+if (shine) material.setMetallicRoughnessTexture(await picture(shine, 1024, 'shine', false)).setRoughnessFactor(1).setMetallicFactor(1);
 else console.log('The model has no shine picture: the paint will look half-matt.');
-if (bumps) material.setNormalTexture(picture(bumps, 1024, 'bumps'));
+if (bumps) material.setNormalTexture(await picture(bumps, 1024, 'bumps', false));
 const part = (name: string, tris: number[], shift: [number, number, number]): void => {
   const remap = new Map<number, number>(), keep: number[] = [];
   const idx = Uint32Array.from(tris, (v) => {

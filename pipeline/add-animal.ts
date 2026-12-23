@@ -11,15 +11,14 @@
 //
 // The files Meshy gives are large (a 4096-pixel colour picture, a 4096-pixel bump picture and a shine
 // picture: 38 MB for one beagle). An animal on the sidewalk is a few hundred pixels tall at most, so only
-// the colour is kept, at 1024 pixels, as a JPEG. The resizing is done by macOS's own `sips`.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, extname, join, resolve } from 'node:path';
+// the colour is kept, at 1024 pixels, packed (lib/pictures.ts).
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, extname, resolve } from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
 import type { Accessor, AnimationSampler } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { ROOT } from './lib/config.ts';
+import { setPacked } from './lib/pictures.ts';
 
 const PICTURE = 1024;
 const args = process.argv.slice(2);
@@ -77,23 +76,15 @@ const clips = root.listAnimations().map((a) => a.getName());
 if (clips.length === 0) { console.error(`${model} has no animations: add at least a walk or an idle in Meshy.`); process.exit(1); }
 
 // ---- only the colour picture, smaller
-const scratch = mkdtempSync(join(tmpdir(), 'animal-'));
-try {
-  const done = new Set<unknown>();
-  for (const material of root.listMaterials()) {
-    const color = material.getBaseColorTexture();
-    if (color && !done.has(color)) {
-      done.add(color);
-      const input = join(scratch, `in${done.size}${color.getMimeType() === 'image/jpeg' ? '.jpg' : '.png'}`), output = join(scratch, `out${done.size}.jpg`);
-      writeFileSync(input, color.getImage()!);
-      execFileSync('sips', ['-Z', String(PICTURE), '-s', 'format', 'jpeg', '-s', 'formatOptions', '85', input, '--out', output], { stdio: 'ignore' });
-      color.setImage(new Uint8Array(readFileSync(output))).setMimeType('image/jpeg').setURI('');
-    }
-    material.setNormalTexture(null).setMetallicRoughnessTexture(null).setOcclusionTexture(null).setEmissiveTexture(null);
-    material.setMetallicFactor(0).setRoughnessFactor(0.9);
+const done = new Set<unknown>();
+for (const material of root.listMaterials()) {
+  const color = material.getBaseColorTexture();
+  if (color && !done.has(color)) {
+    done.add(color);
+    await setPacked(doc, color, color.getImage()!, PICTURE, true);
   }
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
+  material.setNormalTexture(null).setMetallicRoughnessTexture(null).setOcclusionTexture(null).setEmissiveTexture(null);
+  material.setMetallicFactor(0).setRoughnessFactor(0.9);
 }
 for (const t of root.listTextures()) if (t.listParents().every((p) => p === root)) t.dispose();
 for (const mesh of root.listMeshes()) for (const p of mesh.listPrimitives()) {

@@ -9,6 +9,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname, resolve } from 'node:path';
 import { ROOT } from './lib/config.ts';
+import { packFile } from './lib/pictures.ts';
 
 const args = process.argv.slice(2);
 const files: string[] = [];
@@ -31,6 +32,8 @@ const id = String(options.name ?? basename(model, extname(model))).toLowerCase()
 const dir = resolve(ROOT, 'public/characters', id);
 mkdirSync(dir, { recursive: true });
 for (const f of files) copyFileSync(f, resolve(dir, basename(f)));
+// Its pictures packed, if shrink:character has not done it (lib/pictures.ts).
+if (extname(model).toLowerCase() === '.glb') await packFile(resolve(dir, basename(model)), { colour: 2048, rest: 2048 });
 
 // Settings already written by hand (bones, clip choices) are kept.
 const configFile = resolve(dir, 'character.json');

@@ -3,7 +3,6 @@
 // cut free; here each one gets a body number after the buses and is made known to the driving, the
 // traffic and the bumping. Rare: `share` says what part of the cars in the street it is.
 import * as THREE from 'three/webgpu';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
 import { CAR_SHAPES, CAR_SIZE } from './cars.ts';
 import { BODY_MINIBUS, BODY_MODEL, addModelBody } from './trafficSim.ts';
@@ -12,7 +11,7 @@ import type { Handling } from './vehicle.ts';
 import { sitHeight } from './glass.ts';
 import type { Glass } from './glass.ts';
 import { off } from './off.ts';
-import { fitPictures } from './pictures.ts';
+import { fitPictures, modelLoader } from './pictures.ts';
 
 export const VEHICLES = '/vehicles';
 
@@ -116,7 +115,7 @@ export async function listVehicles(): Promise<string[]> {
 
 async function loadVehicle(id: string, body: number): Promise<VehicleModel> {
   const config = (await (await fetch(`${VEHICLES}/${id}/vehicle.json`)).json()) as VehicleConfig;
-  const gltf = await new GLTFLoader().loadAsync(`${VEHICLES}/${id}/${config.model}`);
+  const gltf = await modelLoader().loadAsync(`${VEHICLES}/${id}/${config.model}`);
   const part = (name: string): THREE.Mesh => {
     const m = gltf.scene.getObjectByName(name) as THREE.Mesh | undefined;
     if (!m?.isMesh) throw new Error(`${id}: the model has no "${name}".`);
