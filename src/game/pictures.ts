@@ -70,6 +70,11 @@ export function releaseOnceDrawn(texture: THREE.Texture | null | undefined): voi
   };
 }
 
+/** The same for a picture drawn in the page: its canvas is emptied once the graphics card has it. */
+export function releaseCanvas(texture: THREE.CanvasTexture): void {
+  texture.onUpdate = () => { texture.onUpdate = null; texture.image.width = texture.image.height = 0; };
+}
+
 /** Every picture of every material under `root` (a loaded model file). */
 function picturesOf(root: THREE.Object3D): THREE.Texture[] {
   const found = new Set<THREE.Texture>();

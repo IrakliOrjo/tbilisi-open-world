@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, userData } from 'three/tsl';
 import { forget } from './forget.ts';
+import { releaseCanvas } from './pictures.ts';
 import { lit, nightAmount } from './light.ts';
 import type { TileProps } from './types.ts';
 
@@ -110,6 +111,7 @@ export function makeBoards(boards: Board[], anisotropy: number): THREE.Mesh | nu
   const picture = new THREE.CanvasTexture(canvas);
   picture.colorSpace = THREE.SRGBColorSpace;
   picture.anisotropy = anisotropy;
+  releaseCanvas(picture);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));

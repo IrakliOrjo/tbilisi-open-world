@@ -4,6 +4,7 @@
 import * as THREE from 'three/webgpu';
 import { texture } from 'three/tsl';
 import { forget } from './forget.ts';
+import { releaseCanvas } from './pictures.ts';
 import { lit } from './light.ts';
 import type { PaintPiece, WallPaint } from './types.ts';
 
@@ -239,6 +240,7 @@ export function makePaint(list: WallPaint[], anisotropy: number): THREE.Mesh | n
   const picture = new THREE.CanvasTexture(canvas);
   picture.colorSpace = THREE.SRGBColorSpace;
   picture.anisotropy = anisotropy;
+  releaseCanvas(picture);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));

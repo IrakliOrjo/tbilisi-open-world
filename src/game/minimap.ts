@@ -14,8 +14,8 @@ const SCALE_FOOT = 0.6, SCALE_FAST = 0.3;
  * placed each frame: painting every street anew cost 1.3–3.2 ms a frame. PAD metres of overlap hide the joins.
  */
 const RES = 1.25, PAD = 2;
-/** At most this many squares are kept painted (about 100 KB each). */
-const KEEP = 64;
+/** At most this many squares are kept painted (about 400 KB each): the map shows 16 at the most, and a few more save painting them again at a turn back. */
+const KEEP = 20;
 
 const COLOURS = {
   ground: '#3a424c',
@@ -257,7 +257,12 @@ export class Minimap {
     ctx.setTransform(RES, 0, 0, -RES, -(i * CELL - PAD) * RES, ((j + 1) * CELL + PAD) * RES);
     this.paint(ctx, c, 5, 8);
     this.pictures.set(key, pic);
-    while (this.pictures.size > KEEP) this.pictures.delete(this.pictures.keys().next().value!);
+    while (this.pictures.size > KEEP) {
+      const [oldest, old] = this.pictures.entries().next().value!;
+      // Emptied, so that its memory goes now and not when the browser next tidies up.
+      old.width = old.height = 0;
+      this.pictures.delete(oldest);
+    }
     return pic;
   }
 
