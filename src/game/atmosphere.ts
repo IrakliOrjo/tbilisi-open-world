@@ -5,6 +5,17 @@ import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { facadeLight } from './facade.ts';
 import { nightAmount } from './light.ts';
 
+// three.js keeps a colour picture beside each shadow's depth, for shadows of coloured glass, which this game has none of:
+// it is never read, so it is made with one byte a point, not four (12 MB less for each shadow picture 2048 points wide).
+type Target = { shadowMap: THREE.RenderTarget };
+const shadowNode = THREE.ShadowNode.prototype as unknown as { setupRenderTarget(shadow: THREE.LightShadow, builder: unknown): Target };
+const usualTarget = shadowNode.setupRenderTarget;
+shadowNode.setupRenderTarget = function (shadow, builder): Target {
+  const made = usualTarget.call(this, shadow, builder);
+  made.shadowMap.texture.format = THREE.RedFormat;
+  return made;
+};
+
 const RAD = Math.PI / 180;
 const CLOUD = new THREE.Color(0.74, 0.78, 0.84);
 

@@ -267,7 +267,8 @@ const COACHES: Coach[] = [
 ];
 /** The share of a sign's width that holds the line number; the rest is where the bus is going. */
 const SIGN_NUMBER = 0.3;
-const SIGN_COLUMNS = 4, SIGN_ROWS = 40;
+const SIGN_COLUMNS = 4;
+const SIGN_AMBER = new THREE.Color('#ffab1f');
 const WHITE = rgb('#e6e6e2'), FRAME = rgb('#101113');
 
 /** A bus, a minibus or a van; `wheels: false` leaves the tyres out (their dark arches stay), for one that is driven or in traffic. */
@@ -509,17 +510,18 @@ for (const [key, d] of Object.entries(DRAWN)) CAR_SHAPES[Number(key)] = d.shape;
  * The signs the buses carry, one per line and destination: the line number in
  * the left part of each, where it is going in the rest, amber on black like
  * the lit signs on the real buses. Sign 0 is at the bottom left of the sheet.
+ * The sheet says only how brightly each point is lit (carMaterial gives it the amber), a quarter of the memory of a coloured one.
  */
-function signPicture(signs: readonly { ref: string; to: string }[]): THREE.CanvasTexture {
+function signPicture(signs: readonly { ref: string; to: string }[], rows: number): THREE.DataTexture {
   const W = 384, H = 64, c = document.createElement('canvas');
-  c.width = W * SIGN_COLUMNS; c.height = H * SIGN_ROWS;
-  const g = c.getContext('2d')!;
+  c.width = W * SIGN_COLUMNS; c.height = H * rows;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
   g.fillStyle = '#050505';
   g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = '#ffab1f';
+  g.fillStyle = '#fff';
   g.textBaseline = 'middle';
-  signs.slice(0, SIGN_COLUMNS * SIGN_ROWS).forEach((sign, n) => {
-    const x = (n % SIGN_COLUMNS) * W, y = (SIGN_ROWS - 1 - Math.floor(n / SIGN_COLUMNS)) * H, split = W * SIGN_NUMBER;
+  signs.forEach((sign, n) => {
+    const x = (n % SIGN_COLUMNS) * W, y = (rows - 1 - Math.floor(n / SIGN_COLUMNS)) * H, split = W * SIGN_NUMBER;
     g.textAlign = 'center';
     g.font = 'bold 52px "DIN Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
     g.fillText(sign.ref, x + split / 2, y + H / 2 + 3, split - 10);
@@ -529,8 +531,15 @@ function signPicture(signs: readonly { ref: string; to: string }[]): THREE.Canva
     const to = sign.to.replace(/\s*\(.*$/, '').replace(/,.*$/, '');
     g.fillText(to, x + split + 6, y + H / 2 + 2, W - split - 14);
   });
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
+  // One number a point, as an amount of light, from the bottom row up.
+  const { width, height } = c, drawn = g.getImageData(0, 0, width, height).data, light = new Uint8Array(width * height);
+  const amount = Uint8Array.from({ length: 256 }, (_, v) => Math.round(new THREE.Color().setRGB(v / 255, 0, 0, THREE.SRGBColorSpace).r * 255));
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) light[(height - 1 - y) * width + x] = amount[drawn[(y * width + x) * 4]];
+  const t = new THREE.DataTexture(light, width, height, THREE.RedFormat);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
   t.anisotropy = 4;
   return t;
 }
@@ -600,7 +609,9 @@ function carMaterial(plates: THREE.Texture, live = false, columns = PLATE_COLUMN
   let color: Node = mix(paint.rgb, coat, isPaint);
   // Windows show a little of the sky.
   color = mix(color, mix(paint.rgb, facadeLight.sky, 0.16), isGlass);
-  const sheet: Node = texture(plates, plateUv).rgb;
+  const seen: Node = texture(plates, plateUv);
+  // (A bus's sheet says only how brightly its signs are lit.)
+  const sheet: Node = lit_ ? vec3(SIGN_AMBER.r, SIGN_AMBER.g, SIGN_AMBER.b).mul(seen.r) : seen.rgb;
   color = mix(color, sheet, isPlate);
   m.colorNode = color;
   m.roughnessNode = mix(mix(0.75, 0.32, isPaint), 0.08, isGlass);
@@ -935,8 +946,8 @@ export class Cars {
   /** Makes the buses ready to draw: `signs` lists what each sign number says (see BusService.signs). */
   addBuses(scene: THREE.Scene, signs: readonly { ref: string; to: string }[]): void {
     if (this.moving[BODY_BUS]) return;
-    const sheet = signPicture(signs), material = carMaterial(sheet, false, SIGN_COLUMNS, SIGN_ROWS, true);
-    this.liveBusMaterial = carMaterial(sheet, true, SIGN_COLUMNS, SIGN_ROWS, true);
+    const rows = Math.max(1, Math.ceil(signs.length / SIGN_COLUMNS)), sheet = signPicture(signs, rows), material = carMaterial(sheet, false, SIGN_COLUMNS, rows, true);
+    this.liveBusMaterial = carMaterial(sheet, true, SIGN_COLUMNS, rows, true);
     COACHES.forEach((coach, k) => {
       // The minibus made from a model file (the marshrutka) is drawn with the other model cars.
       if (this.models.has(BODY_BUS + k)) return;

@@ -26,7 +26,7 @@ export interface QualitySettings {
 
 export const QUALITY: Record<Quality, QualitySettings> = {
   high: { antialias: true, pixels: (s) => Math.min(s, 2), shadows: { size: 2048, cascades: 3, distance: 320 }, crowd: 1, cars: 70, pictures: { models: 1, ground: 1, farGround: 4096 } },
-  medium: { antialias: false, pixels: (s) => Math.min(s, 1.25), shadows: { size: 2048, cascades: 1, distance: 110 }, crowd: 0.75, cars: 45, pictures: { models: 0.5, ground: 1, farGround: 4096 } },
+  medium: { antialias: false, pixels: (s) => Math.min(s, 1.25), shadows: { size: 2048, cascades: 1, distance: 110 }, crowd: 0.75, cars: 45, pictures: { models: 0.5, ground: 1, farGround: 2048 } },
   low: { antialias: false, pixels: (s) => Math.min(s, 1) * 0.75, shadows: null, crowd: 0.5, cars: 28, pictures: { models: 0.5, ground: 0.5, farGround: 2048 } },
 };
 
