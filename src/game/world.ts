@@ -12,10 +12,11 @@ import type { Collider, Physics } from './physics.ts';
 import { StreetLife } from './streetlife.ts';
 import type { Manifest, Overview, OverviewStreet, TileProps } from './types.ts';
 
-// `?near=250` in the address tries another distance, for measuring what it saves (the drop distance moves with it).
-const NEAR = Number(new URLSearchParams(location.search).get('near')) || 300;
-const LOAD_RADIUS = NEAR; // tiles whose centre is this close get loaded
-const KEEP_RADIUS = NEAR + 90; // and are dropped beyond this
+// `?near=250` in the address tries another distance than the quality level's, for measuring what it saves.
+const ASKED = Number(new URLSearchParams(location.search).get('near')) || 0;
+/** Tiles whose centre is within `near` (m) get loaded, and are dropped this much further out. main.ts sets it from the quality level. */
+export const streetDetail = { near: 300 };
+const KEEP = 90;
 const MAX_LOADING = 4;
 
 type Ranges = Record<string, [number, number]>;
@@ -278,6 +279,7 @@ export class World {
 
   /** Call every frame with the player's position. */
   update(x: number, z: number): void {
+    const near = ASKED || streetDetail.near;
     // When the player is standing where the ground has not arrived yet, there is nothing to keep smooth: hurry.
     const until = performance.now() + (this.groundState(x, z) === 'ready' ? 2.5 : 14);
     do {
@@ -287,7 +289,7 @@ export class World {
     } while (performance.now() < until);
     let changed = false;
     for (const tile of this.tiles.values()) {
-      if (tile.state !== 'loading' && Math.hypot(tile.cx - x, tile.cz - z) > KEEP_RADIUS) {
+      if (tile.state !== 'loading' && Math.hypot(tile.cx - x, tile.cz - z) > near + KEEP) {
         this.unload(tile);
         changed = true;
       }
@@ -299,7 +301,7 @@ export class World {
       for (const [id, c] of this.available) {
         if (this.tiles.has(id)) continue;
         const d = Math.hypot(c.cx - x, c.cz - z);
-        if (d < LOAD_RADIUS) wanted.push({ id, cx: c.cx, cz: c.cz, d });
+        if (d < near) wanted.push({ id, cx: c.cx, cz: c.cz, d });
       }
       wanted.sort((a, b) => a.d - b.d);
       for (const w of wanted.slice(0, MAX_LOADING - loading)) void this.load(w.id, w.cx, w.cz);

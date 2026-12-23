@@ -44,7 +44,7 @@ copies that as one line of text. The top-left panel always shows your position.
 `?x=…&y=…&h=…` in the address starts at a map position (metres from the origin) and heading,
 `?t=18.5` sets the time of day, `?character=<folder>` plays as another character from `public/characters`.
 `?traffic=0&people=0` turns the moving cars and the pedestrians off; other numbers scale them (`0.5` half, `2` double).
-`?near=250` loads the detailed streets within 250 m instead of 300 m, for measuring what that distance costs.
+`?near=250` loads the detailed streets within 250 m instead of 300 m (230 m at low), for measuring what that distance costs.
 
 ## Layout
 

@@ -50,7 +50,7 @@ import { Actions, BOMBORA, PLACES, placeNamed } from './game/spots.ts';
 import { FOLLOW } from './game/strays.ts';
 import type { Stray } from './game/strays.ts';
 import { Population } from './game/population.ts';
-import { World } from './game/world.ts';
+import { World, streetDetail } from './game/world.ts';
 import { ANIMALS, listAnimals } from './game/animal.ts';
 import { Sound, soundControls, type Playing } from './game/sound.ts';
 import { CarSound } from './game/carSound.ts';
@@ -92,6 +92,7 @@ async function start(): Promise<void> {
   Object.assign(pictures, look.pictures);
   if (off('farground')) pictures.farGround = 64;
   carDetail.near = look.cars;
+  streetDetail.near = look.streets;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
   const card = (renderer.backend as { device?: GPUDevice }).device;
@@ -238,6 +239,7 @@ async function start(): Promise<void> {
     amounts.traffic = asked.traffic * look.crowd; amounts.people = asked.people * look.crowd; amounts.dogs = asked.dogs * look.crowd;
     if (!look.shadows) atmosphere.sun.castShadow = false;
     carDetail.near = look.cars;
+    streetDetail.near = look.streets;
     qualitySelect.value = next;
     qualityNote.textContent = `The picture was slow: graphics set to ${next}. Change it with H.`;
     qualityNote.hidden = false;
