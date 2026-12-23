@@ -6,6 +6,7 @@
 // comes, the faintest of lower worth gives way. Browsers keep sound off until
 // the first click or key, and here it also stops while the tab is hidden.
 import type * as THREE from 'three/webgpu';
+import { off } from './off.ts';
 import { BUSES, SOUNDS, type Bus, type SoundDef, type SoundName } from './sounds.ts';
 import { RATE, streetEcho } from './synth.ts';
 
@@ -381,6 +382,7 @@ export class Sound {
 
   /** Reads the list of recordings and decodes every take of a sound the game knows, one after another. */
   private async loadRecorded(): Promise<void> {
+    if (off('sounds')) return;
     try {
       const r = await fetch(`${SOUND_DIR}/sounds.json`);
       if (!r.ok) return;
@@ -399,6 +401,7 @@ export class Sound {
 
   /** Reads voices.json and decodes every spoken line (they are small: a mission's lines come to a few hundred KB). */
   private async loadLines(): Promise<void> {
+    if (off('voices')) return;
     try {
       const r = await fetch(`${VOICE_DIR}/voices.json`);
       if (!r.ok) return;

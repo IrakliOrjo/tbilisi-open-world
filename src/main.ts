@@ -22,6 +22,7 @@ import { Words } from './game/words.ts';
 import { Shop } from './game/shop.ts';
 import { Smoke } from './game/smoke.ts';
 import { QUALITIES, QUALITY, guessQuality, keepQuality, readQuality } from './game/quality.ts';
+import { off } from './game/off.ts';
 import { pictures } from './game/pictures.ts';
 import { carDetail } from './game/vehicles.ts';
 import { FrameTimes, makeReport } from './game/report.ts';
@@ -88,13 +89,15 @@ async function start(): Promise<void> {
   // A first visit: the level is guessed from the computer (a lighter one where the graphics chip is the processor's own).
   let quality = chosen.by === 'nobody' ? await guessQuality() : chosen.level, look = QUALITY[quality];
   Object.assign(pictures, look.pictures);
+  if (off('farground')) pictures.farGround = 64;
   carDetail.near = look.cars;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
   renderer.setPixelRatio(look.pixels(window.devicePixelRatio));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.62;
-  renderer.shadowMap.enabled = look.shadows !== null;
+  const shadows = off('shadows') ? null : look.shadows;
+  renderer.shadowMap.enabled = shadows !== null;
   const anisotropy = Math.min(8, renderer.getMaxAnisotropy());
 
   const scene = new THREE.Scene();
@@ -102,7 +105,7 @@ async function start(): Promise<void> {
   const [physics, materials, player] = await Promise.all([Physics.create(), loadMaterials(anisotropy), loadPlayer(params.get('character'))]);
   const world = await World.load(districtId, scene, physics, materials, anisotropy);
   const manifest = world.manifest;
-  const atmosphere = new Atmosphere(scene, manifest.origin.lat, look.shadows);
+  const atmosphere = new Atmosphere(scene, manifest.origin.lat, shadows);
   // What the cars made from model files reflect (the G-Class): a street at the time of day.
   const streetEnvironment = world.life.cars.hasModels ? new StreetEnvironment(renderer, atmosphere) : null;
   if (streetEnvironment) world.life.cars.setEnvironment(streetEnvironment.texture);
@@ -247,7 +250,7 @@ async function start(): Promise<void> {
   const driving = new Driving(scene, physics, world, character, follow);
   // People and traffic. ?traffic=0&people=0 turns them off; other numbers scale them (0.5 half, 2 double).
   const amount = (name: string): number => (params.has(name) ? Math.min(3, Math.max(0, Number(params.get(name)) || 0)) : 1);
-  const asked = { traffic: amount('traffic'), people: amount('people'), dogs: amount('dogs') };
+  const asked = { traffic: off('traffic') ? 0 : amount('traffic'), people: off('people') ? 0 : amount('people'), dogs: off('animals') ? 0 : amount('dogs') };
   /** What the population is given: what the address asks for, thinned by the quality (it reads these as it goes, so they can change in play). */
   const amounts = { traffic: asked.traffic * look.crowd, people: asked.people * look.crowd, dogs: asked.dogs * look.crowd };
   const population = world.nav ? new Population(scene, physics, world, world.nav, character, driving, atmosphere, amounts) : null;

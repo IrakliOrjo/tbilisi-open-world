@@ -6,6 +6,7 @@ import { Heightfield } from '../shared/heightfield.ts';
 import { forget } from './forget.ts';
 import type { Materials } from './materials.ts';
 import { Nav } from './nav.ts';
+import { off } from './off.ts';
 import { paintOverview } from './overviewPicture.ts';
 import type { Collider, Physics } from './physics.ts';
 import { StreetLife } from './streetlife.ts';
@@ -174,7 +175,7 @@ export class World {
     this.overview = overview;
     this.streets = new StreetFinder(overview.streets);
     const half = manifest.tileSize / 2;
-    for (const t of manifest.tiles) {
+    if (!off('tiles')) for (const t of manifest.tiles) {
       this.available.set(`${t.ix}_${t.iy}`, { cx: t.ix * manifest.tileSize + half, cz: -(t.iy * manifest.tileSize + half) });
     }
 
@@ -186,6 +187,9 @@ export class World {
     // It spans the whole district, so it is never off screen as a whole.
     terrain.frustumCulled = false;
     this.farTerrain = new RangedMesh(terrain);
+    if (off('far')) {
+      for (const o of [...far.children]) if (o !== terrain && !o.getObjectByName('far_terrain')) far.remove(o);
+    }
     // Walls and roofs of every building, in blocks of a few tiles.
     far.traverse((o) => {
       const mesh = o as THREE.Mesh;

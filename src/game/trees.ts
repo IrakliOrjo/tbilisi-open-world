@@ -14,6 +14,7 @@ import {
 import { Pool, Shape, farness, ia, ib, paint, randomStream, rgb, turned } from './instancing.ts';
 import type { Rgba, V3 } from './instancing.ts';
 import { lit, nightAmount } from './light.ts';
+import { off } from './off.ts';
 import type { PlacedIndex } from './types.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
@@ -324,6 +325,7 @@ export class Trees {
     this.data = data;
     this.index = index;
     this.tileSize = tileSize;
+    if (off('trees')) return; // (the trunks stay solid)
     const nearMaterial = treeMaterial('near', leafPicture()), midMaterial = treeMaterial('mid');
     SPECS.forEach((spec, i) => {
       this.near.push(new Pool(model(spec, 'near', 11 + i), nearMaterial, 700, true));
@@ -390,6 +392,7 @@ export class Trees {
 
   /** Call every frame with the camera position: refills the pools when it has moved far enough. */
   update(x: number, z: number): void {
+    if (!this.near.length) return;
     if (Math.hypot(x - this.nearAt.x, z - this.nearAt.y) > 10) {
       this.nearAt.set(x, z);
       this.fill(this.near, x, z, NEAR + 12, NEAR_WOOD + 12);

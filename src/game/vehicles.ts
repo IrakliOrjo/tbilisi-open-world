@@ -11,6 +11,7 @@ import { HANDLING, handlingFor } from './vehicle.ts';
 import type { Handling } from './vehicle.ts';
 import { sitHeight } from './glass.ts';
 import type { Glass } from './glass.ts';
+import { off } from './off.ts';
 import { fitPictures } from './pictures.ts';
 
 export const VEHICLES = '/vehicles';
@@ -107,6 +108,7 @@ function lighter(g: THREE.BufferGeometry, triangles: number): THREE.BufferGeomet
 }
 
 export async function listVehicles(): Promise<string[]> {
+  if (off('cars')) return [];
   const r = await fetch(`${VEHICLES}/vehicles.json`);
   if (!r.ok) return [];
   return (await r.json()) as string[];
