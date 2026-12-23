@@ -22,8 +22,12 @@ export interface DistrictConfig {
   osmSnapshot: string | null;
   /** OSM relation whose outer ring is the district boundary, or several side by side (Vake and Vera), built as one. */
   boundaryRelation: number | number[];
+  /** Neighbourhoods built the same way whose outline is drawn here, where the map has none that fits. */
+  drawnBoundaries?: { name: { en: string; ka: string }; ring: LonLatRing }[];
   /** Places outside the boundary still built at full detail: everything within `margin` metres of these OSM ways. */
   detailZones?: { name: string; ways: number[]; margin: number }[];
+  /** Corners [lon, lat] (south-west, north-east) of a part of the box that stays bare land: its ground is there, but no streets, buildings or trees. */
+  bareLand?: [[number, number], [number, number]];
   /** Area built at full detail first. */
   core: LonLatRing;
   /** Spots on the ground the game can jump to; `spawn: true` marks where the player starts. */

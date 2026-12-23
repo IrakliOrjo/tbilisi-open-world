@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ROOT, districtArg, loadDistrict, loadWorld, osmSnapshotPath } from './lib/config.ts';
 import { loadOsm } from './lib/osm.ts';
+import { loadBoundaries } from './lib/boundaries.ts';
 import type { OsmWay } from './lib/osm.ts';
 import { makeProjection } from './lib/projection.ts';
 import { TERRAIN_CELL, buildBaseTerrain } from './lib/terrain.ts';
@@ -132,14 +133,8 @@ const RANK: Record<string, number> = { primary: 0, secondary: 0, tertiary: 1, re
 }
 
 // ---------------------------------------------------------------- boundary, core, viewpoints
-// Several boundaries side by side are built as one (Vake and Vera): the first is drawn as `boundary`, all of them as `boundaries`.
-const boundaries = [district.boundaryRelation].flat().map((id) => {
-  const rel = osm.relations.find((r) => r.id === id);
-  if (!rel) throw new Error(`Boundary relation ${id} is not in the snapshot`);
-  const polys = osm.polygons(rel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)));
-  if (!polys.length) throw new Error(`Boundary relation ${id} did not close into a ring (is the fetch box too small?)`);
-  return polys[0].outer;
-});
+// Several boundaries side by side are built as one (Vake, Vera, Mtatsminda): the first is drawn as `boundary`, all of them as `boundaries`.
+const boundaries = loadBoundaries(district, osm, proj).map((b) => b.ring);
 const boundary = boundaries[0];
 const core = district.core.map(([lon, lat]) => proj.toLocal(lon, lat));
 const viewpoints = district.viewpoints.map((v) => {

@@ -659,11 +659,8 @@ async function start(): Promise<void> {
       if (!hudVisible) $('help').hidden = true;
       document.body.classList.toggle('bare', !hudVisible);
     }
-    const n = Number(e.key);
-    if (n >= 1 && n <= views.length) {
-      const v = views[n - 1];
-      place(v.x, v.y, v.heading);
-    }
+    const v = e.key.length === 1 ? views[VIEW_KEYS.indexOf(e.key)] : undefined;
+    if (v) place(v.x, v.y, v.heading);
   });
   window.addEventListener('keyup', (e) => held.delete(e.code));
   window.addEventListener('blur', () => held.clear());
@@ -685,6 +682,7 @@ async function start(): Promise<void> {
 
   /** The number keys: the manifest's views, then the garage. */
   const views = [...manifest.places, ...PLACES];
+  const VIEW_KEYS = '1234567890-';
 
   function resize(): void {
     const w = window.innerWidth, h = window.innerHeight;
@@ -697,7 +695,7 @@ async function start(): Promise<void> {
   resize();
 
   // ---------------------------------------------------------------- HUD
-  // The neighbourhood the player is in (Vake, Vera); between and beyond them, the last one entered stays named.
+  // The neighbourhood the player is in (Vake, Vera, Mtatsminda); between and beyond them, the last one entered stays named.
   const areas = (manifest.areas ?? []).map((a) => ({ name: a.name, ring: Array.from({ length: a.ring.length / 2 }, (_, i) => [a.ring[2 * i], a.ring[2 * i + 1]] as [number, number]) }));
   let areaName = manifest.district.name;
   const districtEl = $('district');
@@ -731,7 +729,7 @@ async function start(): Promise<void> {
   const carStateEl = $('car-state'), carFill = $('car-fill'), carNote = $('car-note');
   $('views').replaceChildren(...views.map((v, i) => {
     const b = document.createElement('button');
-    b.textContent = `${i + 1} ${v.name}`;
+    b.textContent = `${VIEW_KEYS[i] ?? ''} ${v.name}`;
     b.onclick = () => place(v.x, v.y, v.heading);
     return b;
   }));

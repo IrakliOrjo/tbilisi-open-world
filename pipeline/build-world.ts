@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { resolve } from 'node:path';
 import { ROOT, districtArg, loadDistrict, loadWorld, osmSnapshotPath } from './lib/config.ts';
 import { loadOsm } from './lib/osm.ts';
+import { loadBoundaries } from './lib/boundaries.ts';
 import { makeProjection } from './lib/projection.ts';
 import { buildBaseTerrain } from './lib/terrain.ts';
 import { extractAreas, extractBuildings, r2 } from './lib/features.ts';
@@ -66,8 +67,11 @@ const base = buildBaseTerrain(district, proj);
 const bm = base.hf.meta;
 const X0 = bm.originX, Y0 = bm.originY, X1 = X0 + (bm.cols - 1) * bm.cell, Y1 = Y0 + (bm.rows - 1) * bm.cell;
 const inGrid = ([x, y]: Pt): boolean => x >= X0 && x <= X1 && y >= Y0 && y <= Y1;
+// The part of the map where streets, buildings and trees are put: all of it but the land the district leaves bare.
+const bare = district.bareLand?.map(([lon, lat]) => proj.toLocal(lon, lat));
+const inMap = (p: Pt): boolean => inGrid(p) && !(bare && p[0] >= bare[0][0] && p[0] <= bare[1][0] && p[1] >= bare[0][1] && p[1] <= bare[1][1]);
 
-const streets = loadStreets(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json')).filter((s) => s.pts.some(inGrid));
+const streets = loadStreets(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json')).filter((s) => s.pts.some(inMap));
 // Heights in two passes. Streets for cars come first and shape the ground;
 // paths, stairs and sidewalks are then solved on that reshaped ground and
 // pinned to the streets wherever they meet them, so a stair ends level with its street.
@@ -117,7 +121,8 @@ for (const p of groundPatches) if (!p.guide) shapeGround(ground, p.ring, p.level
 // bank on one side and drown a slope on the other. The land along the whole shore is brought to a little above one
 // water level (the lower part of what the data says the shore is), blending back into the hillside.
 const LAKE_FREEBOARD = 0.35, LAKE_SHORE = 9, LAKE_ROAD_NEAR = 70, LAKE_BELOW_ROAD = 3;
-const lakes: { id: number; ring: Ring; level: number }[] = [];
+/** `at`: the height of the water where it is not the same everywhere (a river falls). */
+const lakes: { id: number; ring: Ring; level: number; at?: (x: number, y: number) => number }[] = [];
 for (const way of osm.ways.values()) {
   const t = way.tags;
   if (t?.natural !== 'water' || !['lake', 'pond', 'reservoir'].includes(t.water ?? '') || t.intermittent === 'yes') continue;
@@ -134,7 +139,9 @@ for (const way of osm.ways.values()) {
 }
 // Rivers: the Mtkvari's water is one outline many kilometres long, so its middle lies off the map and the areas step
 // below passes it by. The part inside the map is kept, at one level a few metres under the lowest embankment road
-// beside it, and the ground under it is brought down to that level as for a lake.
+// beside it, and the ground under it is brought down to that level as for a lake. Over a long stretch one level is wrong
+// at one end or the other: `rivers` in overrides/ground.json gives a river's fall by its id, as `from`, `to` (map metres)
+// and `levels` (metres above the sea) at the two; it is level above the first and below the second.
 const RIVER_BELOW_ROAD = 5, RIVER_ROAD_NEAR = 80;
 const riverAreas: GbArea[] = [];
 {
@@ -148,6 +155,8 @@ const riverAreas: GbArea[] = [];
   for (const rel of osm.relations) {
     if (rel.tags?.type === 'multipolygon' && isRiver(rel.tags)) for (const poly of osm.polygons(rel)) found.push({ id: rel.id, name: rel.tags.name, nameEn: rel.tags['name:en'], poly });
   }
+  const file = resolve(ROOT, 'districts', district.id, 'overrides/ground.json');
+  const falls = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { rivers?: Record<string, { from: Pt; to: Pt; levels: [number, number] }> }).rivers ?? {} : {};
   for (const f of found) {
     // A river the areas step already keeps (its middle on the map) is left to it.
     if (inGrid(centroid(f.poly.outer))) continue;
@@ -159,10 +168,16 @@ const riverAreas: GbArea[] = [];
       for (const st of driving) for (const [x, y] of st.pts) if (piece.outer.some(([rx, ry]) => Math.hypot(x - rx, y - ry) < RIVER_ROAD_NEAR)) road = Math.min(road, sampleRaster(ground, x, y));
       const shore = piece.outer.map(([x, y]) => sampleRaster(ground, x, y)).sort((a, b) => a - b);
       const level = Math.min(shore[Math.floor(shore.length * 0.25)], road - RIVER_BELOW_ROAD);
-      shapeGround(ground, piece.outer, () => level + LAKE_FREEBOARD, LAKE_SHORE);
-      lakes.push({ id: f.id, ring: piece.outer, level });
+      const fall = falls[f.id];
+      let at: ((x: number, y: number) => number) | undefined;
+      if (fall) {
+        const [ax, ay] = fall.from, ex = fall.to[0] - ax, ey = fall.to[1] - ay, l2 = ex * ex + ey * ey || 1, [za, zb] = fall.levels;
+        at = (x, y) => za + (zb - za) * Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / l2));
+      }
+      shapeGround(ground, piece.outer, (x, y) => (at?.(x, y) ?? level) + LAKE_FREEBOARD, LAKE_SHORE);
+      lakes.push({ id: f.id, ring: piece.outer, level, at });
       riverAreas.push({ id: f.id, kind: 'water', name: f.name, nameEn: f.nameEn, outer: piece.outer.flat(), holes: piece.holes.length ? piece.holes.map((h) => h.flat()) : undefined });
-      console.log(`river ${f.name ?? f.id}: ${Math.round(Math.abs(signedArea(piece.outer)) / 1000)}k m² on the map, lowest road beside it ${road.toFixed(1)} m, water at ${level.toFixed(1)} m`);
+      console.log(`river ${f.name ?? f.id}: ${Math.round(Math.abs(signedArea(piece.outer)) / 1000)}k m² on the map, lowest road beside it ${road.toFixed(1)} m, water at ${fall ? fall.levels.map((z) => z.toFixed(1)).join(' falling to ') : level.toFixed(1)} m`);
     }
   }
 }
@@ -197,7 +212,7 @@ const COVER_OF: Record<string, number | undefined> = {
   park: COVER.grass, green: COVER.grass, pitch: COVER.grass, cemetery: COVER.grass, wood: COVER.wood,
   play: COVER.bare, construction: COVER.bare,
 };
-const { footprints } = extractBuildings(osm, { sample: H }, resolve(ROOT, 'districts', district.id, 'overrides/buildings.json'), inGrid);
+const { footprints } = extractBuildings(osm, { sample: H }, resolve(ROOT, 'districts', district.id, 'overrides/buildings.json'), inMap);
 // Hand-built landmarks (Phase 4), and the ground some of them need levelled first.
 const { landmarks, pads, pits } = await loadLandmarks(district.id);
 /** Holes hand-built landmarks dig in the ground: nothing of the ground is drawn inside them. */
@@ -236,14 +251,7 @@ const key = (ix: number, iy: number): string => `${ix}_${iy}`;
 const IX0 = tileOf(X0), IX1 = tileOf(X1 - 0.01), IY0 = tileOf(Y0), IY1 = tileOf(Y1 - 0.01);
 
 // The neighbourhoods built in detail, each under its own name from the map (the game names the one the player is in).
-const areasBuilt = [district.boundaryRelation].flat().map((id) => {
-  const rel = osm.relations.find((r) => r.id === id);
-  if (!rel) throw new Error(`Boundary relation ${id} is not in the snapshot`);
-  const rings = osm.polygons(rel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)));
-  if (!rings.length) throw new Error(`Boundary relation ${id} does not close into a ring (are all its ways in the snapshot?)`);
-  const tags = rel.tags ?? {};
-  return { name: { en: tags['name:en'] ?? tags.name ?? district.name.en, ka: tags.name ?? district.name.ka }, ring: rings[0].outer };
-});
+const areasBuilt = loadBoundaries(district, osm, proj);
 const boundaries = areasBuilt.map((a) => a.ring);
 const inBoundary = (p: [number, number]): boolean => boundaries.some((b) => pointInRing(p, b));
 // Beyond the boundary, the places the district names (a lake up the hill and the road to it) are built in detail too.
@@ -273,7 +281,7 @@ interface Item {
 }
 const SEARCH = CORNER_RADIUS + 8;
 const index = new Map<string, Item[]>();
-const polyIndex = new Map<string, { kind: string; region: Region; level?: number }[]>();
+const polyIndex = new Map<string, { kind: string; region: Region; level?: number; at?: (x: number, y: number) => number }[]>();
 const put = <K, T>(map: Map<K, T[]>, k: K, v: T): void => {
   let list = map.get(k);
   if (!list) map.set(k, (list = []));
@@ -304,9 +312,9 @@ for (const a of areas) {
   const outer = ringOf(a.outer);
   let region = ringRegion(outer);
   for (const h of a.holes ?? []) region = difference(region, ringRegion(ringOf(h)));
-  let level: number | undefined;
+  const lake = a.kind === 'water' ? lakes.find((l) => l.id === a.id) : undefined;
+  let level = lake?.level;
   if (a.kind === 'water') {
-    level = lakes.find((l) => l.id === a.id)?.level;
     if (level === undefined) {
       level = Infinity;
       for (const [x, y] of outer) level = Math.min(level, H(x, y));
@@ -315,7 +323,7 @@ for (const a of areas) {
   }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of outer) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  for (let ix = tileOf(x0 - SEARCH); ix <= tileOf(x1 + SEARCH); ix++) for (let iy = tileOf(y0 - SEARCH); iy <= tileOf(y1 + SEARCH); iy++) put(polyIndex, key(ix, iy), { kind: a.kind, region, level });
+  for (let ix = tileOf(x0 - SEARCH); ix <= tileOf(x1 + SEARCH); ix++) for (let iy = tileOf(y0 - SEARCH); iy <= tileOf(y1 + SEARCH); iy++) put(polyIndex, key(ix, iy), { kind: a.kind, region, level, at: lake?.at });
 }
 
 for (const [rings, kind] of [[handPaved, 'pavement'], [handSetts, 'setts']] as const) {
@@ -554,6 +562,7 @@ console.log('building types:', ARCHETYPES.map((a) => `${a.id} ${archCount[a.id] 
 
 // ---------------------------------------------------------------- street life (Phase 3)
 const life = placeStreetLife({ osm, proj, streets, areas, footIndex, islands, H, cover, extent: [X0, Y0, X1, Y1], zebraNodes, gates });
+life.trees = life.trees.filter((t) => inMap([t.x, t.y]));
 // Café terraces written by hand: their awnings, tables and planters join the street furniture, their names the shop signs.
 const cafes = loadCafes(resolve(ROOT, 'districts', district.id, 'overrides/cafes.json'), footprints, proj, osmKey);
 life.furniture.push(...cafes.furniture);
@@ -957,12 +966,12 @@ for (const [ix, iy] of nearTiles) {
   }
   for (const w of polys) {
     if (w.kind !== 'water') continue;
-    const level = w.level!;
+    const flat = w.level!, level = w.at ?? ((): number => flat);
     for (const p of toPolygons(intersect(difference(w.region, union(C, P)), rect))) {
-      surface(meshes.water, p, { height: () => level, normal: () => [0, 1, 0], maxEdge: 1e9 });
+      surface(meshes.water, p, { height: level, normal: () => [0, 1, 0], maxEdge: w.at ? 40 : 1e9 });
       // The bank: an earth face from the shore down under the water, facing the lake, so no gap shows at the waterline.
       const inward = { outer: [...p.outer].reverse(), holes: p.holes.map((h) => [...h].reverse()) };
-      walls(meshes.terrain, inward, { top: H, bottom: () => level - 1.5, skip: onBorder, maxEdge: MAX_EDGE, color: BANK_COLOR });
+      walls(meshes.terrain, inward, { top: H, bottom: (x, y) => level(x, y) - 1.5, skip: onBorder, maxEdge: MAX_EDGE, color: BANK_COLOR });
     }
   }
   for (const s of byMidTile.get(k) ?? []) {

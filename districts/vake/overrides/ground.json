@@ -1,6 +1,8 @@
 {
  "comment": "Ground shaped by hand: a terrace cut into a slope, a ramp. Each patch is an outline in map metres (x east, y north) and the height inside it: `level`, or `from`/`to` with `levels` for an even slope between two points. With `rel` the heights are measured from the ground at that point (so -2.6 is 2.6 m below it). `margin` is how far the land takes to blend back, 2 m unless given; the ground is a 2 m grid, so nothing here is sharper than that. `guide: true` only steers the paths and stairs crossing the patch.",
- "patches": [
+ "riversComment": "The Mtkvari, over the 2.5 km of it on the map: 394.7 m beside Vera, as it was before the map reached Rustaveli Avenue, then falling to 5 m under the lowest road at Baratashvili Bridge. The ground data is too coarse to show the fall.",
+  "rivers": { "81145117": { "from": [-150, 1110], "to": [720, -50], "levels": [394.7, 390.3] } },
+  "patches": [
   {
    "name": "Mziuri, the entrance from Chavchavadze Avenue: the lower plaza at the foot of the two stairs, 2.6 m below the avenue (17 steps; read from visitors' photographs, an estimate)",
    "rel": [

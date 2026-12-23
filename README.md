@@ -1,7 +1,9 @@
 # Tbilisi open world
 
-A browser open-world game set in real districts of Tbilisi: Vake, and Vera beside it to the east, built as one
-world (`districts/vake/district.json` names both boundaries), so the streets and the traffic run on from one into the other.
+A browser open-world game set in real districts of Tbilisi: Vake, Vera beside it to the east, and Mtatsminda beyond
+Vera (Rustaveli Avenue, from First Republic Square to Freedom Square), built as one world, so the streets and the traffic
+run on from one into the other. `districts/vake/district.json` names the boundaries: `boundaryRelation` those the map has,
+`drawnBoundaries` those drawn by hand where the map has none that fits.
 Streets, buildings and terrain are generated from OpenStreetMap and SRTM elevation data.
 
 ## Run
@@ -37,7 +39,7 @@ and keeps every element that snapshot already had as it was, so nothing correcte
 In the game: `W` `A` `S` `D` walk, `Shift` run, `Space` jump, click and move the mouse to look.
 `G` gets into the parked car you are standing beside, and out of it again once it has all but stopped; at the
 wheel `W` is the accelerator, `S` the brake and then reverse, `A` `D` steer and `Space` is the handbrake.
-`[` `]` change the time of day, number keys jump to named places, `F` steps through ×4 and ×10 speed
+`[` `]` change the time of day, number keys jump to named places (`0` is the tenth, `-` the eleventh), `F` steps through ×4 and ×10 speed
 for looking over the map quickly (`?speed=6` in the address sets any value). `E` names the building under
 the dot in the middle of the screen (its id for the corrections file, what it is drawn as, where it is) and
 copies that as one line of text. The top-left panel always shows your position.
@@ -118,7 +120,10 @@ copies that as one line of text. The top-left panel always shows your position.
 - `districts/<id>/overrides/ground.json` – outlines where the land is cut or filled by hand: to a `level` (metres,
   or relative to the ground at a `rel` point), or sloping `from` one point `to` another between two `levels`,
   blending back over a `margin` (2 m unless given). Paths and stairs are solved on the reshaped ground; a stair cut
-  into a bank gets stone cheeks. The ground is a 2 m grid, so a cut has sloping banks, not upright walls
+  into a bank gets stone cheeks. The ground is a 2 m grid, so a cut has sloping banks, not upright walls. `rivers` gives a river's
+  fall across the map by its id (`from`, `to` and the water's `levels` at the two, metres above the sea)
+- `bareLand` in `districts/<id>/district.json` – a corner of the box left as bare ground, without streets, buildings or
+  trees: backdrop that would only cost memory
 - `districts/<id>/overrides/cover.json` – land cover drawn by hand over the map's own: outlines of `wood` (trees close
   together on a forest floor), `grass` or `bare`, drawn in order so a later one cuts into an earlier one (the forest round
   Turtle Lake that the map does not have, and the lawns of its promenade)
