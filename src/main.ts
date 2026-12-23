@@ -56,6 +56,7 @@ import { Sound, soundControls, type Playing } from './game/sound.ts';
 import { CarSound } from './game/carSound.ts';
 import { StreetSound } from './game/streetSound.ts';
 import type { AnimalConfig } from './game/animal.ts';
+import { shareBuffers } from './game/sharedBuffers.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const msg = $('msg');
@@ -93,6 +94,8 @@ async function start(): Promise<void> {
   carDetail.near = look.cars;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
+  const card = (renderer.backend as { device?: GPUDevice }).device;
+  if (card && params.get('share') !== '0') shareBuffers(card);
   preparePictures(renderer);
   renderer.setPixelRatio(look.pixels(window.devicePixelRatio));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

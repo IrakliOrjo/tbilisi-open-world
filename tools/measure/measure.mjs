@@ -50,13 +50,13 @@ export async function stand(base, level, { off = '', frames = 10, more = '', kee
 }
 
 /** The trip and back: memory at the start, after it at the same spot, and the most the game's own count reached. */
-export async function trip(base, level, { off = '', hops = 100, wait = 0 } = {}) {
+export async function trip(base, level, { off = '', hops = 100, wait = 0, keep } = {}) {
   const c = await chrome();
   try {
     const page = await c.open();
     await page.send('Page.navigate', { url: address(base, level, off) });
     await settled(page);
-    const before = await memory(c.browser, page), from = Date.now();
+    const before = await memory(c.browser, page), keptBefore = keep ? await keep(page, c) : undefined, from = Date.now();
     const done = await page.run(`(async () => {
       const g = window.game, M = window.__measure, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), home = { x: g.character.position.x, y: -g.character.position.z, h: (g.follow.heading * 180) / Math.PI };
       const length = (s) => { let d = 0; for (let i = 2; i < s.pts.length; i += 2) d += Math.hypot(s.pts[i] - s.pts[i - 2], s.pts[i + 1] - s.pts[i - 1]); return d; };
@@ -85,7 +85,8 @@ export async function trip(base, level, { off = '', hops = 100, wait = 0 } = {})
     done.seconds = (Date.now() - from) / 1000;
     await settled(page);
     await sleep(3000);
-    return { level, off, before, after: await memory(c.browser, page), trip: done, errors: page.errors };
+    const after = await memory(c.browser, page), keptAfter = keep ? await keep(page, c) : undefined;
+    return { level, off, before, after, trip: done, errors: page.errors, keptBefore, keptAfter };
   } finally { await c.close(); }
 }
 
