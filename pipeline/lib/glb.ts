@@ -1,7 +1,7 @@
 // Writes meshes to a binary glTF file. Materials are stored by name only; the
 // game supplies the real materials, so textures are shared by every tile.
 import { writeFileSync } from 'node:fs';
-import { Document, NodeIO } from '@gltf-transform/core';
+import { Document, NodeIO, VertexLayout } from '@gltf-transform/core';
 import { KHRMeshQuantization } from '@gltf-transform/extensions';
 import type { Mesh } from './mesh.ts';
 
@@ -95,7 +95,9 @@ export async function writeGlb(path: string, fileOrigin: [number, number, number
   }
   // Things the game places itself (parked cars, sign boards, …) ride along as plain data on an empty node.
   if (props) scene.addChild(doc.createNode('props').setExtras(props));
-  const bytes = await new NodeIO().registerExtensions([KHRMeshQuantization]).writeBinary(doc);
+  // Each thing a corner carries in a block of its own. Woven together, the game's loader makes a buffer for every kind of
+  // number among them and gives each the whole weave: the far view took 89 MB on the graphics card where 28 are needed.
+  const bytes = await new NodeIO().registerExtensions([KHRMeshQuantization]).setVertexLayout(VertexLayout.SEPARATE).writeBinary(doc);
   writeFileSync(path, bytes);
   return triangles;
 }

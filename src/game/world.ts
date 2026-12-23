@@ -93,6 +93,21 @@ function renameFacadeAttributes(geometry: THREE.BufferGeometry): void {
   }
 }
 
+/**
+ * Gives a mesh number lists of its own, not views of the one file it came in, and once the graphics card has them
+ * lets go of all but the shape (the corners and their order), which the solid walls are made from (rangeTriangles).
+ */
+function keepOnlyShape(mesh: THREE.Mesh): void {
+  type List = { array: THREE.TypedArray };
+  const holder = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): List => ('data' in a ? a.data : a) as List;
+  const { index, attributes } = mesh.geometry, rest = Object.keys(attributes).filter((k) => k !== 'position').map((k) => holder(attributes[k]));
+  for (const list of new Set([holder(index!), holder(attributes.position), ...rest])) list.array = list.array.slice();
+  mesh.onAfterRender = () => {
+    mesh.onAfterRender = () => {};
+    for (const list of rest) list.array = list.array.slice(0, 0);
+  };
+}
+
 interface Tile { id: string; cx: number; cz: number; state: 'loading' | 'ready' | 'failed'; group?: THREE.Group; colliders: Collider[] }
 
 /** Finds the street nearest to a point, for the on-screen street name. */
@@ -197,6 +212,7 @@ export class World {
       renameFacadeAttributes(mesh.geometry);
       mesh.material = materials.byName[(mesh.material as THREE.Material).name];
       mesh.castShadow = mesh.receiveShadow = true;
+      keepOnlyShape(mesh);
       for (const [id, range] of Object.entries(mesh.userData.ranges as Ranges)) {
         if (!range[1]) continue;
         let list = this.buildingParts.get(id);
