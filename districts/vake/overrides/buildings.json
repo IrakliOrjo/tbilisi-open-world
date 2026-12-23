@@ -282,5 +282,7 @@
   "w278812619": {"levels":2,"archetype":"modern","material":"weathered","color":"#b5a88f","ground":"homes"},
   "w1032465225": {"levels":1,"archetype":"modern","material":"cladding","color":"#2e3032","ground":"shops"},
   "w1032465227": {"levels":2,"archetype":"modern","material":"cladding","color":"#303335","ground":"shops"},
-  "w1232022544": {"levels":1,"archetype":"public","material":"ribbed","color":"#c3c7c9","ground":"shops"}
+  "w1232022544": {"levels":1,"archetype":"public","material":"ribbed","color":"#c3c7c9","ground":"shops"},
+  "w1207561125": {"skip":true},
+  "w440933580": {"skip":true}
 }

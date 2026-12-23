@@ -319,6 +319,7 @@ export function busLanes(s: Street): { all: boolean; contra: boolean; kerb: bool
  * starts with the lane nearest the kerb on its own right-hand side.
  */
 function layout(s: Street): { fwd: number[]; back: number[]; fwdBus: boolean[]; backBus: boolean[]; tight: boolean } | null {
+  if (s.noCars) return null;
   const parked = kerbParking(s), bus = busLanes(s);
   /** Which of `n` lanes going one way are bus lanes: never all of them, unless the street is for buses alone. */
   const flags = (n: number, kerb: boolean, inner: boolean): boolean[] => {
@@ -634,7 +635,7 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
         // No turning round on the spot.
         if (!B || b.sec === a.sec) continue;
         const to = b.sec.s.id;
-        if (to !== a.sec.s.id && ((allowed && !allowed.has(to)) || barred?.has(to))) continue;
+        if (to !== a.sec.s.id && ((allowed && !allowed.has(to)) || barred?.has(to) || a.sec.s.noTurnTo?.includes(to))) continue;
         const ix = -a.away[0], iy = -a.away[1];
         const angle = Math.atan2(ix * b.away[1] - iy * b.away[0], ix * b.away[0] + iy * b.away[1]);
         if (Math.abs(angle) > 2.6) continue;
@@ -1090,6 +1091,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
         raw.push({ pts: s.pts, ids: s.nodeIds, kind: YARD, room: Math.max(0.3, Math.min(1.2, Math.min(s.halfL, s.halfR) - 0.5)), weight: s.cls === 'service' ? 0.12 : 0.3, cross: 0, gen: false, beside: s });
       }
     } else if (s.kind === 'sidewalk') raw.push({ pts: s.pts, ids: s.nodeIds, kind: SIDE, room: 0.8, weight: 0.85, cross: 0, gen: false });
+    else if (s.noWalk) continue;
     else if (s.kind === 'steps') raw.push({ pts: s.pts, ids: s.nodeIds, kind: STEPS, room: Math.max(0.2, Math.min(0.8, s.halfL - 0.45)), weight: 0.35, cross: 0, gen: false, stairs: s });
     else raw.push({ pts: s.pts, ids: s.nodeIds, kind: PATH, room: Math.max(0.1, Math.min(1.2, s.halfL - 0.4)), weight: s.dirt ? 0.05 : s.cls === 'pedestrian' ? 1 : 0.45, cross: 0, gen: false });
   }

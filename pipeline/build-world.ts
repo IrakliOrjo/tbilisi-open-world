@@ -68,8 +68,8 @@ const bm = base.hf.meta;
 const X0 = bm.originX, Y0 = bm.originY, X1 = X0 + (bm.cols - 1) * bm.cell, Y1 = Y0 + (bm.rows - 1) * bm.cell;
 const inGrid = ([x, y]: Pt): boolean => x >= X0 && x <= X1 && y >= Y0 && y <= Y1;
 // The part of the map where streets, buildings and trees are put: all of it but the land the district leaves bare.
-const bare = district.bareLand?.map(([lon, lat]) => proj.toLocal(lon, lat));
-const inMap = (p: Pt): boolean => inGrid(p) && !(bare && p[0] >= bare[0][0] && p[0] <= bare[1][0] && p[1] >= bare[0][1] && p[1] <= bare[1][1]);
+const bare = (district.bareLand ?? []).map((r) => r.map(([lon, lat]) => proj.toLocal(lon, lat)));
+const inMap = (p: Pt): boolean => inGrid(p) && !bare.some(([a, b]) => p[0] >= a[0] && p[0] <= b[0] && p[1] >= a[1] && p[1] <= b[1]);
 
 const streets = loadStreets(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json')).filter((s) => s.pts.some(inMap));
 // Heights in two passes. Streets for cars come first and shape the ground;

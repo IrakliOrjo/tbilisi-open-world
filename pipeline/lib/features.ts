@@ -19,6 +19,8 @@ export const num = (v: string | undefined): number | undefined => {
 export const yes = (v: string | undefined): boolean => v !== undefined && v !== 'no';
 
 export interface BuildingOverride {
+  /** Not built at all: an outline that is no house, such as the canopy over a bridge. */
+  skip?: boolean;
   levels?: number;
   height?: number;
   /** One of the archetype ids in pipeline/lib/archetypes.ts, to correct the automatic choice. */
@@ -88,7 +90,7 @@ export function extractBuildings(
   const footprints: Footprint[] = [];
 
   function addBuilding(id: number, key: string, tags: Tags, poly: Polygon): void {
-    if (tags.location === 'underground' || tags.building === 'no') return;
+    if (tags.location === 'underground' || tags.building === 'no' || overrides[key]?.skip) return;
     const c = centroid(poly.outer);
     if (!inGrid(c)) return;
     const isPart = tags['building:part'] !== undefined && tags.building === undefined;

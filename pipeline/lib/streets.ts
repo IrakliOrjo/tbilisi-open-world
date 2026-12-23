@@ -43,6 +43,9 @@ export interface Street {
   sinkUnder?: boolean;
   /** Nobody walks along it (see StreetOverride.walk). */
   noWalk?: boolean;
+  /** No traffic drives along it (see StreetOverride.cars). */
+  noCars?: boolean;
+  noTurnTo?: number[];
   /** Densified line with solved heights. */
   line: Pt[];
   z: number[];
@@ -68,8 +71,12 @@ export interface StreetOverride {
   deck?: string;
   /** What a carriageway is paved with, where the map has it wrong or leaves it out: "setts" or "asphalt". */
   surface?: string;
-  /** False keeps people on foot off a yard lane they would otherwise walk down the middle of (a garage ramp, a private drive). */
+  /** False keeps people on foot off a yard lane they would otherwise walk down the middle of (a garage ramp, a private drive), or off a path or a stair. */
   walk?: boolean;
+  /** false: no traffic drives along it, though it is a street on the map. */
+  cars?: boolean;
+  /** Streets (way ids) nobody turns into out of this one, besides the turns the map forbids. */
+  noTurnTo?: number[];
   /** The arrows on the lanes at the far end of a one-way street, as the map's turn:lanes writes them, left lane first: "left|through|through". */
   turn?: string;
 }
@@ -286,10 +293,12 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
     s.halfL = halfL;
     s.halfR = halfR;
 
-    const { trees, under, walk, turn, deck, surface, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
+    const { trees, under, walk, cars, noTurnTo, turn, deck, surface, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
     if (trees) s.trees = trees;
     if (turn) s.tags = { ...s.tags, 'turn:lanes': turn };
     if (walk === false) s.noWalk = true;
+    if (cars === false) s.noCars = true;
+    if (noTurnTo) s.noTurnTo = noTurnTo;
     if (under === 'sink') s.sinkUnder = true;
     if (deck === 'arch') s.arch = true;
     s.setts = surface ? surface === 'setts' : SETT_SURFACES.has(s.tags.surface ?? '');
@@ -307,6 +316,7 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
   // A path or a stair takes a width given by hand for its way: `half` on each side of its line.
   for (const s of streets) {
     const half = s.kind === 'drive' ? undefined : overrides.byWay?.[String(s.id)]?.half;
+    if (overrides.byWay?.[String(s.id)]?.walk === false) s.noWalk = true;
     if (half) { s.halfL = s.halfR = s.paveL = s.paveR = half; s.widthSource = 'override'; }
   }
   return streets;
