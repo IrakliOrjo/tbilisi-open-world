@@ -73,7 +73,7 @@ async function drive(base, level) {
     await settled(page);
     await sleep(3000);
     await read('back');
-    console.log(`${level.padEnd(7)} rose by ${MB(total(rows.at(-1).memory) - total(rows[0].memory)).toFixed(0)} MB; ${seen.size} streets seen${page.errors.length ? `; ERRORS: ${page.errors[0]}` : ''}`);
+    console.log(`${level.padEnd(7)} rose by ${MB(total(rows.at(-1).memory) - total(rows[0].memory)).toFixed(0)} MB, by ${MB(total(rows.at(-1).memory) - total(rows[1].memory)).toFixed(0)} since the first reading on the way (the goal: 50 at the most); ${seen.size} streets seen${page.errors.length ? `; ERRORS: ${page.errors[0]}` : ''}`);
     return { level, rows, streets: [...seen], errors: page.errors };
   } finally { await c.close(); }
 }
