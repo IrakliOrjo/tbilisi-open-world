@@ -14,14 +14,21 @@ import { lit } from './light.ts';
 import { ModelCar } from './modelCars.ts';
 import { BODY_BUS, BODY_GERMAN, BODY_MINIBUS, BODY_OLD, BODY_TIPPER, BODY_TOW, BODY_VAN, CODE_KINDS, POLICE_PAINT, POLICE_SHARE, isBus, kindPaint } from './trafficSim.ts';
 export { POLICE_PAINT } from './trafficSim.ts';
-import { carDetail } from './vehicles.ts';
-import type { VehicleModel } from './vehicles.ts';
+import { CARS, FIRST, arrive } from './arrivals.ts';
+import { carDetail, loadVehicle } from './vehicles.ts';
+import type { VehicleKind, VehicleModel } from './vehicles.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any;
 
 const RANGE = 280;
+/**
+ * Step O3.1: the model of a kind of car is fetched when one of that kind is this near the camera (m). Until it is there
+ * the car is drawn as the kind drawn in code that is nearest to it in size (`standIn`), and it changes only where
+ * nobody would see it: out of view, or further off than `change`.
+ */
+const COMING = { near: 160, change: 90 };
 // Nine car colours, then the liveries of the city's buses: blue, green, and the blue of the minibuses (BUS_PAINTS in buses.ts);
 // then the patrol car's (step 11.5): white, with a dark blue band along each side and a light bar on the roof; then the yellow of
 // tow trucks and old marshrutkas and a builder's orange (YELLOW_PAINT, ORANGE_PAINT).
@@ -667,8 +674,21 @@ export class Cars {
   private readonly moving: Pool[];
   /** Their wheels, for each kind of car a pool for the left side and one for the right (the same pool for a car drawn here). Buses keep the wheels that are part of their bodies. */
   private readonly movingWheels: [Pool, Pool][];
-  /** The cars made from model files, by body number: drawn as their makers made them (modelCars.ts). */
+  /** The kinds of car that have a model file, by body number, and those whose model has been asked for, or could not be loaded. */
+  private readonly kinds = new Map<number, VehicleKind>();
+  private readonly asked = new Set<number>();
+  private readonly failed = new Set<number>();
+  /** The cars made from model files, by body number, once the model is there: drawn as their makers made them (modelCars.ts). */
   private readonly models = new Map<number, ModelCar>();
+  /** Cars still drawn as their stand-in though their model has come, because the player is looking at them: parked (by id, with their places) and in traffic. */
+  private readonly plain = new Map<string, [number, number]>();
+  private readonly plainMoving = new Set<MovingCar>();
+  private traffic: readonly MovingCar[] = [];
+  /** The camera, for telling what is in view (set by the game). Before play begins cars may change where they stand. */
+  camera: THREE.PerspectiveCamera | null = null;
+  playing = false;
+  private environment: THREE.Texture | null;
+  private readonly scene: THREE.Scene;
   private readonly tiles = new Map<string, number[]>();
   /** Where the camera is (game x and z), and where it was when the parked model cars were last told near from far. */
   private readonly eye = { x: 0, z: 0, splitX: 1e9, splitZ: 1e9 };
@@ -688,8 +708,13 @@ export class Cars {
   private readonly ray = new THREE.Raycaster();
   private readonly wheels: THREE.BufferGeometry[];
 
-  /** `environment` is what the cars made from model files reflect (streetEnvironment.ts). */
-  constructor(scene: THREE.Scene, vehicles: readonly VehicleModel[] = [], environment: THREE.Texture | null = null) {
+  /**
+   * `vehicles`: the kinds that have a model file; the model of each comes when it is needed, or is given with it.
+   * `environment` is what those cars reflect (streetEnvironment.ts).
+   */
+  constructor(scene: THREE.Scene, vehicles: readonly (VehicleKind | VehicleModel)[] = [], environment: THREE.Texture | null = null) {
+    this.scene = scene;
+    this.environment = environment;
     const plates = platePicture();
     const material = carMaterial(plates);
     this.liveMaterial = carMaterial(plates, true);
@@ -718,10 +743,83 @@ export class Cars {
     this.wheelMaterial = lit(new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.8, colorNode: paint.rgb }), paint.rgb);
     // The cars made from model files: parked, in traffic, driven and shot at like the others. Rare: see `adopt`.
     for (const v of vehicles) {
-      this.models.set(v.body, new ModelCar(scene, v, environment));
-      this.addShape(v.shell, v.body);
+      this.kinds.set(v.body, v);
+      if ('shell' in v) this.arrived(v);
+      else this.addShape(this.liveBodies[v.standIn], v.body);
       this.rare.push({ body: v.body, share: v.config.share });
     }
+  }
+
+  /** Asks for the model of a kind of car, once. */
+  private ask(body: number, rank = CARS): void {
+    const kind = this.kinds.get(body);
+    if (!kind || this.asked.has(body) || this.models.has(body)) return;
+    this.asked.add(body);
+    arrive(rank, async () => {
+      try {
+        this.arrived(await loadVehicle(kind));
+      } catch (e) {
+        this.failed.add(body);
+        console.warn(`The car "${kind.id}" could not be loaded; a simple one stands for it.`, e);
+      }
+    });
+  }
+
+  /** Fetches the model of a car before any other: the player's own. */
+  want(id: string): void {
+    for (const k of this.kinds.values()) if (k.id === id) this.ask(k.body, FIRST);
+  }
+
+  /** Whether a car of this kind can be drawn as it will stay: its model is there, or it has none or will never have it. */
+  ready(body: number): boolean {
+    return !this.kinds.has(body) || this.models.has(body) || this.failed.has(body);
+  }
+
+  /** A model is there. The cars of its kind the player is looking at from near by keep their stand-in until they are looked away from. */
+  private arrived(model: VehicleModel): void {
+    const made = new ModelCar(this.scene, model, this.environment), body = model.body;
+    if (this.playing) {
+      const seen = this.watcher();
+      for (const list of this.tiles.values()) for (let i = 0; i + 6 < list.length; i += 7) {
+        if (list[i + 5] === body && seen(list[i], -list[i + 1])) this.plain.set(`${list[i]},${list[i + 1]}`, [list[i], -list[i + 1]]);
+      }
+      for (const c of this.traffic) if (c.body === body && seen(c.x, -c.y)) this.plainMoving.add(c);
+    }
+    this.models.set(body, made);
+    this.addShape(model.shell, body);
+    this.redraw();
+  }
+
+  /** Tells whether a car at a spot (game x and z) is in plain view: near enough and in the picture. */
+  private watcher(): (x: number, z: number) => boolean {
+    const camera = this.camera;
+    if (!camera) return () => false;
+    camera.updateMatrixWorld();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
+    const ball = new THREE.Sphere(new THREE.Vector3(), 4), eye = camera.position;
+    return (x, z) => {
+      if (Math.hypot(x - eye.x, z - eye.z) > COMING.change) return false;
+      // (As high as the camera, less a car's height or so: the ground there is not looked up.)
+      ball.center.set(x, eye.y - 1, z);
+      return frustum.intersectsSphere(ball);
+    };
+  }
+
+  /** Lets the cars that kept their stand-in change once nobody is looking. */
+  private changeUnseen(): void {
+    if (!this.plain.size && !this.plainMoving.size) return;
+    const seen = this.watcher();
+    let changed = false;
+    for (const [id, [x, z]] of this.plain) if (!seen(x, z)) { this.plain.delete(id); changed = true; }
+    const there = new Set(this.traffic);
+    for (const c of this.plainMoving) if (!there.has(c) || !seen(c.x, -c.y)) this.plainMoving.delete(c);
+    if (changed) this.redraw();
+  }
+
+  /** The kinds drawn just now by their model, for the checks: here, still to come, and cars that wait to change. */
+  get coming(): { here: string[]; asked: string[]; plain: number } {
+    const ids = (list: Iterable<number>): string[] => [...list].map((b) => this.kinds.get(b)!.id);
+    return { here: ids(this.models.keys()), asked: ids([...this.asked].filter((b) => !this.models.has(b))), plain: this.plain.size + this.plainMoving.size };
   }
 
   /**
@@ -780,6 +878,7 @@ export class Cars {
   update(x: number, z: number): void {
     const e = this.eye;
     e.x = x; e.z = z;
+    this.changeUnseen();
     if (Math.hypot(x - e.splitX, z - e.splitZ) > 6) this.redrawModels();
   }
 
@@ -787,15 +886,22 @@ export class Cars {
     const e = this.eye, near = carDetail.near;
     e.splitX = e.x; e.splitZ = e.z;
     for (const m of this.models.values()) { m.parked.clear(); m.parkedFar.clear(); }
+    /** The kinds whose model is not there yet, and how near the nearest of each is. */
+    const missing = new Map<number, number>();
     for (const list of this.tiles.values()) {
       for (let i = 0; i + 6 < list.length; i += 7) {
-        const made = this.models.get(list[i + 5]);
-        if (!made || this.gone.has(`${list[i]},${list[i + 1]}`)) continue;
-        const x = list[i], z = -list[i + 1];
+        const body = list[i + 5], x = list[i], z = -list[i + 1], made = this.models.get(body);
+        if (!made) {
+          if (this.kinds.has(body) && !this.asked.has(body)) missing.set(body, Math.min(missing.get(body) ?? COMING.near, Math.hypot(x - e.x, z - e.z)));
+          continue;
+        }
+        const id = `${x},${list[i + 1]}`;
+        if (this.gone.has(id) || this.plain.has(id)) continue;
         (Math.hypot(x - e.x, z - e.z) < near ? made.parked : made.parkedFar).add(x, list[i + 2], z, list[i + 3], list[i + 4], 0, 0, 0);
       }
     }
     for (const m of this.models.values()) { m.parked.commit(); m.parkedFar.commit(); }
+    for (const [body, d] of [...missing].sort((a, b) => a[1] - b[1])) if (d < COMING.near) this.ask(body);
   }
 
   private redraw(): void {
@@ -804,7 +910,9 @@ export class Cars {
       for (let i = 0; i + 6 < list.length; i += 7) {
         const c = Cars.car(list, i);
         if (this.gone.has(c.id)) continue;
-        if (!this.models.has(c.body)) this.pools[c.body]?.add(c.x, c.ground, -c.y, -c.heading, c.pitch, c.paint, c.plate, 0);
+        // A car whose model is not there yet, or that is being looked at: its stand-in.
+        const body = this.models.has(c.body) && !this.plain.has(c.id) ? -1 : this.kinds.get(c.body)?.standIn ?? c.body;
+        this.pools[body]?.add(c.x, c.ground, -c.y, -c.heading, c.pitch, c.paint, c.plate, 0);
       }
     }
     this.pools.forEach((p) => p.commit());
@@ -840,8 +948,10 @@ export class Cars {
     // A car from a model file: its own pictures, no paint or plate.
     const made = this.models.get(body);
     if (made) return made.makeLive();
+    // (One whose model is not there: its stand-in, wheels and all.)
+    const drawn = this.kinds.get(body)?.standIn ?? body;
     const g = new THREE.InstancedBufferGeometry();
-    const model = this.liveBodies[body];
+    const model = this.liveBodies[drawn];
     for (const name of Object.keys(model.attributes)) g.setAttribute(name, model.getAttribute(name));
     g.setIndex(model.index);
     // One copy, carrying its paint and plate the way the parked cars do.
@@ -849,11 +959,11 @@ export class Cars {
     g.setAttribute('ib', new THREE.InstancedBufferAttribute(new Float32Array([0, paintNumber, plate, 0]), 4));
     g.instanceCount = 1;
     g.computeBoundingSphere();
-    const mesh = new THREE.Mesh(g, isBus(body) && this.liveBusMaterial ? this.liveBusMaterial : this.liveMaterial);
+    const mesh = new THREE.Mesh(g, isBus(drawn) && this.liveBusMaterial ? this.liveBusMaterial : this.liveMaterial);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.add(new THREE.Mesh(g, this.liveGlass));
     const wheels = [0, 1, 2, 3].map(() => {
-      const w = new THREE.Mesh(this.wheels[body], this.wheelMaterial);
+      const w = new THREE.Mesh(this.wheels[drawn], this.wheelMaterial);
       w.castShadow = true;
       return w;
     });
@@ -862,23 +972,24 @@ export class Cars {
 
   /** What the cars from model files reflect, from now on (streetEnvironment.ts). */
   setEnvironment(environment: THREE.Texture): void {
+    this.environment = environment;
     for (const m of this.models.values()) m.setEnvironment(environment);
   }
 
   /** The body number of the car made from the model file in public/vehicles/<id>, or null when there is none. */
   bodyNamed(id: string): number | null {
-    for (const [body, m] of this.models) if (m.model.id === id) return body;
+    for (const k of this.kinds.values()) if (k.id === id) return k.body;
     return null;
   }
 
   /** Whether any car is made from a model file. */
   get hasModels(): boolean {
-    return this.models.size > 0;
+    return this.kinds.size > 0;
   }
 
   /** Who made the cars from model files, as their files say. */
   get credits(): string[] {
-    return [...this.models.values()].map((m) => m.model.config.credit).filter(Boolean);
+    return [...this.kinds.values()].map((k) => k.config.credit).filter(Boolean);
   }
 
   /** Whether a car made by `makeLive` takes a paint number (a car from a model file does not). */
@@ -949,10 +1060,9 @@ export class Cars {
     const rows = Math.max(1, Math.ceil(signs.length / SIGN_COLUMNS)), sheet = signPicture(signs, rows), material = carMaterial(sheet, false, SIGN_COLUMNS, rows, true);
     this.liveBusMaterial = carMaterial(sheet, true, SIGN_COLUMNS, rows, true);
     COACHES.forEach((coach, k) => {
-      // The minibus made from a model file (the marshrutka) is drawn with the other model cars.
-      if (this.models.has(BODY_BUS + k)) return;
+      // (The minibus made from a model file, the marshrutka, is drawn so until its model is there.)
       const model = coachModel(coach), pool = new Pool(model, material, 24, true);
-      this.addShape(model, BODY_BUS + k);
+      if (!this.models.has(BODY_BUS + k)) this.addShape(model, BODY_BUS + k);
       this.moving[BODY_BUS + k] = pool;
       scene.add(pool.mesh);
     });
@@ -963,15 +1073,19 @@ export class Cars {
     this.moving.forEach((p) => p.clear());
     this.movingWheels.forEach((w) => { w[0].clear(); w[1].clear(); });
     for (const m of this.models.values()) { m.moving.clear(); m.movingFar.clear(); }
+    this.traffic = cars;
     const e = this.eye, near = carDetail.near;
     for (const c of cars) {
-      const y = c.z + lift(c), made = this.models.get(c.body), lamps = (lights ? 1 : 0) + (c.braking ? 2 : 0);
+      const kind = this.kinds.get(c.body);
+      if (kind && !this.asked.has(c.body) && Math.hypot(c.x - e.x, -c.y - e.z) < COMING.near) this.ask(c.body);
+      const y = c.z + lift(c), made = this.plainMoving.has(c) ? undefined : this.models.get(c.body), lamps = (lights ? 1 : 0) + (c.braking ? 2 : 0);
       if (made) {
         (Math.hypot(c.x - e.x, -c.y - e.z) < near ? made.moving : made.movingFar).add(c.x, y, -c.y, c.heading, c.pitch, lamps, -c.rolled / made.model.config.wheel, c.steer);
         continue;
       }
-      this.moving[c.body]?.add(c.x, y, -c.y, -c.heading, c.pitch, c.paint, c.plate, (lights ? 1 : 0) + (c.braking ? 2 : 0));
-      const wheels = this.movingWheels[c.body], shape = CAR_SHAPES[c.body];
+      const body = kind?.standIn ?? c.body;
+      this.moving[body]?.add(c.x, y, -c.y, -c.heading, c.pitch, c.paint, c.plate, (lights ? 1 : 0) + (c.braking ? 2 : 0));
+      const wheels = this.movingWheels[body], shape = DRAWN[body]?.shape;
       if (wheels && shape) Cars.placeWheels(wheels, shape, c.x, y, -c.y, c.heading, c.pitch, -c.rolled / shape.wheel, c.steer);
     }
     this.moving.forEach((p) => p.commit());

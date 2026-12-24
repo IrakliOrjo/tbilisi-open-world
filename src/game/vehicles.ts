@@ -5,11 +5,13 @@
 import * as THREE from 'three/webgpu';
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
 import { CAR_SHAPES, CAR_SIZE } from './cars.ts';
-import { BODY_MINIBUS, BODY_MODEL, addModelBody } from './trafficSim.ts';
+import { BODY_MINIBUS, BODY_MODEL, BODY_VAN, addModelBody } from './trafficSim.ts';
 import { HANDLING, handlingFor } from './vehicle.ts';
 import type { Handling } from './vehicle.ts';
 import { sitHeight } from './glass.ts';
 import type { Glass } from './glass.ts';
+import { breath } from './arrivals.ts';
+import { carThere, kinds } from './kinds.ts';
 import { off } from './off.ts';
 import { fitPictures, modelLoader } from './pictures.ts';
 
@@ -62,11 +64,17 @@ export interface LampArea {
   pick?: 'grey' | 'dim' | 'light' | 'bright' | 'dark' | 'red' | 'all';
 }
 
-export interface VehicleModel {
+/** A kind of car that has a model file: known from the start, by its vehicle.json; the model itself comes when it is needed (cars.ts). */
+export interface VehicleKind {
   id: string;
   /** Its body number, as the parked cars and the traffic know it. */
   body: number;
   config: VehicleConfig;
+  /** The kind drawn in code (its body number) that stands for it until its model is there: one of about its size. */
+  standIn: number;
+}
+
+export interface VehicleModel extends VehicleKind {
   /** The body without its wheels; a left and a right wheel, each centred on its hub, axle along x. */
   shell: THREE.BufferGeometry;
   left: THREE.BufferGeometry;
@@ -113,8 +121,9 @@ export async function listVehicles(): Promise<string[]> {
   return (await r.json()) as string[];
 }
 
-async function loadVehicle(id: string, body: number): Promise<VehicleModel> {
-  const config = (await (await fetch(`${VEHICLES}/${id}/vehicle.json`)).json()) as VehicleConfig;
+/** Fetches a kind's model and makes it ready to draw. */
+export async function loadVehicle(kind: VehicleKind): Promise<VehicleModel> {
+  const { id, config } = kind;
   const gltf = await modelLoader().loadAsync(`${VEHICLES}/${id}/${config.model}`);
   const part = (name: string): THREE.Mesh => {
     const m = gltf.scene.getObjectByName(name) as THREE.Mesh | undefined;
@@ -127,21 +136,51 @@ async function loadVehicle(id: string, body: number): Promise<VehicleModel> {
   await fitPictures([map, shine, bumps]);
   await MeshoptSimplifier.ready;
   const left = part('wheel-left').geometry, right = part('wheel-right').geometry;
-  const far = { shell: lighter(shell.geometry, carDetail.shell), left: lighter(left, carDetail.wheel), right: lighter(right, carDetail.wheel) };
-  return { id, body, config, shell: shell.geometry, left, right, far, map, shine, bumps };
+  await breath();
+  const light = lighter(shell.geometry, carDetail.shell);
+  await breath();
+  const far = { shell: light, left: lighter(left, carDetail.wheel), right: lighter(right, carDetail.wheel) };
+  await breath();
+  return { ...kind, shell: shell.geometry, left, right, far, map, shine, bumps };
 }
 
-/** Loads every car in public/vehicles and makes each known by its body number. One that cannot be loaded is left out. */
-export async function loadVehicles(): Promise<VehicleModel[]> {
+function standInFor(c: VehicleConfig): number {
+  if (c.replaces === 'minibus') return BODY_MINIBUS;
+  if (c.handling === 'van') return BODY_VAN;
+  // (The three common cars of cars.ts: saloon, hatchback, four-by-four.)
+  return c.height > 1.75 ? 2 : c.length < 4.3 ? 1 : 0;
+}
+
+/**
+ * Every kind of car in public/vehicles that this visit has (kinds.ts), made known by its body number to the driving,
+ * the traffic and the bumping: only what vehicle.json says, not the models. One that cannot be read is left out.
+ */
+export async function loadKinds(): Promise<VehicleKind[]> {
   const ids = await listVehicles().catch(() => []);
   // A car's body number is its place in the list after BODY_MODEL; one that takes the place of the minibus first finds out from its file.
-  const loaded = await Promise.all(ids.map((id, k) => loadVehicle(id, BODY_MODEL + k).then((m) => (m.config.replaces === 'minibus' ? { ...m, body: BODY_MINIBUS } : m)).catch((e: unknown) => {
-    console.warn(`The car "${id}" could not be loaded and is left out.`, e);
-    return null;
-  })));
-  const models = loaded.filter((m): m is VehicleModel => m !== null);
-  for (const m of models) register(m.body, m.config);
-  return models;
+  const all = (await Promise.all(ids.map(async (id, k): Promise<VehicleKind | null> => {
+    try {
+      const config = (await (await fetch(`${VEHICLES}/${id}/vehicle.json`)).json()) as VehicleConfig;
+      return { id, config, body: config.replaces === 'minibus' ? BODY_MINIBUS : BODY_MODEL + k, standIn: standInFor(config) };
+    } catch (e) {
+      console.warn(`The car "${id}" could not be read and is left out.`, e);
+      return null;
+    }
+  }))).filter((m): m is VehicleKind => m !== null);
+  const here = all.filter((k) => carThere(k.id));
+  if (kinds.few) {
+    // The kinds that are here are as many cars together as all the kinds would be.
+    const sum = (list: VehicleKind[]): number => list.reduce((n, k) => n + k.config.share, 0), more = sum(all) / (sum(here) || 1);
+    for (const k of here) k.config.share *= more;
+  }
+  for (const k of here) register(k.body, k.config);
+  return here;
+}
+
+/** Every car with its model, for the pages that look at one (tools/vehicle.ts). */
+export async function loadVehicles(): Promise<VehicleModel[]> {
+  const all = await Promise.all((await loadKinds()).map((k) => loadVehicle(k).catch((e: unknown) => { console.warn(`The car "${k.id}" could not be loaded.`, e); return null; })));
+  return all.filter((m): m is VehicleModel => m !== null);
 }
 
 /** The tables the driving, the traffic and the bumping read, extended by one body. */

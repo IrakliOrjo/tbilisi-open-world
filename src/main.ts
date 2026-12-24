@@ -57,6 +57,7 @@ import { CarSound } from './game/carSound.ts';
 import { StreetSound } from './game/streetSound.ts';
 import type { AnimalConfig } from './game/animal.ts';
 import { shareBuffers } from './game/sharedBuffers.ts';
+import { arrivals, openArrivals } from './game/arrivals.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const msg = $('msg');
@@ -110,6 +111,7 @@ async function start(): Promise<void> {
   const [physics, materials, player] = await Promise.all([Physics.create(), loadMaterials(anisotropy), loadPlayer(params.get('character'))]);
   const world = await World.load(districtId, scene, physics, materials, anisotropy);
   const manifest = world.manifest;
+  world.life.cars.camera = camera;
   const atmosphere = new Atmosphere(scene, manifest.origin.lat, shadows);
   // What the cars made from model files reflect (the G-Class): a street at the time of day.
   const streetEnvironment = world.life.cars.hasModels ? new StreetEnvironment(renderer, atmosphere) : null;
@@ -433,12 +435,24 @@ async function start(): Promise<void> {
       world.life.takeCar(parked);
     }
   };
-  /** Puts the taxi where `taxiAt` says, with the player at its wheel, once the ground there is loaded. */
+  /** Step O3.1: the models of the cars parked round about are waited for this long, s, before play begins; one that comes later changes only out of the player's sight. */
+  const CARS_WAIT = 4;
+  let groundAt = 0;
+  /** The ground is there and the player's car, or those round about, are not yet. */
+  let carsPending = false;
+  /** Puts the taxi where `taxiAt` says, with the player at its wheel, once the ground there and the car's model are loaded. */
   const placeTaxi = (): void => {
     const want = taxiAt;
+    carsPending = false;
     if (!want || world.groundState(want.x, -want.y) !== 'ready') return;
-    taxiAt = null;
     const cars = world.life.cars, body = cars.bodyNamed('taxi') ?? 0;
+    if (!taxi) {
+      groundAt ||= performance.now();
+      carsPending = !cars.ready(body) || (arrivals.cars > 0 && performance.now() - groundAt < CARS_WAIT * 1000);
+      if (carsPending) return;
+      cars.playing = true;
+    }
+    taxiAt = null;
     let x = want.x, y = want.y, heading = (want.heading * Math.PI) / 180;
     // A new game: in the place of a car parked nearby, or else in the nearest lane, pointing the way it runs.
     const parked = want.kerb ? cars.nearest(x, -y, 30) : null, lane = want.kerb && !parked ? router?.lane(x, y) : null;
@@ -746,7 +760,7 @@ async function start(): Promise<void> {
   }));
 
   // For checking the game from the browser console or automated tests.
-  Object.assign(window, { game: { sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, events, hails, day, career, battery, rules, rain, damages, quality: { auto: autoQuality, lower, cars: carDetail, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
+  Object.assign(window, { game: { arrivals, sound, carSound, streetSound, smoke, world, ropeways, character, follow, atmosphere, auto, place, renderer, scene, camera, inspector, driving, physics, population, money, actions, minimap, markers, router, words, shop, rides, taxiApp, talk, events, hails, day, career, battery, rules, rain, damages, quality: { auto: autoQuality, lower, cars: carDetail, get level() { return quality; } }, get taxi() { return taxi; }, save: { begin, keep, get progress() { return progress; }, newGame: () => newGame(spawn, atmosphere.hours) } } });
 
   // ---------------------------------------------------------------- loop
   const timer = new THREE.Timer();
@@ -779,6 +793,7 @@ async function start(): Promise<void> {
       const v = car.body.linvel();
       world.update(p.x + v.x * 1.5, p.z + v.z * 1.5);
     } else world.update(p.x, p.z);
+    if (!arrivals.opened && world.groundState(p.x, p.z) !== 'pending') openArrivals();
     placeTaxi();
     population?.update(dt, camera);
     kiosks.update();
@@ -823,7 +838,7 @@ async function start(): Promise<void> {
     renderer.render(scene, camera);
     times.drawEnd();
 
-    const waiting = world.groundState(p.x, p.z) === 'pending';
+    const waiting = world.groundState(p.x, p.z) === 'pending' || carsPending;
     if (msg.hidden === waiting) msg.hidden = !waiting;
 
     // The line at the bottom: the speed while driving, and what G would do right now.

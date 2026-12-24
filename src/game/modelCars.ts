@@ -6,7 +6,7 @@
 // Per copy, besides where it stands, one number: its lamps (1 lights on, plus 2 braking), in the w of `ib`,
 // the same place the drawn cars keep it, so Cars.setLamps serves both.
 import * as THREE from 'three/webgpu';
-import { abs, dot, float, max, min, mix, positionGeometry, step, texture, uv, varying, vec3 } from 'three/tsl';
+import { abs, dot, float, max, min, mix, positionGeometry, step, texture, uniform, uv, varying, vec3, vec4 } from 'three/tsl';
 import { glassLayer, openUp } from './glass.ts';
 import { ib } from './instancing.ts';
 import { lit } from './light.ts';
@@ -14,6 +14,9 @@ import type { LampArea, VehicleModel } from './vehicles.ts';
 
 // Shader-graph nodes are typed loosely here; their exact types add nothing to this file.
 type Node = any;
+
+/** Lamp areas the shader has room for at each end of a car: as many as any of them has. */
+const LAMPS = 2;
 
 const EULER = new THREE.Euler(), M = new THREE.Matrix4(), W = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1);
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
@@ -84,12 +87,20 @@ function areas(list: LampArea[], end: number, model: VehicleModel, picture: Node
     red: reddish,
     all: float(1),
   };
+  // Where the lamps are goes in as numbers beside the shader, not written into it, and there is always room for the
+  // same count: so every kind of car has the one shader, and a kind that comes during play (step O3.1) needs none
+  // made, which held the picture up for a fifth of a second.
+  const names = Object.keys(picks);
   let glow: Node = float(0);
-  for (const a of list) {
+  for (let i = 0; i < Math.max(LAMPS, list.length); i++) {
+    const a = list[i], box: Node = uniform(a ? new THREE.Vector4(a.x[0], a.x[1], a.y[0], a.y[1]) : new THREE.Vector4(1, 0, 1, 0));
+    const from: Node = uniform(a ? half - (a.depth ?? 0.6) : 1e6), which = names.indexOf(a?.pick ?? 'all');
+    const chosen = names.map((_, k) => (a && k === (which < 0 ? names.length - 1 : which) ? 1 : 0));
+    const first: Node = uniform(new THREE.Vector4(chosen[0], chosen[1], chosen[2], chosen[3])), second: Node = uniform(new THREE.Vector3(chosen[4], chosen[5], chosen[6]));
+    const picked: Node = dot(vec4(picks.grey, picks.dim, picks.light, picks.bright), first).add(dot(vec3(picks.dark, picks.red, picks.all), second));
     const ax: Node = abs(p.x);
-    const inside: Node = step(a.x[0], ax).mul(step(ax, a.x[1])).mul(step(a.y[0], p.y)).mul(step(p.y, a.y[1]))
-      .mul(step(half - (a.depth ?? 0.6), p.z.mul(end)));
-    glow = glow.add(inside.mul(picks[a.pick ?? 'all'] ?? picks.all));
+    const inside: Node = step(box.x, ax).mul(step(ax, box.y)).mul(step(box.z, p.y)).mul(step(p.y, box.w)).mul(step(from, p.z.mul(end)));
+    glow = glow.add(inside.mul(picked));
   }
   return min(glow, 1);
 }

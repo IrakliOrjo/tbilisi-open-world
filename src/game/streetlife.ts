@@ -11,8 +11,8 @@ import type { Collider, Physics } from './physics.ts';
 import { PLATE, disposeBoards, makeBoards } from './signs.ts';
 import { disposePaint, makePaint } from './paint.ts';
 import { Trees, trunkRadius } from './trees.ts';
-import { loadVehicles } from './vehicles.ts';
-import type { VehicleModel } from './vehicles.ts';
+import { loadKinds } from './vehicles.ts';
+import type { VehicleKind } from './vehicles.ts';
 import type { Manifest, TileProps } from './types.ts';
 
 export class StreetLife {
@@ -33,13 +33,15 @@ export class StreetLife {
   /** Step 14.2: the shop doors of each tile (where a sign hangs over the street), three numbers each: x, map y, the way out. */
   private readonly doors = new Map<string, number[]>();
 
-  private constructor(scene: THREE.Scene, physics: Physics, manifest: Manifest, trees: Float32Array, lamps: Float32Array, anisotropy: number, vehicles: VehicleModel[]) {
+  private constructor(scene: THREE.Scene, physics: Physics, manifest: Manifest, trees: Float32Array, lamps: Float32Array, anisotropy: number, vehicles: VehicleKind[]) {
     this.scene = scene;
     this.physics = physics;
     this.anisotropy = anisotropy;
     this.trees = new Trees(scene, trees, manifest.trees, manifest.tileSize);
     this.lamps = new Lamps(scene, lamps, manifest.lamps, manifest.tileSize);
     this.cars = new Cars(scene, vehicles);
+    // The player's own, before any other.
+    this.cars.want('taxi');
     this.field = new LampField(lamps, manifest.lamps, manifest.tileSize);
   }
 
@@ -47,7 +49,7 @@ export class StreetLife {
     const [trees, lamps, vehicles] = await Promise.all([
       fetch(`${base}/${manifest.trees.file}`).then((r) => r.arrayBuffer()),
       fetch(`${base}/${manifest.lamps.file}`).then((r) => r.arrayBuffer()),
-      loadVehicles(),
+      loadKinds(),
     ]);
     return new StreetLife(scene, physics, manifest, new Float32Array(trees), new Float32Array(lamps), anisotropy, vehicles);
   }

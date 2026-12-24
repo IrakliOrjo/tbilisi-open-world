@@ -106,7 +106,7 @@ export async function settled(page, { tiles = true, limit = 120000 } = {}) {
   let same = 0, was = '';
   while (Date.now() - from < limit) {
     await sleep(500);
-    const now = await page.run(`(() => { const g = window.game; if (!g) return ''; const p = g.character.position; if (${tiles} && !(g.taxi && g.world.groundState(p.x, p.z) === 'ready')) return ''; const c = window.__measure.chip(); return [g.world.loadedTiles, c.textureCount, g.sound.lineBuffers.size, g.sound.decoded.size].join(); })()`);
+    const now = await page.run(`(() => { const g = window.game; if (!g) return ''; const p = g.character.position; if (${tiles} && !(g.taxi && g.world.groundState(p.x, p.z) === 'ready')) return ''; if (g.arrivals && (!g.arrivals.opened || g.arrivals.left)) return ''; const c = window.__measure.chip(); return [g.world.loadedTiles, c.textureCount, g.sound.lineBuffers.size, g.sound.decoded.size].join(); })()`);
     same = now && now === was ? same + 1 : 0;
     was = now;
     if (same >= 6) return Date.now() - from;
