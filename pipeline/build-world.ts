@@ -10,11 +10,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { resolve } from 'node:path';
 import { ROOT, districtArg, loadDistrict, loadWorld, osmSnapshotPath } from './lib/config.ts';
 import { loadOsm } from './lib/osm.ts';
+import { loadBoundaries } from './lib/boundaries.ts';
 import { makeProjection } from './lib/projection.ts';
 import { buildBaseTerrain } from './lib/terrain.ts';
 import { extractAreas, extractBuildings, r2 } from './lib/features.ts';
 import type { GbArea } from '../src/shared/greybox.ts';
-import { loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
+import { loadFootbridges, loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
 import type { Street } from './lib/streets.ts';
 import { COVER, buildCover, buildGround, coverAt, levelGround, rasterNormal, sampleRaster, shapeGround, shapeWeight } from './lib/ground.ts';
 import { area, bufferLine, clean, difference, grow, intersect, rawRegion, rectRegion, ringRegion, toPolygons, union } from './lib/clip.ts';
@@ -37,6 +38,7 @@ import { loadCafes } from './lib/cafes.ts';
 import { bakePier, lineOutline } from './lib/piers.ts';
 import { findRopeways } from './lib/ropeways.ts';
 import { buildNav } from './lib/nav.ts';
+import { Gorges, buildTimberBridge } from './lib/gorge.ts';
 import type { Solid } from './lib/furniture.ts';
 import type { Footprint } from './lib/features.ts';
 import { centroid, oriented, pointInRing, polylineLength, signedArea } from '../src/shared/geom.ts';
@@ -66,8 +68,13 @@ const base = buildBaseTerrain(district, proj);
 const bm = base.hf.meta;
 const X0 = bm.originX, Y0 = bm.originY, X1 = X0 + (bm.cols - 1) * bm.cell, Y1 = Y0 + (bm.rows - 1) * bm.cell;
 const inGrid = ([x, y]: Pt): boolean => x >= X0 && x <= X1 && y >= Y0 && y <= Y1;
+// The part of the map where streets, buildings and trees are put: all of it but the land the district leaves bare.
+const bare = (district.bareLand ?? []).map((r) => r.map(([lon, lat]) => proj.toLocal(lon, lat)));
+const inMap = (p: Pt): boolean => inGrid(p) && !bare.some(([a, b]) => p[0] >= a[0] && p[0] <= b[0] && p[1] >= a[1] && p[1] <= b[1]);
 
-const streets = loadStreets(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json')).filter((s) => s.pts.some(inGrid));
+const streets = loadStreets(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json')).filter((s) => s.pts.some(inMap))
+  // (A spiral stair climbs over itself: the stair builder cannot make one.)
+  .filter((s) => osm.ways.get(s.id)?.tags?.steps !== 'spiral');
 // Heights in two passes. Streets for cars come first and shape the ground;
 // paths, stairs and sidewalks are then solved on that reshaped ground and
 // pinned to the streets wherever they meet them, so a stair ends level with its street.
@@ -110,14 +117,20 @@ const patched = (h: number, x: number, y: number): number => {
   }
   return h;
 };
-solveElevations(walking, groundPatches.length ? (x, y) => patched(sampleRaster(roadGround, x, y), x, y) : (x, y) => sampleRaster(roadGround, x, y), streetNodes);
-const ground = buildGround(base.hf, streets);
+// Gorges (districts/<id>/overrides/gorges.json): cut out of the land along an exact outline, not shaped into the ground grid.
+// `landH` is the land with none of them in it; `H`, further down, is the ground as it is, floor and all.
+let landH = (x: number, y: number): number => patched(sampleRaster(roadGround, x, y), x, y);
+const gorges = new Gorges(resolve(ROOT, 'districts', district.id, 'overrides/gorges.json'), (x, y) => landH(x, y));
+if (gorges.list.length) console.log(`gorges: ${gorges.list.length} outlines`);
+solveElevations(walking, (x, y) => gorges.height(x, y), streetNodes);
+const ground = buildGround(base.hf, streets.filter((s) => s.kind === 'drive' || !gorges.carries(s.pts)));
 for (const p of groundPatches) if (!p.guide) shapeGround(ground, p.ring, p.level, p.margin);
 // Lakes and big ponds: the elevation data is too coarse to know where a shore is, so the water would hang below a
 // bank on one side and drown a slope on the other. The land along the whole shore is brought to a little above one
 // water level (the lower part of what the data says the shore is), blending back into the hillside.
 const LAKE_FREEBOARD = 0.35, LAKE_SHORE = 9, LAKE_ROAD_NEAR = 70, LAKE_BELOW_ROAD = 3;
-const lakes: { id: number; ring: Ring; level: number }[] = [];
+/** `at`: the height of the water where it is not the same everywhere (a river falls). */
+const lakes: { id: number; ring: Ring; level: number; at?: (x: number, y: number) => number }[] = [];
 for (const way of osm.ways.values()) {
   const t = way.tags;
   if (t?.natural !== 'water' || !['lake', 'pond', 'reservoir'].includes(t.water ?? '') || t.intermittent === 'yes') continue;
@@ -134,7 +147,9 @@ for (const way of osm.ways.values()) {
 }
 // Rivers: the Mtkvari's water is one outline many kilometres long, so its middle lies off the map and the areas step
 // below passes it by. The part inside the map is kept, at one level a few metres under the lowest embankment road
-// beside it, and the ground under it is brought down to that level as for a lake.
+// beside it, and the ground under it is brought down to that level as for a lake. Over a long stretch one level is wrong
+// at one end or the other: `rivers` in overrides/ground.json gives a river's fall by its id, as `from`, `to` (map metres)
+// and `levels` (metres above the sea) at the two; it is level above the first and below the second.
 const RIVER_BELOW_ROAD = 5, RIVER_ROAD_NEAR = 80;
 const riverAreas: GbArea[] = [];
 {
@@ -148,6 +163,8 @@ const riverAreas: GbArea[] = [];
   for (const rel of osm.relations) {
     if (rel.tags?.type === 'multipolygon' && isRiver(rel.tags)) for (const poly of osm.polygons(rel)) found.push({ id: rel.id, name: rel.tags.name, nameEn: rel.tags['name:en'], poly });
   }
+  const file = resolve(ROOT, 'districts', district.id, 'overrides/ground.json');
+  const falls = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { rivers?: Record<string, { from: Pt; to: Pt; levels: [number, number] }> }).rivers ?? {} : {};
   for (const f of found) {
     // A river the areas step already keeps (its middle on the map) is left to it.
     if (inGrid(centroid(f.poly.outer))) continue;
@@ -159,14 +176,25 @@ const riverAreas: GbArea[] = [];
       for (const st of driving) for (const [x, y] of st.pts) if (piece.outer.some(([rx, ry]) => Math.hypot(x - rx, y - ry) < RIVER_ROAD_NEAR)) road = Math.min(road, sampleRaster(ground, x, y));
       const shore = piece.outer.map(([x, y]) => sampleRaster(ground, x, y)).sort((a, b) => a - b);
       const level = Math.min(shore[Math.floor(shore.length * 0.25)], road - RIVER_BELOW_ROAD);
-      shapeGround(ground, piece.outer, () => level + LAKE_FREEBOARD, LAKE_SHORE);
-      lakes.push({ id: f.id, ring: piece.outer, level });
+      const fall = falls[f.id];
+      let at: ((x: number, y: number) => number) | undefined;
+      if (fall) {
+        const [ax, ay] = fall.from, ex = fall.to[0] - ax, ey = fall.to[1] - ay, l2 = ex * ex + ey * ey || 1, [za, zb] = fall.levels;
+        at = (x, y) => za + (zb - za) * Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / l2));
+      }
+      shapeGround(ground, piece.outer, (x, y) => (at?.(x, y) ?? level) + LAKE_FREEBOARD, LAKE_SHORE);
+      lakes.push({ id: f.id, ring: piece.outer, level, at });
       riverAreas.push({ id: f.id, kind: 'water', name: f.name, nameEn: f.nameEn, outer: piece.outer.flat(), holes: piece.holes.length ? piece.holes.map((h) => h.flat()) : undefined });
-      console.log(`river ${f.name ?? f.id}: ${Math.round(Math.abs(signedArea(piece.outer)) / 1000)}k m² on the map, lowest road beside it ${road.toFixed(1)} m, water at ${level.toFixed(1)} m`);
+      console.log(`river ${f.name ?? f.id}: ${Math.round(Math.abs(signedArea(piece.outer)) / 1000)}k m² on the map, lowest road beside it ${road.toFixed(1)} m, water at ${fall ? fall.levels.map((z) => z.toFixed(1)).join(' falling to ') : level.toFixed(1)} m`);
     }
   }
 }
-const H = (x: number, y: number): number => sampleRaster(ground, x, y);
+landH = (x, y) => sampleRaster(ground, x, y);
+const H = (x: number, y: number): number => gorges.height(x, y);
+const footbridges = loadFootbridges(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json'), H);
+if (footbridges.length) console.log(`footbridges: ${footbridges.length} decks and stairs`);
+/** Footbridges drawn here, as plain timber ones (`"deck": "timber"`); the others are drawn by a landmark. */
+const timber = new Set(footbridges.filter((s) => s.timber).map((s) => s.id));
 const N =(x: number, y: number): [number, number, number] => rasterNormal(ground, x, y);
 
 const areas = [...riverAreas, ...extractAreas(osm, inGrid)];
@@ -197,7 +225,7 @@ const COVER_OF: Record<string, number | undefined> = {
   park: COVER.grass, green: COVER.grass, pitch: COVER.grass, cemetery: COVER.grass, wood: COVER.wood,
   play: COVER.bare, construction: COVER.bare,
 };
-const { footprints } = extractBuildings(osm, { sample: H }, resolve(ROOT, 'districts', district.id, 'overrides/buildings.json'), inGrid);
+const { footprints } = extractBuildings(osm, { sample: landH }, resolve(ROOT, 'districts', district.id, 'overrides/buildings.json'), inMap);
 // Hand-built landmarks (Phase 4), and the ground some of them need levelled first.
 const { landmarks, pads, pits } = await loadLandmarks(district.id);
 /** Holes hand-built landmarks dig in the ground: nothing of the ground is drawn inside them. */
@@ -236,14 +264,7 @@ const key = (ix: number, iy: number): string => `${ix}_${iy}`;
 const IX0 = tileOf(X0), IX1 = tileOf(X1 - 0.01), IY0 = tileOf(Y0), IY1 = tileOf(Y1 - 0.01);
 
 // The neighbourhoods built in detail, each under its own name from the map (the game names the one the player is in).
-const areasBuilt = [district.boundaryRelation].flat().map((id) => {
-  const rel = osm.relations.find((r) => r.id === id);
-  if (!rel) throw new Error(`Boundary relation ${id} is not in the snapshot`);
-  const rings = osm.polygons(rel).sort((a, b) => Math.abs(signedArea(b.outer)) - Math.abs(signedArea(a.outer)));
-  if (!rings.length) throw new Error(`Boundary relation ${id} does not close into a ring (are all its ways in the snapshot?)`);
-  const tags = rel.tags ?? {};
-  return { name: { en: tags['name:en'] ?? tags.name ?? district.name.en, ka: tags.name ?? district.name.ka }, ring: rings[0].outer };
-});
+const areasBuilt = loadBoundaries(district, osm, proj);
 const boundaries = areasBuilt.map((a) => a.ring);
 const inBoundary = (p: [number, number]): boolean => boundaries.some((b) => pointInRing(p, b));
 // Beyond the boundary, the places the district names (a lake up the hill and the road to it) are built in detail too.
@@ -273,7 +294,7 @@ interface Item {
 }
 const SEARCH = CORNER_RADIUS + 8;
 const index = new Map<string, Item[]>();
-const polyIndex = new Map<string, { kind: string; region: Region; level?: number }[]>();
+const polyIndex = new Map<string, { kind: string; region: Region; level?: number; at?: (x: number, y: number) => number }[]>();
 const put = <K, T>(map: Map<K, T[]>, k: K, v: T): void => {
   let list = map.get(k);
   if (!list) map.set(k, (list = []));
@@ -304,9 +325,9 @@ for (const a of areas) {
   const outer = ringOf(a.outer);
   let region = ringRegion(outer);
   for (const h of a.holes ?? []) region = difference(region, ringRegion(ringOf(h)));
-  let level: number | undefined;
+  const lake = a.kind === 'water' ? lakes.find((l) => l.id === a.id) : undefined;
+  let level = lake?.level;
   if (a.kind === 'water') {
-    level = lakes.find((l) => l.id === a.id)?.level;
     if (level === undefined) {
       level = Infinity;
       for (const [x, y] of outer) level = Math.min(level, H(x, y));
@@ -315,7 +336,7 @@ for (const a of areas) {
   }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of outer) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  for (let ix = tileOf(x0 - SEARCH); ix <= tileOf(x1 + SEARCH); ix++) for (let iy = tileOf(y0 - SEARCH); iy <= tileOf(y1 + SEARCH); iy++) put(polyIndex, key(ix, iy), { kind: a.kind, region, level });
+  for (let ix = tileOf(x0 - SEARCH); ix <= tileOf(x1 + SEARCH); ix++) for (let iy = tileOf(y0 - SEARCH); iy <= tileOf(y1 + SEARCH); iy++) put(polyIndex, key(ix, iy), { kind: a.kind, region, level, at: lake?.at });
 }
 
 for (const [rings, kind] of [[handPaved, 'pavement'], [handSetts, 'setts']] as const) {
@@ -465,7 +486,8 @@ const surroundings: Surroundings = {
     for (const [x, y] of f.outer) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     return passageLines.filter((l) => l.box[0] <= x1 && l.box[2] >= x0 && l.box[1] <= y1 && l.box[3] >= y0);
   },
-  ground: H,
+  ground: landH,
+  footbridge: (id) => footbridges.find((s) => s.id === id),
   neighbour: (p, self) => footIndex.at(p, self)?.b.h ?? 0,
   facesStreet(p, nx, ny, self) {
     for (let t = 2.5; t <= 32; t += 2.5) {
@@ -508,6 +530,7 @@ for (const f of solid) {
 }
 interface Chunk { walls: Mesh; roofs: Mesh; wallRanges: Record<string, [number, number]>; roofRanges: Record<string, [number, number]> }
 const chunks = new Map<string, Chunk>();
+const open = { steel: new Mesh(true, false, true), glass: new Mesh(true, false, true) };
 const tileDetail = new Map<string, { detail: Mesh; glaze: Mesh; rail: Mesh }>();
 const detailOf = (k: string): { detail: Mesh; glaze: Mesh; rail: Mesh } => {
   let d = tileDetail.get(k);
@@ -540,7 +563,7 @@ for (const [k, list] of buildingTile) {
         name: t['name:en'] ?? t.name, addr: addr || undefined, outer: f.outer.flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]),
       });
     }
-    const meshes = { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims, solids: landmarkSolids, paint: landmarkPaint };
+    const meshes = { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims, solids: landmarkSolids, paint: landmarkPaint, open };
     // A hand-built landmark takes the place of the generated building.
     const landmark = landmarks[osmKey(f)];
     if (landmark) landmark(f, surroundings, meshes, (opts) => buildBuilding(f, lookOf(f, arch), surroundings, meshes, opts));
@@ -554,6 +577,7 @@ console.log('building types:', ARCHETYPES.map((a) => `${a.id} ${archCount[a.id] 
 
 // ---------------------------------------------------------------- street life (Phase 3)
 const life = placeStreetLife({ osm, proj, streets, areas, footIndex, islands, H, cover, extent: [X0, Y0, X1, Y1], zebraNodes, gates });
+life.trees = life.trees.filter((t) => inMap([t.x, t.y]));
 // Café terraces written by hand: their awnings, tables and planters join the street furniture, their names the shop signs.
 const cafes = loadCafes(resolve(ROOT, 'districts', district.id, 'overrides/cafes.json'), footprints, proj, osmKey);
 life.furniture.push(...cafes.furniture);
@@ -597,16 +621,30 @@ life.furniture.push(...cafes.furniture);
   }
   if (props.length) console.log(`props set down by hand: ${props.length}`);
 }
-// Nothing tall stands under a bridge: a tree or a lamp there would come up through the deck.
-const decks = driving.filter((s) => s.bridge);
+// Nothing tall stands under a bridge: a tree or a lamp there would come up through the deck. (Under a footbridge there is
+// a canopy to think of as well.)
+const decks = [...driving.filter((s) => s.bridge), ...footbridges.filter((s) => s.kind !== 'steps')];
 const underDeck = (x: number, y: number): boolean => decks.some((s) => {
   for (let i = 1; i < s.line.length; i++) {
     const [ax, ay] = s.line[i - 1], ex = s.line[i][0] - ax, ey = s.line[i][1] - ay;
     const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
-    if (Math.hypot(x - ax - ex * t, y - ay - ey * t) < Math.max(s.halfL, s.halfR) + 3 && s.z[i - 1] + (s.z[i] - s.z[i - 1]) * t - H(x, y) > 1) return true;
+    if (Math.hypot(x - ax - ex * t, y - ay - ey * t) < Math.max(s.halfL, s.halfR) + (s.kind === 'drive' ? 3 : 8) && s.z[i - 1] + (s.z[i] - s.z[i - 1]) * t - H(x, y) > 1) return true;
   }
   return false;
 });
+life.trees = life.trees.filter((t) => !gorges.onRock(t.x, t.y) && !gorges.bare(t.x, t.y));
+life.lamps = life.lamps.filter((l) => !gorges.onRock(l.x, l.y));
+// Railings along the edge of a gorge, but where a bridge starts or a house stands.
+{
+  const near = (x: number, y: number): boolean => footbridges.some((s) => s.line.some((b, i) => i > 0 && segmentDistance(x, y, s.line[i - 1], b) < s.halfL + 0.5));
+  const steps = [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]];
+  for (const line of gorges.rails((x, y) => !near(x, y) && !onStreet(x, y) && !steps.some(([dx, dy]) => footIndex.at([x + dx, y + dy])))) {
+    for (let i = 0; i < line.length - 1; i += 2) {
+      const [ax, ay] = line[i], [bx, by] = line[Math.min(i + 2, line.length - 1)];
+      life.furniture.push({ kind: 'fence', x: (ax + bx) / 2, y: (ay + by) / 2, width: Math.hypot(bx - ax, by - ay), height: 0.75, heading: Math.atan2(-(by - ay), bx - ax), color: '#2b2f30', color2: '#8b8377' } as Furniture);
+    }
+  }
+}
 {
   const trees = life.trees.length, lamps = life.lamps.length;
   life.trees = life.trees.filter((t) => !underDeck(t.x, t.y));
@@ -783,7 +821,7 @@ console.log(`street life: ${life.trees.length} trees (plane ${bySpecies[0]}, bro
 
 // ---------------------------------------------------------------- lanes and walkways (Phase 7)
 const nav = buildNav({
-  osm, streets, H, extent: [X0, Y0, X1, Y1], zebraNodes, curb: CURB,
+  osm, streets, H, extent: [X0, Y0, X1, Y1], zebraNodes, curb: CURB, footbridges,
   // An island's shelter has people waiting on both sides of it, each lot facing its own buses.
   stops: life.furniture.flatMap((f) => f.kind === 'shelter' || f.kind === 'stop' ? [{ x: f.x, y: f.y, heading: f.heading }]
     : f.kind === 'island' ? [0, Math.PI].map((turn) => ({ x: f.x + Math.sin(f.heading + turn) * 0.25, y: f.y + Math.cos(f.heading + turn) * 0.25, heading: f.heading + turn })) : []),
@@ -840,6 +878,7 @@ const midTile = (s: Street): string => {
 };
 const byMidTile = new Map<string, Street[]>();
 for (const s of streets) if (s.kind === 'steps' || (s.kind === 'drive' && s.bridge)) put(byMidTile, midTile(s), s);
+for (const s of footbridges) if (s.kind === 'steps' || timber.has(s.id)) put(byMidTile, midTile(s), s);
 const zebrasByTile = new Map<string, { s: Street; i: number }[]>();
 for (const s of driveMain) {
   s.nodeIds.forEach((id, i) => {
@@ -916,10 +955,34 @@ for (const [ix, iy] of nearTiles) {
     for (const name of Object.keys(regions) as (keyof typeof regions)[]) regions[name] = difference(regions[name], hole);
   }
 
+  // In a gorge the ground is drawn at the gorge's floor, apart from the land around it.
+  const inGorges: { i: number; regions: typeof regions }[] = [];
+  if (gorges.touches(x0, y0, x1, y1)) {
+    gorges.list.forEach((g, i) => {
+      if (g.raw.bed === 'rock') return; // drawn whole by the gorge itself
+      const own = gorges.regionOf(i), part = { ...regions };
+      for (const name of Object.keys(regions) as (keyof typeof regions)[]) part[name] = regions[name].length ? intersect(regions[name], own) : [];
+      inGorges.push({ i, regions: part });
+    });
+    const hole = gorges.whole;
+    for (const name of Object.keys(regions) as (keyof typeof regions)[]) regions[name] = difference(regions[name], hole);
+  }
+
   const meshes: Record<string, Mesh> = {
-    terrain: new Mesh(true), asphalt: new Mesh(), cobbles: new Mesh(), sidewalk: new Mesh(), curb: new Mesh(), footpath: new Mesh(),
+    rock: new Mesh(true, false, true), fall: new Mesh(), terrain: new Mesh(true), asphalt: new Mesh(), cobbles: new Mesh(), sidewalk: new Mesh(), curb: new Mesh(), footpath: new Mesh(),
     dirtpath: new Mesh(), water: new Mesh(), steps: new Mesh(), ramp: new Mesh(), marking: new Mesh(), concrete: new Mesh(),
   };
+  if (gorges.touches(x0, y0, x1, y1)) {
+    for (const { i, regions: part } of inGorges) {
+      const height = (x: number, y: number): number => gorges.floor(i, x, y), o = { height, normal: (): [number, number, number] => [0, 1, 0], maxEdge: 2 };
+      for (const name of ['footpath', 'dirtpath', 'terrain', 'sidewalk', 'asphalt'] as const) {
+        for (const p of toPolygons(part[name], 0.05)) surface(meshes[name], p, name === 'terrain' ? { ...o, color: (x, y) => COVER_COLOR[coverAt(cover, x, y)] } : o);
+      }
+    }
+    gorges.build(rect, (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1, meshes.rock, meshes.water, meshes.fall, meshes.ramp);
+  }
+  // Everything below lies on the land.
+  const H = landH;
   const raisedH = (x: number, y: number): number => H(x, y) + CURB;
   const EPS = 0.02;
   const onBorder = (a: Pt, b: Pt): boolean =>
@@ -957,16 +1020,20 @@ for (const [ix, iy] of nearTiles) {
   }
   for (const w of polys) {
     if (w.kind !== 'water') continue;
-    const level = w.level!;
+    const flat = w.level!, level = w.at ?? ((): number => flat);
     for (const p of toPolygons(intersect(difference(w.region, union(C, P)), rect))) {
-      surface(meshes.water, p, { height: () => level, normal: () => [0, 1, 0], maxEdge: 1e9 });
+      surface(meshes.water, p, { height: level, normal: () => [0, 1, 0], maxEdge: w.at ? 40 : 1e9 });
       // The bank: an earth face from the shore down under the water, facing the lake, so no gap shows at the waterline.
       const inward = { outer: [...p.outer].reverse(), holes: p.holes.map((h) => [...h].reverse()) };
-      walls(meshes.terrain, inward, { top: H, bottom: () => level - 1.5, skip: onBorder, maxEdge: MAX_EDGE, color: BANK_COLOR });
+      walls(meshes.terrain, inward, { top: H, bottom: (x, y) => level(x, y) - 1.5, skip: onBorder, maxEdge: MAX_EDGE, color: BANK_COLOR });
     }
   }
   for (const s of byMidTile.get(k) ?? []) {
-    if (s.kind === 'steps') buildSteps(s, meshes.steps, meshes.ramp, H);
+    if (s.kind === 'steps') buildSteps(s, meshes.steps, meshes.ramp, gorges.carries(s.pts) ? gorges.height.bind(gorges) : H);
+    else if (s.kind !== 'drive') {
+      buildTimberBridge(s, detailOf(k).detail, meshes.ramp, (x, y, z0, z1, hx, hy, turn) => propsOf(k).solids.push(r2(x), r2(y), r2(z0), r2(z1), r2(hx), r2(hy), r3(turn)),
+        (x, y) => footbridges.some((o) => o !== s && o.line.some((b, i) => i > 0 && segmentDistance(x, y, o.line[i - 1], b) < o.halfL + 0.2)));
+    }
     else buildBridge(s, s.setts ? meshes.cobbles : meshes.asphalt, meshes.concrete, H, onRoad);
   }
   // (Nobody paints lanes on setts.)
@@ -1012,6 +1079,8 @@ for (const [ix, iy] of nearTiles) {
     { name: 'footpath', mesh: meshes.footpath, collide: true },
     { name: 'dirtpath', mesh: meshes.dirtpath, collide: true },
     { name: 'water', mesh: meshes.water, collide: true },
+    { name: 'rock', mesh: meshes.rock, collide: false },
+    { name: 'waterfall', mesh: meshes.fall, collide: false },
     { name: 'concrete', mesh: meshes.concrete, collide: true },
     { name: 'steps', mesh: meshes.steps, collide: false },
     { name: 'ramp', mesh: meshes.ramp, collide: true, visible: false },
@@ -1045,7 +1114,7 @@ for (let iy = IY0; iy <= IY1; iy++) {
     for (let j = 0; j <= n; j++) {
       for (let i = 0; i <= n; i++) {
         const x = clampX(ix * TILE + i * FAR_CELL), y = clampY(iy * TILE + j * FAR_CELL);
-        farTerrain.vertex(x, y, H(x, y), N(x, y));
+        farTerrain.vertex(x, y, landH(x, y), N(x, y));
       }
     }
     for (let j = 0; j < n; j++) {
@@ -1054,6 +1123,28 @@ for (let iy = IY0; iy <= IY1; iy++) {
         farTerrain.idx.push(a, b, c, a, c, d);
       }
     }
+    // Round the tile a skirt hangs from its edge. Where the tile beside it is shown in detail the ground there is finer,
+    // and the water of a river lies lower, so the sky would show through the step: a white line across the river.
+    // Tiles with nothing built in detail beside them never meet it and need none.
+    const edge: number[] = [], meetsDetail = manifestTiles.some((t) => Math.abs(t.ix - ix) + Math.abs(t.iy - iy) === 1);
+    if (meetsDetail) {
+      for (let i = 0; i < n; i++) edge.push(i);
+      for (let j = 0; j < n; j++) edge.push(j * (n + 1) + n);
+      for (let i = n; i > 0; i--) edge.push(n * (n + 1) + i);
+      for (let j = n; j > 0; j--) edge.push(j * (n + 1));
+    }
+    const at = edge.map((v): Pt => [farTerrain.pos[3 * (first + v)], -farTerrain.pos[3 * (first + v) + 2]]);
+    const hem = at.map((p, k) => {
+      let low = H(p[0], p[1]);
+      for (const q of [at[(k + at.length - 1) % at.length], at[(k + 1) % at.length]]) {
+        for (let t = 2 / FAR_CELL; t <= 1; t += 2 / FAR_CELL) low = Math.min(low, H(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t));
+      }
+      return farTerrain.vertex(p[0], p[1], low - LAKE_FREEBOARD - 0.5, N(p[0], p[1]));
+    });
+    edge.forEach((v, k) => {
+      const l = (k + 1) % edge.length, a = first + v, b = first + edge[l];
+      farTerrain.idx.push(b, a, hem[k], b, hem[k], hem[l]);
+    });
     terrainRanges[key(ix, iy)] = [start, farTerrain.idx.length - start];
   }
 }
@@ -1068,6 +1159,8 @@ for (const [ck, c] of chunks) {
   wallTriangles += c.walls.idx.length / 3;
   roofTriangles += c.roofs.idx.length / 3;
 }
+if (!open.steel.empty) farMeshes.push({ name: 'open_steel', material: 'trim', mesh: open.steel, collide: false, extras: { kind: 'open' } });
+if (!open.glass.empty) farMeshes.push({ name: 'open_glass', material: 'tintglass', mesh: open.glass, collide: false, extras: { kind: 'open' } });
 const farFile = resolve(outDir, 'far.glb');
 const farTriangles = await writeGlb(farFile, [Math.round((X0 + X1) / 2), Math.round(base.minH), -Math.round((Y0 + Y1) / 2)], farMeshes);
 console.log(`building triangles drawn everywhere: walls ${Math.round(wallTriangles / 1000)}k, roofs ${Math.round(roofTriangles / 1000)}k`);
@@ -1078,7 +1171,7 @@ const flat1 = (pts: Pt[]): number[] => pts.flatMap(([x, y]) => [r1(x), r1(y)]);
 const overview = {
   extent: [X0, Y0, X1, Y1],
   areas: areas.map((a) => ({ kind: a.kind, outer: a.outer.map(r1), holes: a.holes?.map((h) => h.map(r1)) })),
-  streets: streets.filter((s) => s.kind !== 'sidewalk').map((s) => ({
+  streets: [...streets.filter((s) => s.kind !== 'sidewalk'), ...footbridges].map((s) => ({
     kind: s.kind, cls: s.cls, name: s.name, nameEn: s.nameEn, dirt: s.dirt || undefined,
     hl: r1(s.halfL), hr: r1(s.halfR), pl: r1(s.paveL), pr: r1(s.paveR), pts: flat1(s.pts),
   })),
@@ -1088,7 +1181,7 @@ writeFileSync(resolve(outDir, 'overview.json'), overviewJson);
 writeFileSync(resolve(outDir, 'buildings.json'), JSON.stringify(listed));
 
 const heights = new Float32Array(bm.cols * bm.rows);
-for (let j = 0; j < bm.rows; j++) for (let i = 0; i < bm.cols; i++) heights[j * bm.cols + i] = H(X0 + i * bm.cell, Y0 + j * bm.cell);
+for (let j = 0; j < bm.rows; j++) for (let i = 0; i < bm.cols; i++) heights[j * bm.cols + i] = landH(X0 + i * bm.cell, Y0 + j * bm.cell);
 writeFileSync(resolve(outDir, 'height.bin'), Buffer.from(heights.buffer));
 // Land cover at half resolution, for the picture on the distant ground.
 const coverOut = { cols: Math.ceil(cover.cols / 2), rows: Math.ceil(cover.rows / 2), cell: cover.cell * 2 };
@@ -1126,6 +1219,8 @@ const manifest = {
     model: f.model!, x: r2(f.x), y: r2(f.y), heading: r3(f.heading), size: f.height ?? 2, lift: f.lift ?? 0, width: f.width ?? 0, depth: f.depth ?? 0,
   })),
   ropeways: ropeways.length ? ropeways : undefined,
+  // (height.bin is the land without them.)
+  gorges: gorges.shapes.length ? gorges.shapes.map((g) => ({ ...g, rings: g.rings.map((r) => ({ outer: r.outer.map(([x, y]): Pt => [r2(x), r2(y)]), holes: r.holes.map((h) => h.map(([x, y]): Pt => [r2(x), r2(y)])) })) })) : undefined,
   tiles: manifestTiles,
 };
 writeFileSync(resolve(outDir, 'manifest.json'), JSON.stringify(manifest));

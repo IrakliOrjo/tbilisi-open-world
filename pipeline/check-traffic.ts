@@ -31,7 +31,8 @@ const buf = readFileSync(resolve(W, manifest.nav.points));
 const nav = new Nav(JSON.parse(readFileSync(resolve(W, manifest.nav.file), 'utf8')) as NavFile, new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4));
 let seed = Number(process.env.SEED ?? 7);
 const random = (): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const places = manifest.places.map((p): [string, number, number] => [p.name, p.x, p.y]);
+// PLACE=Gorgasali runs only the places whose names have that in them.
+const places = manifest.places.filter((p) => p.name.includes(process.env.PLACE ?? '')).map((p): [string, number, number] => [p.name, p.x, p.y]);
 const PANIC = Number(process.env.PANIC ?? 0), CHASE = Number(process.env.CHASE ?? 0);
 const lanePoint = { x: 0, y: 0, z: 0, dx: 0, dy: 0 };
 /** The busiest lane near (cx, cy) that is not in a junction nor a bus lane, at least `long` metres, and its middle; null if none. */

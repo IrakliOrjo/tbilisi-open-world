@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu';
 import { makeBuildingMaterials } from './facade.ts';
 import { lit } from './light.ts';
 import { fitPacked, packedLoader, pictures, releaseOnceDrawn } from './pictures.ts';
-import { attribute, dot, mix, mx_fractal_noise_float, mx_noise_float, normalWorldGeometry, normalize, positionWorld, smoothstep, step, texture, transformNormalToView, vec2, vec3 } from 'three/tsl';
+import { attribute, dot, mix, mx_fractal_noise_float, mx_noise_float, normalWorldGeometry, normalize, positionWorld, smoothstep, step, texture, time, transformNormalToView, vec2, vec3 } from 'three/tsl';
 
 /** Texture sets in public/textures (downloaded by pipeline/fetch-textures.ts) and the ground size one repeat covers. */
 const SETS = {
@@ -189,6 +189,24 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
   lit(marking, vec3(0.68, 0.68, 0.64));
 
   const concrete = ground(set.rough_concrete, { roughness: 0.9 });
+  // The rock of a gorge: the colour of each bed comes with the mesh; the grain from the concrete scan, read large, and noise.
+  const rock = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+  {
+    const grain: Node = dot(texture(set.rough_concrete.color, worldUv(3.1)).rgb, vec3(0.3333)).mul(1.5).add(0.35);
+    const stain: Node = mx_fractal_noise_float((positionWorld as Node).mul(vec3(0.5, 0.16, 0.5)), 3).mul(0.35).add(1);
+    rock.colorNode = (attribute('color', 'vec3') as Node).mul(grain).mul(stain);
+    rock.normalNode = bumped(texture(set.rough_concrete.normal, worldUv(3.1)).rgb, 1.4);
+    lit(rock, rock.colorNode);
+  }
+  // Falling water: white streaks running down over a thin sheet.
+  const waterfall = new THREE.MeshStandardNodeMaterial({ roughness: 0.5, metalness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  {
+    const along: Node = (positionWorld as Node).x.add((positionWorld as Node).z);
+    const streaks: Node = mx_noise_float(vec3(along.mul(5), (positionWorld as Node).y.mul(0.45).add((time as Node).mul(2.6)), 0.5)).mul(0.5).add(0.5);
+    waterfall.colorNode = mix(vec3(0.62, 0.7, 0.72), vec3(0.95, 0.97, 0.97), streaks);
+    waterfall.opacityNode = smoothstep(0.15, 0.75, streaks).mul(0.6).add(0.28);
+    lit(waterfall, waterfall.colorNode);
+  }
   const byName: Record<string, THREE.Material> = {
     terrain,
     asphalt: road(set.clean_asphalt, { roughness: 0.92, ...LOOK.asphalt }),
@@ -201,6 +219,8 @@ export async function loadMaterials(anisotropy: number): Promise<Materials> {
     concrete,
     water: new THREE.MeshStandardNodeMaterial({ color: 0x2f5560, roughness: 0.12, metalness: 0 }),
     marking,
+    rock,
+    waterfall,
     ...buildings,
   };
 

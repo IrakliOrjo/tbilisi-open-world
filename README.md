@@ -1,7 +1,9 @@
 # Tbilisi open world
 
-A browser open-world game set in real districts of Tbilisi: Vake, and Vera beside it to the east, built as one
-world (`districts/vake/district.json` names both boundaries), so the streets and the traffic run on from one into the other.
+A browser open-world game set in real districts of Tbilisi: Vake, Vera beside it to the east, and Mtatsminda beyond
+Vera (Rustaveli Avenue, from First Republic Square to Freedom Square), and the Old Town (Sololaki, Kala, Abanotubani), built as one world, so the streets and the traffic
+run on from one into the other. `districts/vake/district.json` names the boundaries: `boundaryRelation` those the map has,
+`drawnBoundaries` those drawn by hand where the map has none that fits.
 Streets, buildings and terrain are generated from OpenStreetMap and SRTM elevation data.
 
 ## Run
@@ -37,7 +39,7 @@ and keeps every element that snapshot already had as it was, so nothing correcte
 In the game: `W` `A` `S` `D` walk, `Shift` run, `Space` jump, click and move the mouse to look.
 `G` gets into the parked car you are standing beside, and out of it again once it has all but stopped; at the
 wheel `W` is the accelerator, `S` the brake and then reverse, `A` `D` steer and `Space` is the handbrake.
-`[` `]` change the time of day, number keys jump to named places, `F` steps through ×4 and ×10 speed
+`[` `]` change the time of day, number keys jump to named places (`0` is the tenth, `=` the eleventh, `-` the garage), `F` steps through ×4 and ×10 speed
 for looking over the map quickly (`?speed=6` in the address sets any value). `E` names the building under
 the dot in the middle of the screen (its id for the corrections file, what it is drawn as, where it is) and
 copies that as one line of text. The top-left panel always shows your position.
@@ -94,9 +96,14 @@ copies that as one line of text. The top-left panel always shows your position.
 - `districts/<id>/overrides/streets.json` – lanes, carriageway and sidewalk widths per street name or way id,
   `turn` (the arrows on the lanes at the far end of a one-way street, left lane first: `left|through|through`),
   `trees` (`plane` or `broadleaf` for an unbroken row of street trees, `none` for none), `walk: false` to keep
-  people on foot off a yard lane, and `half` (metres each side of its line) for the width of a path or a stair;
+  people on foot off a yard lane, a path or a stair, `cars: false` to keep the traffic off a street, `noTurnTo` (way ids)
+  for turns nobody makes that the map does not forbid, and `half` (metres each side of its line) for the width of a path or a stair;
   `deck: "arch"` carries a bridge on one stone arch instead of a slab on piers, and `surface` (`setts` or `asphalt`)
-  corrects what a carriageway is paved with (the map's sett and cobblestone streets are laid in setts by themselves)
+  corrects what a carriageway is paved with (the map's sett and cobblestone streets are laid in setts by themselves).
+  A footbridge is built only where its way, and those of the stairs up to it, have a `profile`: the height of the deck along it
+  as `[metres from the way's first point, metres above the sea]`, `null` for the ground there. People then walk over it and its
+  stairs are made; the deck itself is drawn by a hand-built landmark (`pipeline/landmarks/oldtown-bridge-of-peace.ts`),
+  or as plain planks and railings with `"deck": "timber"`
 - `districts/<id>/overrides/cafes.json` – café terraces the map does not know about: for a building id and a point at its
   shopfront, an awning with the café's name on it (plain or striped), tables and chairs, planter boxes round the
   terrace, umbrellas and benches, in the real colours (fields in `pipeline/lib/cafes.ts`)
@@ -118,7 +125,14 @@ copies that as one line of text. The top-left panel always shows your position.
 - `districts/<id>/overrides/ground.json` – outlines where the land is cut or filled by hand: to a `level` (metres,
   or relative to the ground at a `rel` point), or sloping `from` one point `to` another between two `levels`,
   blending back over a `margin` (2 m unless given). Paths and stairs are solved on the reshaped ground; a stair cut
-  into a bank gets stone cheeks. The ground is a 2 m grid, so a cut has sloping banks, not upright walls
+  into a bank gets stone cheeks. The ground is a 2 m grid, so a cut has sloping banks, not upright walls. `rivers` gives a river's
+  fall across the map by its id (`from`, `to` and the water's `levels` at the two, metres above the sea)
+- `districts/<id>/overrides/gorges.json` – gorges cut out of the land along an exact outline, with upright rock between the
+  floor and the rim (`lib/gorge.ts`): `ring` (the top edge) and/or `along` a stream, the `floor` as points with their heights,
+  `exits` where the floor runs out level on to the land, `water`, `pools`, a `rail` along the edge, and `falls`. A later gorge
+  is cut into those before it. Houses beside one keep their ground
+- `bareLand` in `districts/<id>/district.json` – corners of the box left as bare ground, without streets, buildings or
+  trees: backdrop that would only cost memory
 - `districts/<id>/overrides/cover.json` – land cover drawn by hand over the map's own: outlines of `wood` (trees close
   together on a forest floor), `grass` or `bare`, drawn in order so a later one cuts into an earlier one (the forest round
   Turtle Lake that the map does not have, and the lawns of its promenade)
@@ -135,7 +149,8 @@ copies that as one line of text. The top-left panel always shows your position.
   building it is drawn as), `color` (wall paint, `#rrggbb`), `base` (a rusticated stone base under the paint:
   `{ "levels": 2, "color": "#7f766d" }`, one storey when `levels` is left out; with `"as": "bands"` it is smooth
   render scored in level bands instead of stone blocks) and `ground` (what the street side of
-  the ground floor is: `shops`, `homes` or `arcade`), for example
+  the ground floor is: `shops`, `homes` or `arcade`), or `skip: true` for an outline that is no house (the canopy
+  over the Bridge of Peace, which its landmark draws), for example
   `{ "w123456": { "archetype": "block", "color": "#c9b596" } }`
 
 Where the map runs a lane or path through a building at street level (`tunnel=building_passage`), the

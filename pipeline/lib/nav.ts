@@ -32,6 +32,8 @@ export interface NavInput {
   stops: { x: number; y: number; heading: number }[];
   /** Height of the sidewalk above the road. */
   curb: number;
+  /** Footbridges and their stairs: people walk on them, over whatever lies below. */
+  footbridges?: Street[];
 }
 
 /** What the game loads (src/game/nav.ts reads it back). Distances are metres; `first` lists hold one more entry than there are lines. */
@@ -319,6 +321,7 @@ export function busLanes(s: Street): { all: boolean; contra: boolean; kerb: bool
  * starts with the lane nearest the kerb on its own right-hand side.
  */
 function layout(s: Street): { fwd: number[]; back: number[]; fwdBus: boolean[]; backBus: boolean[]; tight: boolean } | null {
+  if (s.noCars) return null;
   const parked = kerbParking(s), bus = busLanes(s);
   /** Which of `n` lanes going one way are bus lanes: never all of them, unless the street is for buses alone. */
   const flags = (n: number, kerb: boolean, inner: boolean): boolean[] => {
@@ -634,7 +637,7 @@ function buildLanes(o: NavInput, report: string[]): { lanes: Lane[]; routes: Nav
         // No turning round on the spot.
         if (!B || b.sec === a.sec) continue;
         const to = b.sec.s.id;
-        if (to !== a.sec.s.id && ((allowed && !allowed.has(to)) || barred?.has(to))) continue;
+        if (to !== a.sec.s.id && ((allowed && !allowed.has(to)) || barred?.has(to) || a.sec.s.noTurnTo?.includes(to))) continue;
         const ix = -a.away[0], iy = -a.away[1];
         const angle = Math.atan2(ix * b.away[1] - iy * b.away[0], ix * b.away[0] + iy * b.away[1]);
         if (Math.abs(angle) > 2.6) continue;
@@ -1016,7 +1019,7 @@ interface WalkLine {
   gen: boolean;
   /** The street it runs beside, whose own carriageway does not cut it. */
   beside?: Street;
-  /** For stairs: the street that knows their height. */
+  /** For stairs and footbridges: the street that knows their height. */
   stairs?: Street;
 }
 interface Edge { a: number; b: number; line: number; kind: number; room: number; weight: number; cross: number; gen: boolean; stairs?: Street; dead?: boolean }
@@ -1090,12 +1093,20 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
         raw.push({ pts: s.pts, ids: s.nodeIds, kind: YARD, room: Math.max(0.3, Math.min(1.2, Math.min(s.halfL, s.halfR) - 0.5)), weight: s.cls === 'service' ? 0.12 : 0.3, cross: 0, gen: false, beside: s });
       }
     } else if (s.kind === 'sidewalk') raw.push({ pts: s.pts, ids: s.nodeIds, kind: SIDE, room: 0.8, weight: 0.85, cross: 0, gen: false });
+    else if (s.noWalk) continue;
     else if (s.kind === 'steps') raw.push({ pts: s.pts, ids: s.nodeIds, kind: STEPS, room: Math.max(0.2, Math.min(0.8, s.halfL - 0.45)), weight: 0.35, cross: 0, gen: false, stairs: s });
     else raw.push({ pts: s.pts, ids: s.nodeIds, kind: PATH, room: Math.max(0.1, Math.min(1.2, s.halfL - 0.4)), weight: s.dirt ? 0.05 : s.cls === 'pedestrian' ? 1 : 0.45, cross: 0, gen: false });
   }
   // Crossings the map draws as lines of their own.
+  const onFootbridge = (e: Edge): boolean => e.stairs?.bridge === true;
   const onCrossingWay = new Set<number>();
   const lines: WalkLine[] = [];
+  // A footbridge is not cut where it passes over a road; it meets other walkways only at the points it shares with them.
+  for (const s of o.footbridges ?? []) {
+    if (s.noWalk) continue;
+    const steps = s.kind === 'steps';
+    lines.push({ pts: s.pts, ids: s.nodeIds, kind: steps ? STEPS : PATH, room: Math.max(0.2, Math.min(1.4, s.halfL - 0.5)), weight: steps ? 0.35 : 1, cross: 0, gen: false, stairs: s });
+  }
   for (const w of osm.ways.values()) {
     const t = w.tags;
     if (t?.highway !== 'footway' || t.footway !== 'crossing') continue;
@@ -1282,7 +1293,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
       const a = nodeAt[e.a], b = nodeAt[e.b];
       for (const hit of grid.near(a, b)) {
         const j = hit.item, f = edges[j];
-        if (j === i || f.line === e.line || (f.gen && j < i)) continue;
+        if (j === i || f.line === e.line || (f.gen && j < i) || onFootbridge(f)) continue;
         const key = `${i},${j}`;
         if (done.has(key)) continue;
         done.add(key);
@@ -1358,7 +1369,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
   {
     const at = degrees();
     const grid = new SegmentGrid<number>();
-    edges.forEach((e, i) => { if (e.cross === 0) grid.add(nodeAt[e.a], nodeAt[e.b], i); });
+    edges.forEach((e, i) => { if (e.cross === 0 && !onFootbridge(e)) grid.add(nodeAt[e.a], nodeAt[e.b], i); });
     const splits = new Map<number, { t: number; node: number }[]>();
     const add: Edge[] = [];
     for (const [n, list] of at) {
@@ -1477,7 +1488,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
       const d = Math.hypot(p[0] - a[0] - ex * t, p[1] - a[1] - ey * t);
       if (d < best) { best = d; z = s.z[i - 1] + (s.z[i] - s.z[i - 1]) * t; }
     }
-    return z + 0.08;
+    return z + (s.kind === 'steps' ? 0.08 : 0);
   };
   const dense = new Map<number, number>();
   const chains: Chain[] = [], crossings: { marked: number; lanes: number[]; reach: number[] }[] = [];
@@ -1539,7 +1550,7 @@ function buildWalkways(o: NavInput, lanes: Lane[], report: string[]): { chains: 
     const stairs = c.e.stairs;
     // Beside a traffic lane the walkway is no wider than leaves a car room to pass.
     let room = c.e.room;
-    if (c.e.cross === 0) for (const p of pts) room = Math.min(room, Math.max(0.1, laneGap(p) - CAR_ROOM));
+    if (c.e.cross === 0 && !onFootbridge(c.e)) for (const p of pts) room = Math.min(room, Math.max(0.1, laneGap(p) - CAR_ROOM));
     chains.push({
       pts, z: pts.map((p) => (stairs ? stairHeight(stairs, p) : walkHeight(p))), a: id(c.a), b: id(c.b), kind: c.e.kind, room, weight: c.e.weight,
       cross: c.e.cross, crossing: crossingId, stairs,

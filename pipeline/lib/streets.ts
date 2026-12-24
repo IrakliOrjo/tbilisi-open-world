@@ -33,6 +33,8 @@ export interface Street {
   dirt: boolean;
   /** A carriageway of stone setts or cobbles instead of asphalt. */
   setts?: boolean;
+  /** A footbridge drawn as a plain timber one (see StreetOverride.deck). */
+  timber?: boolean;
   /** A bridge standing on one stone arch (see StreetOverride.deck). */
   arch?: boolean;
   /** Where the width came from, for the report. */
@@ -43,6 +45,9 @@ export interface Street {
   sinkUnder?: boolean;
   /** Nobody walks along it (see StreetOverride.walk). */
   noWalk?: boolean;
+  /** No traffic drives along it (see StreetOverride.cars). */
+  noCars?: boolean;
+  noTurnTo?: number[];
   /** Densified line with solved heights. */
   line: Pt[];
   z: number[];
@@ -64,14 +69,23 @@ export interface StreetOverride {
   trees?: string;
   /** For a bridge: "sink" digs the road under it down to make room, where the bridge itself would otherwise be raised. */
   under?: string;
-  /** For a bridge: "arch" carries it on one stone arch over the road below, where it would otherwise be a slab on piers. */
+  /** For a bridge: "arch" carries it on one stone arch over the road below, where it would otherwise be a slab on piers. "timber" draws a footbridge (one with a `profile`) as planks between railings. */
   deck?: string;
   /** What a carriageway is paved with, where the map has it wrong or leaves it out: "setts" or "asphalt". */
   surface?: string;
-  /** False keeps people on foot off a yard lane they would otherwise walk down the middle of (a garage ramp, a private drive). */
+  /** False keeps people on foot off a yard lane they would otherwise walk down the middle of (a garage ramp, a private drive), or off a path or a stair. */
   walk?: boolean;
+  /** false: no traffic drives along it, though it is a street on the map. */
+  cars?: boolean;
+  /** Streets (way ids) nobody turns into out of this one, besides the turns the map forbids. */
+  noTurnTo?: number[];
   /** The arrows on the lanes at the far end of a one-way street, as the map's turn:lanes writes them, left lane first: "left|through|through". */
   turn?: string;
+  /**
+   * For a footbridge, or a stair up to one: the height of its deck along it, as [metres from its first point, metres above
+   * the sea], null for the ground there. A footbridge is built only where this is given.
+   */
+  profile?: [number, number | null][];
 }
 interface OverrideFile { byName?: Record<string, StreetOverride>; byWay?: Record<string, StreetOverride> }
 
@@ -178,7 +192,7 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
     else if (FOOT.has(cls)) kind = 'foot';
     else continue;
     const bridge = yes(t.bridge);
-    if (bridge && kind !== 'drive') continue; // footbridges are not built yet
+    if (bridge && kind !== 'drive') continue; // see loadFootbridges
     const nodeIds: number[] = [], pts: Pt[] = [];
     for (const id of way.nodes) {
       const p = osm.pos(id);
@@ -286,10 +300,12 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
     s.halfL = halfL;
     s.halfR = halfR;
 
-    const { trees, under, walk, turn, deck, surface, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
+    const { trees, under, walk, cars, noTurnTo, turn, deck, surface, ...o } = { ...(s.nameEn ? overrides.byName?.[s.nameEn] : undefined), ...overrides.byWay?.[String(s.id)] };
     if (trees) s.trees = trees;
     if (turn) s.tags = { ...s.tags, 'turn:lanes': turn };
     if (walk === false) s.noWalk = true;
+    if (cars === false) s.noCars = true;
+    if (noTurnTo) s.noTurnTo = noTurnTo;
     if (under === 'sink') s.sinkUnder = true;
     if (deck === 'arch') s.arch = true;
     s.setts = surface ? surface === 'setts' : SETT_SURFACES.has(s.tags.surface ?? '');
@@ -307,9 +323,56 @@ export function loadStreets(osm: Osm, overridesPath: string): Street[] {
   // A path or a stair takes a width given by hand for its way: `half` on each side of its line.
   for (const s of streets) {
     const half = s.kind === 'drive' ? undefined : overrides.byWay?.[String(s.id)]?.half;
+    if (overrides.byWay?.[String(s.id)]?.walk === false) s.noWalk = true;
     if (half) { s.halfL = s.halfR = s.paveL = s.paveR = half; s.widthSource = 'override'; }
   }
   return streets;
+}
+
+/**
+ * The footbridges and their stairs whose heights are given by hand (see StreetOverride.profile). They are kept apart from
+ * the streets: they shape no ground, are not painted on it, and pass over whatever lies below without meeting it.
+ */
+export function loadFootbridges(osm: Osm, overridesPath: string, ground: (x: number, y: number) => number): Street[] {
+  const overrides: OverrideFile = existsSync(overridesPath) ? JSON.parse(readFileSync(overridesPath, 'utf8')) : {};
+  const out: Street[] = [];
+  for (const [id, o] of Object.entries(overrides.byWay ?? {})) {
+    if (!o.profile) continue;
+    const way = osm.ways.get(Number(id)), t = way?.tags;
+    if (!way || !t?.highway) { console.warn(`footbridge ${id} is not on the map`); continue; }
+    const nodeIds: number[] = [], pts: Pt[] = [], arc: number[] = [];
+    for (const n of way.nodes) {
+      const p = osm.pos(n);
+      if (!p) continue;
+      arc.push(pts.length ? arc[arc.length - 1] + Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) : 0);
+      nodeIds.push(n);
+      pts.push(p);
+    }
+    if (pts.length < 2) continue;
+    const total = arc[arc.length - 1];
+    const at = (d: number): Pt => {
+      let i = 1;
+      while (i < arc.length - 1 && arc[i] < d) i++;
+      const k = Math.max(0, Math.min(1, (d - arc[i - 1]) / (arc[i] - arc[i - 1] || 1)));
+      return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k];
+    };
+    // Where it comes down it lies a finger's breadth over the ground, so that the two do not flicker.
+    const marks = o.profile.map(([d, h]): [number, number] => { const e = Math.max(0, Math.min(total, d)); return [e, h ?? ground(...at(e)) + 0.04]; });
+    const height = (d: number): number => {
+      let i = 1;
+      while (i < marks.length - 1 && marks[i][0] < d) i++;
+      const [a, za] = marks[i - 1], [b, zb] = marks[i];
+      return za + (zb - za) * Math.max(0, Math.min(1, (d - a) / (b - a || 1)));
+    };
+    const cuts = [...new Set([...arc, ...marks.map((m) => m[0])])].sort((a, b) => a - b).filter((d, i, all) => i === 0 || d - all[i - 1] > 0.01);
+    const half = o.half ?? (num(t.width) ?? FOOT_WIDTH[t.highway] ?? 2) / 2;
+    out.push({
+      id: way.id, kind: t.highway === 'steps' ? 'steps' : 'foot', cls: t.highway, tags: t, name: t.name, nameEn: t['name:en'], nodeIds, pts,
+      lanes: 0, lanesKnown: false, oneway: false, bridge: true, halfL: half, halfR: half, paveL: half, paveR: half, dirt: false,
+      widthSource: o.half ? 'override' : 'width tag', noWalk: o.walk === false || undefined, timber: o.deck === 'timber' || undefined, line: cuts.map(at), z: cuts.map(height),
+    });
+  }
+  return out;
 }
 
 /**

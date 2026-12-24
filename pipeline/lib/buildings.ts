@@ -20,6 +20,7 @@ import type { Footprint } from './features.ts';
 import { PLAIN } from './mesh.ts';
 import type { Bytes4, Mesh, P3, Rgb } from './mesh.ts';
 import type { Solid } from './furniture.ts';
+import type { Street } from './streets.ts';
 
 export const hex = (h: string): Rgb => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -126,6 +127,8 @@ export interface Surroundings {
   passages?(f: Footprint): { pts: Pt[]; half: number }[];
   /** Named shops, cafés and offices within reach of the segment, for sign boards. */
   shopNames?(a: Pt, b: Pt): ShopName[];
+  /** A footbridge or a stair up to one, by way id, with the heights along its deck. */
+  footbridge?(id: number): Street | undefined;
 }
 
 export interface ShopName { id: number; p: Pt; name: string; sub?: string; kind: number }
@@ -158,6 +161,8 @@ export interface BuildingMeshes {
   signs?: SignSpot[];
   /** Boxes the player bumps into, for things a hand-built landmark puts outside its outline (a porch, a gate). */
   solids?: Solid[];
+  /** Slender steelwork and tinted glass one can see through (a canopy over a bridge): drawn from any distance, nothing bumps into them. */
+  open?: { steel: Mesh; glass: Mesh };
   /** Paint on walls (graffiti, posters) a hand-built landmark asks for; the game draws it. */
   paint?: Paint[];
 }

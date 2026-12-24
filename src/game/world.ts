@@ -7,6 +7,7 @@ import { forget } from './forget.ts';
 import type { Materials } from './materials.ts';
 import { Nav } from './nav.ts';
 import { off } from './off.ts';
+import { GorgeFloors } from '../shared/gorge.ts';
 import { paintOverview } from './overviewPicture.ts';
 import type { Collider, Physics } from './physics.ts';
 import { StreetLife } from './streetlife.ts';
@@ -155,6 +156,8 @@ class StreetFinder {
 export class World {
   readonly manifest: Manifest;
   readonly heights: Heightfield;
+  /** The height map with the gorges cut into it. */
+  private readonly floors: GorgeFloors;
   readonly streets: StreetFinder;
   /** Streets and land use for the whole district, as drawn on the far ground (and on the minimap). */
   readonly overview: Overview;
@@ -185,6 +188,7 @@ export class World {
     this.life = life;
     this.manifest = manifest;
     this.heights = heights;
+    this.floors = new GorgeFloors(manifest.gorges ?? [], (x, y) => heights.sample(x, y));
     this.scene = scene;
     this.physics = physics;
     this.materials = materials;
@@ -214,6 +218,7 @@ export class World {
       mesh.material = materials.byName[(mesh.material as THREE.Material).name];
       mesh.castShadow = mesh.receiveShadow = true;
       keepOnlyShape(mesh);
+      if (mesh.userData.kind === 'open') { mesh.castShadow = mesh.name !== 'open_glass'; return; }
       for (const [id, range] of Object.entries(mesh.userData.ranges as Ranges)) {
         if (!range[1]) continue;
         let list = this.buildingParts.get(id);
@@ -256,7 +261,7 @@ export class World {
   }
 
   heightAt(x: number, z: number): number {
-    return this.heights.sample(x, -z);
+    return this.floors.height(x, -z);
   }
 
   private idAt(x: number, z: number): string {
