@@ -14,6 +14,8 @@ export interface Manifest {
   /** Map metres: west, south, east, north. */
   extent: [number, number, number, number];
   height: HeightfieldMeta & { file: string; minH: number; maxH: number };
+  /** Gorges, which the height map leaves out. */
+  gorges?: import('../shared/gorge.ts').GorgeShape[];
   /** Land cover grid, one byte per cell: 0 bare, 1 grass, 2 woodland, 3 water. Row 0 is the southern edge. */
   cover: { file: string; cols: number; rows: number; cell: number };
   far: string;

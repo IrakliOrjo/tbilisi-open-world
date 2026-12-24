@@ -102,7 +102,8 @@ copies that as one line of text. The top-left panel always shows your position.
   corrects what a carriageway is paved with (the map's sett and cobblestone streets are laid in setts by themselves).
   A footbridge is built only where its way, and those of the stairs up to it, have a `profile`: the height of the deck along it
   as `[metres from the way's first point, metres above the sea]`, `null` for the ground there. People then walk over it and its
-  stairs are made; the deck itself is drawn by a hand-built landmark (`pipeline/landmarks/oldtown-bridge-of-peace.ts`)
+  stairs are made; the deck itself is drawn by a hand-built landmark (`pipeline/landmarks/oldtown-bridge-of-peace.ts`),
+  or as plain planks and railings with `"deck": "timber"`
 - `districts/<id>/overrides/cafes.json` – café terraces the map does not know about: for a building id and a point at its
   shopfront, an awning with the café's name on it (plain or striped), tables and chairs, planter boxes round the
   terrace, umbrellas and benches, in the real colours (fields in `pipeline/lib/cafes.ts`)
@@ -126,6 +127,10 @@ copies that as one line of text. The top-left panel always shows your position.
   blending back over a `margin` (2 m unless given). Paths and stairs are solved on the reshaped ground; a stair cut
   into a bank gets stone cheeks. The ground is a 2 m grid, so a cut has sloping banks, not upright walls. `rivers` gives a river's
   fall across the map by its id (`from`, `to` and the water's `levels` at the two, metres above the sea)
+- `districts/<id>/overrides/gorges.json` – gorges cut out of the land along an exact outline, with upright rock between the
+  floor and the rim (`lib/gorge.ts`): `ring` (the top edge) and/or `along` a stream, the `floor` as points with their heights,
+  `exits` where the floor runs out level on to the land, `water`, `pools`, a `rail` along the edge, and `falls`. A later gorge
+  is cut into those before it. Houses beside one keep their ground
 - `bareLand` in `districts/<id>/district.json` – corners of the box left as bare ground, without streets, buildings or
   trees: backdrop that would only cost memory
 - `districts/<id>/overrides/cover.json` – land cover drawn by hand over the map's own: outlines of `wood` (trees close

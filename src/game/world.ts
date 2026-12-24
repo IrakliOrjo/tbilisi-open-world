@@ -6,6 +6,7 @@ import { Heightfield } from '../shared/heightfield.ts';
 import { forget } from './forget.ts';
 import type { Materials } from './materials.ts';
 import { Nav } from './nav.ts';
+import { GorgeFloors } from '../shared/gorge.ts';
 import { paintOverview } from './overviewPicture.ts';
 import type { Collider, Physics } from './physics.ts';
 import { StreetLife } from './streetlife.ts';
@@ -138,6 +139,8 @@ class StreetFinder {
 export class World {
   readonly manifest: Manifest;
   readonly heights: Heightfield;
+  /** The height map with the gorges cut into it. */
+  private readonly floors: GorgeFloors;
   readonly streets: StreetFinder;
   /** Streets and land use for the whole district, as drawn on the far ground (and on the minimap). */
   readonly overview: Overview;
@@ -168,6 +171,7 @@ export class World {
     this.life = life;
     this.manifest = manifest;
     this.heights = heights;
+    this.floors = new GorgeFloors(manifest.gorges ?? [], (x, y) => heights.sample(x, y));
     this.scene = scene;
     this.physics = physics;
     this.materials = materials;
@@ -236,7 +240,7 @@ export class World {
   }
 
   heightAt(x: number, z: number): number {
-    return this.heights.sample(x, -z);
+    return this.floors.height(x, -z);
   }
 
   private idAt(x: number, z: number): string {

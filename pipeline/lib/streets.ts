@@ -33,6 +33,8 @@ export interface Street {
   dirt: boolean;
   /** A carriageway of stone setts or cobbles instead of asphalt. */
   setts?: boolean;
+  /** A footbridge drawn as a plain timber one (see StreetOverride.deck). */
+  timber?: boolean;
   /** A bridge standing on one stone arch (see StreetOverride.deck). */
   arch?: boolean;
   /** Where the width came from, for the report. */
@@ -67,7 +69,7 @@ export interface StreetOverride {
   trees?: string;
   /** For a bridge: "sink" digs the road under it down to make room, where the bridge itself would otherwise be raised. */
   under?: string;
-  /** For a bridge: "arch" carries it on one stone arch over the road below, where it would otherwise be a slab on piers. */
+  /** For a bridge: "arch" carries it on one stone arch over the road below, where it would otherwise be a slab on piers. "timber" draws a footbridge (one with a `profile`) as planks between railings. */
   deck?: string;
   /** What a carriageway is paved with, where the map has it wrong or leaves it out: "setts" or "asphalt". */
   surface?: string;
@@ -367,7 +369,7 @@ export function loadFootbridges(osm: Osm, overridesPath: string, ground: (x: num
     out.push({
       id: way.id, kind: t.highway === 'steps' ? 'steps' : 'foot', cls: t.highway, tags: t, name: t.name, nameEn: t['name:en'], nodeIds, pts,
       lanes: 0, lanesKnown: false, oneway: false, bridge: true, halfL: half, halfR: half, paveL: half, paveR: half, dirt: false,
-      widthSource: o.half ? 'override' : 'width tag', noWalk: o.walk === false || undefined, line: cuts.map(at), z: cuts.map(height),
+      widthSource: o.half ? 'override' : 'width tag', noWalk: o.walk === false || undefined, timber: o.deck === 'timber' || undefined, line: cuts.map(at), z: cuts.map(height),
     });
   }
   return out;
