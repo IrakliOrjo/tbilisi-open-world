@@ -99,7 +99,10 @@ copies that as one line of text. The top-left panel always shows your position.
   people on foot off a yard lane, a path or a stair, `cars: false` to keep the traffic off a street, `noTurnTo` (way ids)
   for turns nobody makes that the map does not forbid, and `half` (metres each side of its line) for the width of a path or a stair;
   `deck: "arch"` carries a bridge on one stone arch instead of a slab on piers, and `surface` (`setts` or `asphalt`)
-  corrects what a carriageway is paved with (the map's sett and cobblestone streets are laid in setts by themselves)
+  corrects what a carriageway is paved with (the map's sett and cobblestone streets are laid in setts by themselves).
+  A footbridge is built only where its way, and those of the stairs up to it, have a `profile`: the height of the deck along it
+  as `[metres from the way's first point, metres above the sea]`, `null` for the ground there. People then walk over it and its
+  stairs are made; the deck itself is drawn by a hand-built landmark (`pipeline/landmarks/oldtown-bridge-of-peace.ts`)
 - `districts/<id>/overrides/cafes.json` – café terraces the map does not know about: for a building id and a point at its
   shopfront, an awning with the café's name on it (plain or striped), tables and chairs, planter boxes round the
   terrace, umbrellas and benches, in the real colours (fields in `pipeline/lib/cafes.ts`)
@@ -142,7 +145,7 @@ copies that as one line of text. The top-left panel always shows your position.
   `{ "levels": 2, "color": "#7f766d" }`, one storey when `levels` is left out; with `"as": "bands"` it is smooth
   render scored in level bands instead of stone blocks) and `ground` (what the street side of
   the ground floor is: `shops`, `homes` or `arcade`), or `skip: true` for an outline that is no house (the canopy
-  over the Bridge of Peace), for example
+  over the Bridge of Peace, which its landmark draws), for example
   `{ "w123456": { "archetype": "block", "color": "#c9b596" } }`
 
 Where the map runs a lane or path through a building at street level (`tunnel=building_passage`), the

@@ -15,7 +15,7 @@ import { makeProjection } from './lib/projection.ts';
 import { buildBaseTerrain } from './lib/terrain.ts';
 import { extractAreas, extractBuildings, r2 } from './lib/features.ts';
 import type { GbArea } from '../src/shared/greybox.ts';
-import { loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
+import { loadFootbridges, loadStreets, offsetLine, solveElevations } from './lib/streets.ts';
 import type { Street } from './lib/streets.ts';
 import { COVER, buildCover, buildGround, coverAt, levelGround, rasterNormal, sampleRaster, shapeGround, shapeWeight } from './lib/ground.ts';
 import { area, bufferLine, clean, difference, grow, intersect, rawRegion, rectRegion, ringRegion, toPolygons, union } from './lib/clip.ts';
@@ -182,6 +182,8 @@ const riverAreas: GbArea[] = [];
   }
 }
 const H = (x: number, y: number): number => sampleRaster(ground, x, y);
+const footbridges = loadFootbridges(osm, resolve(ROOT, 'districts', district.id, 'overrides/streets.json'), H);
+if (footbridges.length) console.log(`footbridges: ${footbridges.length} decks and stairs`);
 const N =(x: number, y: number): [number, number, number] => rasterNormal(ground, x, y);
 
 const areas = [...riverAreas, ...extractAreas(osm, inGrid)];
@@ -474,6 +476,7 @@ const surroundings: Surroundings = {
     return passageLines.filter((l) => l.box[0] <= x1 && l.box[2] >= x0 && l.box[1] <= y1 && l.box[3] >= y0);
   },
   ground: H,
+  footbridge: (id) => footbridges.find((s) => s.id === id),
   neighbour: (p, self) => footIndex.at(p, self)?.b.h ?? 0,
   facesStreet(p, nx, ny, self) {
     for (let t = 2.5; t <= 32; t += 2.5) {
@@ -516,6 +519,7 @@ for (const f of solid) {
 }
 interface Chunk { walls: Mesh; roofs: Mesh; wallRanges: Record<string, [number, number]>; roofRanges: Record<string, [number, number]> }
 const chunks = new Map<string, Chunk>();
+const open = { steel: new Mesh(true, false, true), glass: new Mesh(true, false, true) };
 const tileDetail = new Map<string, { detail: Mesh; glaze: Mesh; rail: Mesh }>();
 const detailOf = (k: string): { detail: Mesh; glaze: Mesh; rail: Mesh } => {
   let d = tileDetail.get(k);
@@ -548,7 +552,7 @@ for (const [k, list] of buildingTile) {
         name: t['name:en'] ?? t.name, addr: addr || undefined, outer: f.outer.flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]),
       });
     }
-    const meshes = { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims, solids: landmarkSolids, paint: landmarkPaint };
+    const meshes = { walls: chunk.walls, roofs: chunk.roofs, detail: near?.detail ?? null, glaze: near?.glaze ?? null, rail: near?.rail ?? null, signs: signClaims, solids: landmarkSolids, paint: landmarkPaint, open };
     // A hand-built landmark takes the place of the generated building.
     const landmark = landmarks[osmKey(f)];
     if (landmark) landmark(f, surroundings, meshes, (opts) => buildBuilding(f, lookOf(f, arch), surroundings, meshes, opts));
@@ -606,13 +610,14 @@ life.furniture.push(...cafes.furniture);
   }
   if (props.length) console.log(`props set down by hand: ${props.length}`);
 }
-// Nothing tall stands under a bridge: a tree or a lamp there would come up through the deck.
-const decks = driving.filter((s) => s.bridge);
+// Nothing tall stands under a bridge: a tree or a lamp there would come up through the deck. (Under a footbridge there is
+// a canopy to think of as well.)
+const decks = [...driving.filter((s) => s.bridge), ...footbridges.filter((s) => s.kind !== 'steps')];
 const underDeck = (x: number, y: number): boolean => decks.some((s) => {
   for (let i = 1; i < s.line.length; i++) {
     const [ax, ay] = s.line[i - 1], ex = s.line[i][0] - ax, ey = s.line[i][1] - ay;
     const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
-    if (Math.hypot(x - ax - ex * t, y - ay - ey * t) < Math.max(s.halfL, s.halfR) + 3 && s.z[i - 1] + (s.z[i] - s.z[i - 1]) * t - H(x, y) > 1) return true;
+    if (Math.hypot(x - ax - ex * t, y - ay - ey * t) < Math.max(s.halfL, s.halfR) + (s.kind === 'drive' ? 3 : 8) && s.z[i - 1] + (s.z[i] - s.z[i - 1]) * t - H(x, y) > 1) return true;
   }
   return false;
 });
@@ -792,7 +797,7 @@ console.log(`street life: ${life.trees.length} trees (plane ${bySpecies[0]}, bro
 
 // ---------------------------------------------------------------- lanes and walkways (Phase 7)
 const nav = buildNav({
-  osm, streets, H, extent: [X0, Y0, X1, Y1], zebraNodes, curb: CURB,
+  osm, streets, H, extent: [X0, Y0, X1, Y1], zebraNodes, curb: CURB, footbridges,
   // An island's shelter has people waiting on both sides of it, each lot facing its own buses.
   stops: life.furniture.flatMap((f) => f.kind === 'shelter' || f.kind === 'stop' ? [{ x: f.x, y: f.y, heading: f.heading }]
     : f.kind === 'island' ? [0, Math.PI].map((turn) => ({ x: f.x + Math.sin(f.heading + turn) * 0.25, y: f.y + Math.cos(f.heading + turn) * 0.25, heading: f.heading + turn })) : []),
@@ -849,6 +854,7 @@ const midTile = (s: Street): string => {
 };
 const byMidTile = new Map<string, Street[]>();
 for (const s of streets) if (s.kind === 'steps' || (s.kind === 'drive' && s.bridge)) put(byMidTile, midTile(s), s);
+for (const s of footbridges) if (s.kind === 'steps') put(byMidTile, midTile(s), s);
 const zebrasByTile = new Map<string, { s: Street; i: number }[]>();
 for (const s of driveMain) {
   s.nodeIds.forEach((id, i) => {
@@ -1099,6 +1105,8 @@ for (const [ck, c] of chunks) {
   wallTriangles += c.walls.idx.length / 3;
   roofTriangles += c.roofs.idx.length / 3;
 }
+if (!open.steel.empty) farMeshes.push({ name: 'open_steel', material: 'trim', mesh: open.steel, collide: false, extras: { kind: 'open' } });
+if (!open.glass.empty) farMeshes.push({ name: 'open_glass', material: 'tintglass', mesh: open.glass, collide: false, extras: { kind: 'open' } });
 const farFile = resolve(outDir, 'far.glb');
 const farTriangles = await writeGlb(farFile, [Math.round((X0 + X1) / 2), Math.round(base.minH), -Math.round((Y0 + Y1) / 2)], farMeshes);
 console.log(`building triangles drawn everywhere: walls ${Math.round(wallTriangles / 1000)}k, roofs ${Math.round(roofTriangles / 1000)}k`);
@@ -1109,7 +1117,7 @@ const flat1 = (pts: Pt[]): number[] => pts.flatMap(([x, y]) => [r1(x), r1(y)]);
 const overview = {
   extent: [X0, Y0, X1, Y1],
   areas: areas.map((a) => ({ kind: a.kind, outer: a.outer.map(r1), holes: a.holes?.map((h) => h.map(r1)) })),
-  streets: streets.filter((s) => s.kind !== 'sidewalk').map((s) => ({
+  streets: [...streets.filter((s) => s.kind !== 'sidewalk'), ...footbridges].map((s) => ({
     kind: s.kind, cls: s.cls, name: s.name, nameEn: s.nameEn, dirt: s.dirt || undefined,
     hl: r1(s.halfL), hr: r1(s.halfR), pl: r1(s.paveL), pr: r1(s.paveR), pts: flat1(s.pts),
   })),

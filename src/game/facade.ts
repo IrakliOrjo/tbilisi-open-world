@@ -50,7 +50,7 @@ function rect(p: Node, lo: Node, hi: Node, w: Node): Node {
 }
 const linear = (srgb: Node): Node => pow(srgb, vec3(2.2));
 
-export interface BuildingMaterials { facade: THREE.Material; rail: THREE.Material; roof: THREE.Material; trim: THREE.Material }
+export interface BuildingMaterials { facade: THREE.Material; rail: THREE.Material; roof: THREE.Material; trim: THREE.Material; tintglass: THREE.Material }
 
 export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
   // ------------------------------------------------------------ what the vertex says
@@ -424,5 +424,7 @@ export function makeBuildingMaterials(tex: WallTextures): BuildingMaterials {
 
   // Balcony slabs, cornices, pipes, air conditioners: plain painted surfaces.
   const trim = lit(new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 }), attribute('color', 'vec3'));
-  return { facade, rail, roof, trim };
+  // Tinted glass one can see through (the canopy of the Bridge of Peace): the colour is the mesh's own.
+  const tintglass = lit(new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.12, metalness: 0, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }), attribute('color', 'vec3'));
+  return { facade, rail, roof, trim, tintglass };
 }

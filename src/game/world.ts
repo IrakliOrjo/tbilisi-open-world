@@ -193,6 +193,7 @@ export class World {
       renameFacadeAttributes(mesh.geometry);
       mesh.material = materials.byName[(mesh.material as THREE.Material).name];
       mesh.castShadow = mesh.receiveShadow = true;
+      if (mesh.userData.kind === 'open') { mesh.castShadow = mesh.name !== 'open_glass'; return; }
       for (const [id, range] of Object.entries(mesh.userData.ranges as Ranges)) {
         if (!range[1]) continue;
         let list = this.buildingParts.get(id);

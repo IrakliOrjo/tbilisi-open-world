@@ -586,6 +586,10 @@
   { "kind": "tree", "name": "Varaziskhevi Street: trees on the east bank", "x": -1791.9, "y": 1815.8, "species": "cypress", "height": 13, "clear": 2.5 },
   { "kind": "tree", "name": "Varaziskhevi Street: trees on the east bank", "x": -1792, "y": 1806.8, "species": "cypress", "height": 15, "clear": 2.5 },
   { "kind": "fence", "name": "Kuchishvili Street: mesh fence on a brick parapet above the yards, east side", "x": 0, "y": 0, "height": 2.1, "depth": 0, "color": "#4a2f29", "color2": "#8a6654", "line": [[-1511,1697.3],[-1517.9,1705.3],[-1526,1716.2]] },
-  { "kind": "fence", "name": "Kuchishvili Street: low railing before no. 7", "x": 0, "y": 0, "height": 0.7, "depth": 0, "color": "#5a4636", "color2": "#8d867a", "line": [[-1532.9,1725.4],[-1544.6,1742.9],[-1554,1758.3]] }
+  { "kind": "fence", "name": "Kuchishvili Street: low railing before no. 7", "x": 0, "y": 0, "height": 0.7, "depth": 0, "color": "#5a4636", "color2": "#8d867a", "line": [[-1532.9,1725.4],[-1544.6,1742.9],[-1554,1758.3]] },
+  { "kind": "clear", "name": "Rike Park: open ground before the Bridge of Peace", "x": 618.6, "y": -47.3, "clear": 3 },
+  { "kind": "clear", "name": "Rike Park: open ground before the Bridge of Peace", "x": 627.3, "y": -37.7, "clear": 3 },
+  { "kind": "clear", "name": "Rike Park: open ground before the Bridge of Peace", "x": 639.2, "y": -38.4, "clear": 3 },
+  { "kind": "clear", "name": "Rike Park: open ground before the Bridge of Peace", "x": 629.4, "y": -32.4, "clear": 3 }
 ]
 }

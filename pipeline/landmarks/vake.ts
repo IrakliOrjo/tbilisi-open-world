@@ -30,6 +30,7 @@ import { meama, palace, portal, veranda } from './vera-sative.ts';
 import { gulf, gulfKiosk, hilton, library } from './vera-kostava-east.ts';
 import { shadrevani } from './vera-shadrevani.ts';
 import { veraSeated } from './vera-seated.ts';
+import { bridgeOfPeace } from './oldtown-bridge-of-peace.ts';
 import { philharmonicDeck, philharmonicDrum, philharmonicEdge, philharmonicStairs } from './vera-philharmonic.ts';
 
 /** The window grid stores bay widths in one byte; this is the width that byte really stands for. */
@@ -179,6 +180,7 @@ export const landmarks: Record<string, Landmark> = {
   w1032465226: portal, // Portal, the filling station on the embankment under the cliff
   w1530165998: meama, // Meama's container kiosk beside it
   ...veraSeated, // houses on the uphill side of Melikishvili Avenue, let down to its pavement
+  w1207561125: bridgeOfPeace, // the Bridge of Peace, Erekle II Lane to Rike Park: deck, stairs, steel wave and glass
   w1079435996: shadrevani, // Shadrevani, 1 Petriashvili Street: the brick garden wall along the street
 };
 
