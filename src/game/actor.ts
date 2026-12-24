@@ -132,6 +132,28 @@ export class Actor {
     return new Actor(id, figure, await Gesturer.for(figure), credit, scene, world, physics, streets);
   }
 
+  /** Lets go of the model and its pictures: they are not seen again. */
+  dispose(): void {
+    this.leaveCar();
+    this.unseat();
+    this.placed = false;
+    this.object.removeFromParent();
+    this.figure.animator.mixer.stopAllAction();
+    this.figure.animator.mixer.uncacheRoot(this.object);
+    const pictures = new Set<THREE.Texture>();
+    this.object.traverse((o) => {
+      const mesh = o as THREE.SkinnedMesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      mesh.skeleton?.dispose();
+      for (const m of [mesh.material].flat()) {
+        for (const v of Object.values(m)) if ((v as THREE.Texture | null)?.isTexture) pictures.add(v as THREE.Texture);
+        m.dispose();
+      }
+    });
+    for (const t of pictures) t.dispose();
+  }
+
   // ---------------------------------------------------------------- standing
 
   /** Stands them at a spot, facing `heading`, at once: whatever they were doing is over. */

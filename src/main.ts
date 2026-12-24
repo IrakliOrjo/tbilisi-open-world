@@ -284,7 +284,7 @@ async function start(): Promise<void> {
     namedPeople.push(...more.filter((c) => !namedPeople.includes(c)));
     el.textContent = (el.textContent ?? '').replace(before, '') + ` People: ${namedPeople.join('; ')}.`;
   };
-  if (population) population.onPasserby = (_id, figure) => { if (figure.report.credit) peopleCredits([figure.report.credit]); };
+  if (population) population.onMaker = (credit) => peopleCredits([credit]);
   const money = new Money($('money'));
   money.onMoved = (amount, why) => { sound.play(amount > 0 ? 'money-in' : 'money-out'); if (amount < 0) day?.spent(why, -amount); };
   const inspector = new Inspector(`/world/${districtId}/${manifest.buildings}`, physics);

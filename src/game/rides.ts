@@ -284,7 +284,7 @@ export class Rides {
     for (const [a, t] of this.leaving) {
       a.update(dt);
       const p = this.streets.player(), far = Math.hypot(a.x - p.x, a.y - p.y);
-      if (t + dt > GONE.seconds || far > GONE.metres) { a.object.visible = false; this.leaving.delete(a); } else this.leaving.set(a, t + dt);
+      if (t + dt > GONE.seconds || far > GONE.metres) { this.leaving.delete(a); this.letGo(a); } else this.leaving.set(a, t + dt);
     }
     if (this.paused > 0 && (this.paused -= dt) <= 0) { this.paused = 0; this.words.message('Taxi', 'Requests are coming in again.'); }
     if (!taxi) return;
@@ -748,6 +748,23 @@ export class Rides {
     this.heard?.('request');
     // They are fetched from the files while the card is up, so that they stand there at once when taken.
     void this.actor(this.request.id);
+    this.tidy();
+  }
+
+  /** Step O3.3: somebody who has walked off is let go of, model and all: if they ask again they are fetched again. */
+  private letGo(a: Actor): void {
+    this.actors.delete(a.id);
+    a.dispose();
+  }
+
+  /** Lets go of those who were fetched for a request that was not taken, or for a ride that is over. */
+  private tidy(): void {
+    for (const [id, loading] of this.actors) void loading.then((a) => {
+      if (id === this.request?.id || this.looking) return;
+      if (!a) { this.actors.delete(id); return; }
+      if (a.object.visible || a === this.passenger || a === this.companion || a === this.guest || this.others.has(a) || this.leaving.has(a) || this.actors.get(id) !== loading) return;
+      this.letGo(a);
+    });
   }
 
   private actor(id: string): Promise<Actor | null> {

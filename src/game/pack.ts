@@ -13,6 +13,7 @@ import * as THREE from 'three/webgpu';
 import { attribute, floor, int, ivec2, mix, mod, normalLocal, normalize, positionLocal, step, texture, textureLoad, transformNormalToView, uv, varying, vec3, vec4 } from 'three/tsl';
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
 import { loadAnimal } from './animal.ts';
+import { breath } from './arrivals.ts';
 import { Pool, ia, ib, turned } from './instancing.ts';
 import { lit } from './light.ts';
 
@@ -27,7 +28,8 @@ const LOOPS = 9;
 /** How big the ear tag is (radius of the patch, metres on an animal of the usual size), and its colour. */
 const TAG = 0.035, TAG_COLOUR = '#f2c200';
 /** Animals nearer than this get the fuller model and cast shadows; none are drawn beyond RANGE. */
-const NEAR = 22, RANGE = 140;
+const NEAR = 22;
+export const RANGE = 140;
 /** Bones whose idle movement is kept: the rest stay as the model sits. */
 const MOVING = /^(head|neck|jaw|tail)/i;
 /** Fur shades: the picture's colours times one of these. The first is the model as made. */
@@ -61,6 +63,7 @@ export class Pack {
   static async create(scene: THREE.Scene, id: string): Promise<Pack> {
     const animal = await loadAnimal(id);
     await MeshoptSimplifier.ready;
+    await breath();
     const { root, mesh } = animal, skeleton = mesh.skeleton, bones = skeleton.bones;
     root.position.set(0, 0, 0);
     root.rotation.set(0, 0, 0);

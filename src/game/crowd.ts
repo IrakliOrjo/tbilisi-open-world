@@ -13,10 +13,11 @@
 // skin and hair. Two versions with fewer triangles are made from it at
 // start-up: one for people nearby, a much lighter one for those further off.
 import * as THREE from 'three/webgpu';
-import { attribute, floor, int, ivec2, max, mix, mod, normalLocal, normalize, positionLocal, step, texture, textureLoad, transformNormalToView, uniformArray, uv, varying, vec3, vec4 } from 'three/tsl';
+import { attribute, floor, int, ivec2, max, mix, mod, normalLocal, normalize, positionLocal, step, texture, textureLoad, transformNormalToView, uniform, uniformArray, uv, varying, vec3, vec4 } from 'three/tsl';
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
 import { STAND_IN, loadFigure } from './figure/load.ts';
 import type { Figure } from './figure/load.ts';
+import { PEOPLE, arrive, breath } from './arrivals.ts';
 import type { Humanoid } from './figure/humanoid.ts';
 import { Pool, ia, ib, turned } from './instancing.ts';
 import { lit } from './light.ts';
@@ -73,9 +74,12 @@ export class Crowd {
   private readonly bodies: (Body | null)[];
   /** Kinds whose model could not be loaded: those people wear the mannequin rather than not being seen. */
   private readonly failed = new Set<number>();
-  /** Passers-by whose models have loaded, by id, for fighters to wear (see `eachPasserby`). */
-  private readonly figures = new Map<string, Figure>();
-  private passerbyListener: ((id: string, figure: Figure) => void) | null = null;
+  /** Kinds whose model has been asked for (step O3): that happens when somebody who wears it is near enough to be drawn. */
+  private readonly asked = new Set<number>();
+  /** Who made the passers-by that have loaded. (The models they were made from are not kept: the crowd has its own.) */
+  private readonly makers = new Set<string>();
+  private makerListener: ((credit: string) => void) | null = null;
+  private readonly scene: THREE.Scene;
   private rowA = 0;
   private rowB = 0;
   private mix = 0;
@@ -92,6 +96,7 @@ export class Crowd {
   shown: [number, number] = [0, 0];
 
   private constructor(scene: THREE.Scene, mannequin: Body) {
+    this.scene = scene;
     this.bodies = [mannequin, ...PASSERSBY.map(() => null)];
     this.triangles = mannequin.triangles;
     scene.add(mannequin.near.mesh, mannequin.far.mesh);
@@ -101,31 +106,38 @@ export class Crowd {
     const figure = await loadFigure(STAND_IN);
     await MeshoptSimplifier.ready;
     const crowd = new Crowd(scene, bake(figure, false, MANNEQUIN_SIZES));
-    // The passers-by come after: until one has loaded, those who are to wear it are not drawn (a second or so at the start).
-    PASSERSBY.forEach((p, i) => {
-      loadFigure(p.id).then((f) => {
-        const body = bake(f, true, OWN_SIZES);
-        crowd.bodies[i + 1] = body;
-        scene.add(body.near.mesh, body.far.mesh);
-        crowd.figures.set(p.id, f);
-        crowd.passerbyListener?.(p.id, f);
-      }, (e: unknown) => {
-        crowd.failed.add(i + 1);
-        console.warn(`The passer-by ${p.id} could not be loaded; the mannequin walks in their place.`, e);
-      });
-    });
     return crowd;
   }
 
-  /** Calls `fn` for every passer-by whose model has loaded, and for each one that loads later. */
-  eachPasserby(fn: (id: string, figure: Figure) => void): void {
-    this.passerbyListener = fn;
-    for (const [id, f] of this.figures) fn(id, f);
+  /** Asks for the model of one kind of passer-by, once: until it is there, those who are to wear it are not drawn. */
+  private ask(kind: number): void {
+    this.asked.add(kind);
+    const id = PASSERSBY[kind - 1].id;
+    arrive(PEOPLE, async () => {
+      try {
+        const figure = await loadFigure(id), credit = figure.report.credit;
+        await breath();
+        const body = bake(figure, true, OWN_SIZES);
+        await breath();
+        this.bodies[kind] = body;
+        this.scene.add(body.near.mesh, body.far.mesh);
+        if (credit && !this.makers.has(credit)) { this.makers.add(credit); this.makerListener?.(credit); }
+      } catch (e) {
+        this.failed.add(kind);
+        console.warn(`The passer-by ${id} could not be loaded; the mannequin walks in their place.`, e);
+      }
+    });
+  }
+
+  /** Calls `fn` with the maker of every passer-by whose model has loaded, and of each one that loads later. */
+  eachMaker(fn: (credit: string) => void): void {
+    this.makerListener = fn;
+    for (const c of this.makers) fn(c);
   }
 
   /** Who made the passers-by that have loaded, for the credits line (one entry when they share it). */
   get credits(): string[] {
-    return [...new Set([...this.figures.values()].map((f) => f.report.credit).filter((c): c is string => !!c))];
+    return [...this.makers];
   }
 
   private body(w: Walker): Body {
@@ -264,6 +276,8 @@ export class Crowd {
     for (const w of walkers) {
       const y = w.z + w.lift, dx = w.x - eye.x, dz = -w.y - eye.z, d = Math.hypot(dx, dz);
       if (d > RANGE) continue;
+      const kind = kindOf(w.look);
+      if (kind && !this.bodies[kind] && !this.asked.has(kind)) this.ask(kind);
       sphere.center.set(w.x, y + 1, -w.y);
       if (!this.frustum.intersectsSphere(sphere)) continue;
       const b = this.drawn(w);
@@ -482,7 +496,7 @@ export function bodyParts(h: Humanoid | null): (bone: THREE.Bone) => number {
  * + 131072 × shape (0 as the model is, 1 heavy, 2 slight: step 8.10) + 524288 × officer (step 13.2: the uniform).
  * 1048576 × kind says which body is worn (passersby.ts); it is read before drawing, as each body is drawn apart.
  * `hipsY` is how high the hips of the figure at rest are, for placing the belly. `sizes`: how tall the smallest build
- * is drawn, and how much each next one adds. `map`: a passer-by's own colour picture, worn in place of the colours.
+ * is drawn, and how much each next one adds. (What differs between two passers-by goes in beside the shader, not into it, so that they share one.) `map`: a passer-by's own colour picture, worn in place of the colours.
  */
 function crowdMaterial(picture: THREE.DataTexture, hipsY: number, sizes: [number, number], map: THREE.Texture | null): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.85 });
@@ -497,7 +511,7 @@ function crowdMaterial(picture: THREE.DataTexture, hipsY: number, sizes: [number
   // over, most of all round the middle, with a belly out in front (the figure faces -z); a slight one is narrower.
   const shape: Node = field(131072, 4), heavy: Node = step(0.5, shape).mul(step(shape, 1.5)), slight: Node = step(1.5, shape).mul(step(shape, 2.5));
   const outward: Node = vec3(normalLocal.x, 0, normalLocal.z);
-  const middle: Node = positionLocal.y.sub(hipsY + 0.14).div(0.21), belly: Node = max(0, middle.mul(middle).oneMinus()).mul(is(SHIRT).add(is(TROUSERS)));
+  const middle: Node = positionLocal.y.sub(uniform(hipsY + 0.14)).div(0.21), belly: Node = max(0, middle.mul(middle).oneMinus()).mul(is(SHIRT).add(is(TROUSERS)));
   const thick: Node = is(SHIRT).mul(0.03).add(is(TROUSERS).mul(0.024)).add(is(FOREARM).mul(0.01)).add(is(SKIN).add(is(HAIR)).mul(0.007));
   const thin: Node = is(SHIRT).mul(0.016).add(is(TROUSERS).mul(0.012)).add(is(FOREARM).mul(0.004));
   const shaped: Node = positionLocal
