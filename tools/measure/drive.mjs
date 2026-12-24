@@ -50,6 +50,11 @@ async function drive(base, level) {
     const page = await c.open(), rows = [], seen = new Set();
     await page.send('Page.navigate', { url: address(base, level) });
     await settled(page);
+    // A player's first key starts the sound. Without it the browser keeps the sound paused and stores every change of
+    // volume and place asked of it, 700 a second: 80 MB in twenty minutes, which no player would see.
+    await page.send('Runtime.evaluate', { expression: 'void window.game.sound.ctx.resume()', userGesture: true });
+    await sleep(1500);
+    if (!(await page.run('window.game.sound.on'))) throw new Error('the sound did not start');
     const home = await page.run('(() => { const g = window.game, p = g.character.position; return [p.x, -p.z, (g.taxi.heading * 180) / Math.PI]; })()');
     const read = async (when) => {
       const m = await memory(c.browser, page), d = await page.run('window.__drive ? { ...window.__drive } : { metres: 0, ways: 0, lost: 0 }');
