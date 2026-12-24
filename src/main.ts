@@ -58,6 +58,7 @@ import { StreetSound } from './game/streetSound.ts';
 import type { AnimalConfig } from './game/animal.ts';
 import { shareBuffers } from './game/sharedBuffers.ts';
 import { arrivals, openArrivals } from './game/arrivals.ts';
+import { kinds } from './game/kinds.ts';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const msg = $('msg');
@@ -94,6 +95,7 @@ async function start(): Promise<void> {
   if (off('farground')) pictures.farGround = 64;
   carDetail.near = look.cars;
   streetDetail.near = look.streets;
+  kinds.few = look.fewKinds;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: look.antialias });
   await renderer.init();
   const card = (renderer.backend as { device?: GPUDevice }).device;

@@ -3,6 +3,8 @@
 // colours, which nobody on the street wears any more (the user, 2026-12-11: no faceless people). An officer's look
 // has no kind of its own: the officer bit picks one of the officers' bodies.
 
+import { personThere } from './kinds.ts';
+
 export interface Passerby {
   /** The character's folder in public/characters. */
   id: string;
@@ -48,8 +50,12 @@ export function passerbyOf(look: number): Passerby | null {
   return k ? PASSERSBY[k - 1] : null;
 }
 
+/** Those of them seen in the street on this visit: at the lowest quality level, fewer kinds (kinds.ts). */
+let about: number[] | null = null;
+
 /** A body for someone new on the street, from a random number in [0, 1): the share added to their look. */
 export function pickKind(r: number): number {
   if (r < MANNEQUIN_SHARE) return 0;
-  return CIVILIANS[Math.min(CIVILIANS.length - 1, Math.floor(((r - MANNEQUIN_SHARE) / (1 - MANNEQUIN_SHARE)) * CIVILIANS.length))] * PASSERBY;
+  about ??= CIVILIANS.filter((k) => personThere(PASSERSBY[k - 1].id));
+  return about[Math.min(about.length - 1, Math.floor(((r - MANNEQUIN_SHARE) / (1 - MANNEQUIN_SHARE)) * about.length))] * PASSERBY;
 }

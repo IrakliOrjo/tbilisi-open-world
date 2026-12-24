@@ -24,12 +24,14 @@ export interface QualitySettings {
    * wide and high, a quarter of the memory), and how many points wide the picture of the far ground is.
    */
   pictures: { models: number; ground: number; farGround: number };
+  /** About half the kinds of car, passer-by and animal (kinds.ts). Chosen as the game starts: in play it stays as it is. */
+  fewKinds: boolean;
 }
 
 export const QUALITY: Record<Quality, QualitySettings> = {
-  high: { antialias: true, pixels: (s) => Math.min(s, 2), shadows: { size: 2048, cascades: 3, distance: 320 }, crowd: 1, cars: 70, streets: 300, pictures: { models: 1, ground: 1, farGround: 4096 } },
-  medium: { antialias: false, pixels: (s) => Math.min(s, 1.25), shadows: { size: 2048, cascades: 1, distance: 110 }, crowd: 0.75, cars: 45, streets: 300, pictures: { models: 0.5, ground: 1, farGround: 2048 } },
-  low: { antialias: false, pixels: (s) => Math.min(s, 1) * 0.75, shadows: null, crowd: 0.5, cars: 28, streets: 230, pictures: { models: 0.5, ground: 0.5, farGround: 2048 } },
+  high: { antialias: true, pixels: (s) => Math.min(s, 2), shadows: { size: 2048, cascades: 3, distance: 320 }, crowd: 1, cars: 70, streets: 300, pictures: { models: 1, ground: 1, farGround: 4096 }, fewKinds: false },
+  medium: { antialias: false, pixels: (s) => Math.min(s, 1.25), shadows: { size: 2048, cascades: 1, distance: 110 }, crowd: 0.75, cars: 45, streets: 300, pictures: { models: 0.5, ground: 1, farGround: 2048 }, fewKinds: false },
+  low: { antialias: false, pixels: (s) => Math.min(s, 1) * 0.75, shadows: null, crowd: 0.5, cars: 28, streets: 230, pictures: { models: 0.5, ground: 0.5, farGround: 2048 }, fewKinds: true },
 };
 
 const KEY = 'taxi.quality';
